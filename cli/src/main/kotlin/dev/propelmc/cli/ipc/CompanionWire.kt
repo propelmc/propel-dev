@@ -7,29 +7,32 @@ import dev.propelmc.cli.instant.RedefineCapability
 
 /**
  * Wire codec for the CLI↔companion socket: NDJSON — one JSON object per line, UTF-8, discriminated
- * by a `type` field. Mirror of the companion's codec; the modules share no code, so any shape
- * change here must land there too (and bump [PROTOCOL_VERSION]).
+ * by a `type` field, where a line with a `payload` is followed by that many raw bytes (see
+ * [FrameReader]). Mirror of the companion's codec; the modules share no code, so any shape change
+ * here must land there too (and bump [PROTOCOL_VERSION]).
  *
  * CLI → companion: `hello` (auth handshake), `status` (build-state broadcast + save trigger),
  * `load` ([LoadRequest] + type tag), `instantSwap` ([InstantSwapRequest] — in-place patch),
  * `worldRefresh` ([WorldRefreshRequest] — secondary-world (re)load), `worldWarmup`
- * ([WorldWarmupRequest] — throwaway-world load-path warmup).
+ * ([WorldWarmupRequest] — throwaway-world load-path warmup), `pushFiles` ([PushFilesRequest]) and
+ * its `chunk`s, `pullDelta` ([PullDeltaRequest]), `deployComplete` and `deployFailed` (let the
+ * players in who wait for this build, or turn them away).
  *
  * Companion → CLI ([CompanionEvent]): `welcome` (handshake reply + server-state snapshot + the
  * JVM's redefine capability), `ready` (explicit server-readiness event — an established connection
  * proves the COMPANION is alive, not that the server is player-ready, so readiness is always a
  * streamed event and never inferred from the connection), `saveComplete`, `loadProgress` (streamed
  * load stages), `report` ([LoadReport]), `instantReport` ([InstantSwapReport]), `worldReport`
- * ([WorldReport]).
+ * ([WorldReport]), `filesPushed` ([FilesPushed]), `filesDelta` ([FilesDelta]) and its `chunk`s.
  */
 internal object CompanionWire {
   /**
    * Version of the message schema, carried by the hello and the welcome and bumped on any change of
    * shape, so a base snapshot holding another companion fails the handshake with a reason instead
-   * of misreading messages. Version 6 is the first over Propel's forwarded port: a load has no
-   * strategy, leak accounting or restart request any more.
+   * of misreading messages. Version 6 was the first over Propel's forwarded port. Version 7 adds
+   * payloads, the transfer of files, the deploy signals and a refresh that generates a world.
    */
-  const val PROTOCOL_VERSION = 6
+  const val PROTOCOL_VERSION = 7
 
   const val STATE_SAVING = "saving"
   const val STATE_BUILDING = "building"
@@ -44,6 +47,10 @@ internal object CompanionWire {
   private const val TYPE_INSTANT_SWAP = "instantSwap"
   private const val TYPE_WORLD_REFRESH = "worldRefresh"
   private const val TYPE_WORLD_WARMUP = "worldWarmup"
+  private const val TYPE_PUSH_FILES = "pushFiles"
+  private const val TYPE_PULL_DELTA = "pullDelta"
+  private const val TYPE_DEPLOY_COMPLETE = "deployComplete"
+  private const val TYPE_DEPLOY_FAILED = "deployFailed"
   private const val TYPE_WELCOME = "welcome"
   private const val TYPE_READY = "ready"
   private const val TYPE_SAVE_COMPLETE = "saveComplete"
@@ -51,6 +58,8 @@ internal object CompanionWire {
   private const val TYPE_REPORT = "report"
   private const val TYPE_INSTANT_REPORT = "instantReport"
   private const val TYPE_WORLD_REPORT = "worldReport"
+  private const val TYPE_FILES_PUSHED = "filesPushed"
+  private const val TYPE_FILES_DELTA = "filesDelta"
 
   private val gson = Gson()
 
@@ -85,6 +94,16 @@ internal object CompanionWire {
   /** Encodes a [WorldWarmupRequest] as its plain JSON object plus the `worldWarmup` type tag. */
   fun encodeWorldWarmup(request: WorldWarmupRequest): String = tagged(request, TYPE_WORLD_WARMUP)
 
+  fun encodePushFiles(request: PushFilesRequest): String = tagged(request, TYPE_PUSH_FILES)
+
+  fun encodePullDelta(request: PullDeltaRequest): String = tagged(request, TYPE_PULL_DELTA)
+
+  fun encodeDeployComplete(): String = signal(TYPE_DEPLOY_COMPLETE)
+
+  fun encodeDeployFailed(): String = signal(TYPE_DEPLOY_FAILED)
+
+  private fun signal(type: String) = JsonObject().apply { addProperty("type", type) }.toString()
+
   /** A request object serialized as its plain JSON shape plus the wire's `type` discriminator. */
   private fun tagged(payload: Any, type: String): String =
       gson.toJsonTree(payload).asJsonObject.apply { addProperty("type", type) }.toString()
@@ -94,13 +113,17 @@ internal object CompanionWire {
    * reader logs-and-skips rather than dying, so a newer companion emitting an event this CLI
    * doesn't know can't break the session.
    */
-  fun decode(line: String): CompanionEvent? {
-    val obj =
-        try {
-          gson.fromJson(line, JsonObject::class.java) ?: return null
-        } catch (_: JsonParseException) {
-          return null
-        }
+  fun decode(line: String): CompanionEvent? = parse(line)?.let(::decode)
+
+  /** The JSON object in [line], or null when it holds something else. */
+  fun parse(line: String): JsonObject? =
+      try {
+        gson.fromJson(line, JsonObject::class.java)
+      } catch (_: JsonParseException) {
+        null
+      }
+
+  fun decode(obj: JsonObject): CompanionEvent? {
     return when (obj.str("type")) {
       TYPE_WELCOME ->
           CompanionEvent.Welcome(
@@ -118,6 +141,8 @@ internal object CompanionWire {
       TYPE_REPORT -> obj.decodeAs<LoadReport> { CompanionEvent.Report(it) }
       TYPE_INSTANT_REPORT -> obj.decodeAs<InstantSwapReport> { CompanionEvent.InstantReport(it) }
       TYPE_WORLD_REPORT -> obj.decodeAs<WorldReport> { CompanionEvent.WorldOpReport(it) }
+      TYPE_FILES_PUSHED -> obj.decodeAs<FilesPushed> { CompanionEvent.PushReport(it) }
+      TYPE_FILES_DELTA -> obj.decodeAs<FilesDelta> { CompanionEvent.Delta(it) }
       else -> null
     }
   }
@@ -184,4 +209,10 @@ internal sealed interface CompanionEvent {
 
   /** Terminal answer to a `worldRefresh` or `worldWarmup` request. */
   data class WorldOpReport(val report: WorldReport) : CompanionEvent
+
+  /** Terminal answer to a `pushFiles` request. */
+  data class PushReport(val report: FilesPushed) : CompanionEvent
+
+  /** Answer to a `pullDelta` request; unless it failed, the chunks of a bundle follow. */
+  data class Delta(val header: FilesDelta) : CompanionEvent
 }

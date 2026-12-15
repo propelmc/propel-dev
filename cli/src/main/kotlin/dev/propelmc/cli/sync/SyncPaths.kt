@@ -1,0 +1,61 @@
+package dev.propelmc.cli.sync
+
+import java.io.File
+import java.io.IOException
+
+/**
+ * The names under which the CLI and the companion exchange files. Mirror of the companion's
+ * `SyncPaths`; the modules share no code.
+ *
+ * A path is logical: each side keeps the dev world, the players and the plugin's data wherever its
+ * own layout has them. It is `/`-separated and stays below its root on every system, so anything
+ * that could lead elsewhere is refused before it becomes a [File].
+ */
+internal object SyncPaths {
+  /** The dev world's directory. */
+  const val WORLD = "world"
+
+  /** `data`, `stats` and `advancements`: one file each per player. */
+  const val PLAYERS = "players"
+
+  /** `plugins/<name>`: what the plugin under development keeps. */
+  const val PLUGINS = "plugins"
+
+  const val OPS = "ops.json"
+
+  /** The plugin's own build; only ever sent to the server. */
+  const val BUILD = "build"
+
+  private const val MAX_LENGTH = 4_096
+  private val FORBIDDEN = charArrayOf('\\', ':', '\u0000')
+
+  /** Whether [path] is relative, has no `.`, `..` or empty part, and means the same anywhere. */
+  fun isSafe(path: String): Boolean =
+      path.length in 1..MAX_LENGTH &&
+          path.none { it in FORBIDDEN } &&
+          path.split('/').none { it.isEmpty() || it == "." || it == ".." }
+
+  /** [path], or an [UnsafePathException]. */
+  fun requireSafe(path: String): String =
+      if (isSafe(path)) path else throw UnsafePathException(path)
+
+  /**
+   * The file [path] names below [root]. Refuses one that would be reached through a link: whoever
+   * made it, writing there would leave [root].
+   */
+  fun resolve(root: File, path: String): File {
+    var file = root
+    for (part in requireSafe(path).split('/')) {
+      file = File(file, part)
+      if (java.nio.file.Files.isSymbolicLink(file.toPath())) throw UnsafePathException(path)
+    }
+    return file
+  }
+}
+
+internal class UnsafePathException(path: String) :
+    IOException("refused the path \"${path.take(MAX_SHOWN).filterNot(Char::isISOControl)}\"") {
+  private companion object {
+    const val MAX_SHOWN = 200
+  }
+}

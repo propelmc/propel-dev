@@ -625,7 +625,7 @@ class CompanionClientTest {
   // ── Tee ─────────────────────────────────────────────────────────────
 
   @Test
-  fun `the tee records both directions including the handshake`() {
+  fun `the tee records both directions and the handshake, but not the token`() {
     FakeCompanionSocket().use { companion ->
       companion.start()
       val log = File(tempDir, "protocol-log.ndjson")
@@ -642,6 +642,8 @@ class CompanionClientTest {
       assertTrue(teed.contains("\"dir\":\"send\""))
       assertTrue(teed.contains("\"dir\":\"recv\""))
       assertTrue(teed.contains("hello"), "the handshake must be teed")
+      assertTrue(teed.contains(ProtocolTee.HIDDEN_TOKEN))
+      assertFalse(teed.contains("test-token"), "no log may hold the session token")
       assertTrue(teed.contains("welcome"))
       assertTrue(teed.contains("building"))
       assertTrue(teed.contains("ready"))

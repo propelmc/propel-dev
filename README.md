@@ -21,8 +21,7 @@ Needs Java 21 or later.
 ```
 
 `propel` finds `propel-dev` on the `PATH`, so linking the launcher there makes `propel dev` use this
-checkout. See [AGENTS.md](AGENTS.md) for the architecture and the tests, and
-[docs/adr](docs/adr/README.md) for the decisions behind them.
+checkout. See [AGENTS.md](AGENTS.md) for the architecture and tests.
 
 ## License
 

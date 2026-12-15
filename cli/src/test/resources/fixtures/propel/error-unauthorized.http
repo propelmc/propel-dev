@@ -1,0 +1,8 @@
+HTTP/1.1 401 Unauthorized
+content-type: application/json
+www-authenticate: Bearer
+propel-api: 1
+content-length: 175
+date: Tue, 15 Dec 2026 19:11:29 GMT
+
+{"error":{"code":"unauthorized","message":"unauthorized: missing `Authorization: Bearer <token>`; the token is in /var/lib/propel/api-token (group propel)","retryable":false}}

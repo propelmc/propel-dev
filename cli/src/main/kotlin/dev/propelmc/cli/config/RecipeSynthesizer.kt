@@ -143,7 +143,9 @@ class RecipeSynthesizer(private val jars: LocalJars) {
 
     /** In the server directory. `.propel-dev`, as Propel keeps `.propel` for itself. */
     const val AGENT_DEST = ".propel-dev/propel-dev-agent.jar"
-    private const val GUEST_SERVER_DIR = "/srv/server"
+
+    /** The server's directory in the guest. */
+    const val GUEST_SERVER_DIR = "/srv/server"
 
     const val VOID_WORLD = "_propel_void"
 

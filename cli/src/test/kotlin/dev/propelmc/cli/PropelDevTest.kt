@@ -55,9 +55,9 @@ class PropelDevTest : RenderTestBase() {
   fun `dev runs the session, with and without flags`() {
     write("propel.toml", "[server]\ntype = \"paper@1.21.11\"\neula = true\n")
 
-    assertEquals(1, program.exitCode("dev"), "the session itself is milestone M2")
+    assertEquals(1, program.exitCode("dev"), "the session itself is milestone M3")
     assertEquals(1, program.exitCode("dev", "--fresh-world", "--port", "25570"))
-    assertTrue(terminal.writes.any { it.contains("pending milestone M2") })
+    assertTrue(terminal.writes.any { it.contains("pending milestone M3") })
   }
 
   @Test
@@ -65,7 +65,7 @@ class PropelDevTest : RenderTestBase() {
     assertEquals(1, program.exitCode("dev", "init"))
 
     assertTrue(terminal.writes.any { it.contains("No build.gradle.kts") })
-    assertFalse(terminal.writes.any { it.contains("M2") })
+    assertFalse(terminal.writes.any { it.contains("M3") })
   }
 
   @Test
@@ -73,7 +73,7 @@ class PropelDevTest : RenderTestBase() {
     assertEquals(0, program.exitCode("dev", "clean", "--all", "--force"))
 
     assertTrue(terminal.writes.any { it.contains("Nothing to clean") })
-    assertFalse(terminal.writes.any { it.contains("M2") })
+    assertFalse(terminal.writes.any { it.contains("M3") })
     assertFalse(terminal.writes.any { it.contains("propel dev --help") }, "nor the overview")
   }
 

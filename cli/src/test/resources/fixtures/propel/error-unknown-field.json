@@ -1,0 +1,1 @@
+{"error":{"code":"invalid_argument","message":"invalid argument: request body: unknown field `nmae`, expected one of `snapshot`, `name`, `count`, `clock_offset_ms`, `wait`, `timeout_ms`, `wait_capacity_ms`, `rebuild_stale`, `replace`, `inject_entropy`, `auto_name`, `volume`, `wake`, `metadata` at line 1 column 34","retryable":false}}

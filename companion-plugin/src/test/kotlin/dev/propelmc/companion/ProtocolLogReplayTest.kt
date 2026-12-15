@@ -4,6 +4,7 @@ import com.google.gson.Gson
 import com.google.gson.JsonObject
 import dev.propelmc.companion.CompanionSocketServer.StatusUpdate
 import dev.propelmc.companion.host.HostLoadRequest
+import dev.propelmc.companion.testing.freePort
 import java.io.BufferedWriter
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
@@ -63,7 +64,7 @@ class ProtocolLogReplayTest {
                     onLoad = { loads += it },
                     onInstantSwap = { instantSwaps += it },
                 ),
-            port = 0,
+            port = freePort(),
         )
     server.use {
       val address = InetSocketAddress(InetAddress.getLoopbackAddress(), server.start())

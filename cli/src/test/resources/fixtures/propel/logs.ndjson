@@ -1,0 +1,12 @@
+{"offset":0,"next":130,"text":"OpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended"}
+{"offset":130,"next":276,"text":"[propel-guard] java.util.Timer scheduling clock -> monotonic; rewrote sites=8 {java/util/Timer=6, java/util/TimerTask=1, java/util/TimerThread=1}"}
+{"offset":276,"next":313,"text":"Starting org.bukkit.craftbukkit.Main"}
+{"offset":313,"next":425,"text":"2026-12-15T19:12:39.273695709Z ServerMain WARN Advanced terminal features are not available in this environment"}
+{"offset":425,"next":577,"text":"[19:12:39 INFO]: [bootstrap] Running Java 25 (OpenJDK 64-Bit Server VM 25.0.5.1+2-LTS; Eclipse Adoptium Temurin-25.0.5.1+2) on Linux 6.1.155+ (aarch64)"}
+{"offset":577,"next":688,"text":"[19:12:39 INFO]: [bootstrap] Loading Paper 26.3-277-ver/26.3@1f0289c (2026-12-12T21:58:22Z) for Minecraft 26.3"}
+{"offset":688,"next":756,"text":"[19:12:39 INFO]: [PluginInitializerManager] Initializing plugins..."}
+{"offset":756,"next":822,"text":"[19:12:39 INFO]: [PluginInitializerManager] Initialized 0 plugins"}
+{"offset":822,"next":950,"text":"[19:12:42 INFO]: [ca.spottedleaf.dataconverter.minecraft.datatypes.MCTypeRegistry] Initialising converters for DataConverter..."}
+{"offset":950,"next":1138,"text":"[19:12:42 INFO]: [com.destroystokyo.paper.profile.PaperServicesDiscoveryService] Environment: Environment[discoveryUrl=https://discovery.minecraftservices.com/minecraft/client, name=PROD]"}
+{"offset":1138,"next":1173,"text":"[19:12:42 WARN]: Failed to connect"}
+{"offset":1173,"next":1345,"text":"com.mojang.authlib.exceptions.MinecraftClientException: Failed to read from https://discovery.minecraftservices.com/minecraft/client due to discovery.minecraftservices.com"}

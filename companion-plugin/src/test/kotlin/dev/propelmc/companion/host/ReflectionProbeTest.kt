@@ -3,6 +3,7 @@
 package dev.propelmc.companion.host
 
 import dev.propelmc.companion.DevPluginClassLoader
+import dev.propelmc.companion.testing.FakeServerWithSpm
 import org.bukkit.Server
 import org.bukkit.command.SimpleCommandMap
 import org.bukkit.plugin.PluginManager
@@ -240,12 +241,6 @@ class ReflectionProbeTest {
   }
 
   /** Server that returns a real SPM for `pluginManager` so the probe completes end-to-end. */
-  private class FakeServerWithSpm(
-      private val delegate: Server,
-      private val spm: SimplePluginManager,
-  ) : Server by delegate {
-    override fun getPluginManager(): PluginManager = spm
-  }
 
   /**
    * Server that passes the probe's "modern Paper" discriminator: a public `syncCommands` method

@@ -1,3 +1,5 @@
+import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
+
 plugins { id("propel-dev.minecraft-plugin") }
 
 dependencies {
@@ -12,6 +14,14 @@ dependencies {
   // consumes bytecode lives CLI-side).
   testImplementation(libs.asm)
   testImplementation(libs.asm.util)
+  // The modules share no code, so only running one against the other shows that they speak the same
+  // protocol.
+  testImplementation(project(":cli")) { isTransitive = false }
+}
+
+// Everything in the CLI is internal to it.
+tasks.named<KotlinCompile>("compileTestKotlin") {
+  friendPaths.from(project(":cli").tasks.named("jar"))
 }
 
 tasks.shadowJar {

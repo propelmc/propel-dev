@@ -1,0 +1,156 @@
+package dev.propelmc.cli.sync
+
+import dev.propelmc.cli.config.DevWorld
+import dev.propelmc.cli.ipc.CompanionClient
+import dev.propelmc.cli.ipc.TransferResult
+import dev.propelmc.cli.testing.FakeCompanionSocket
+import dev.propelmc.cli.world.AppliedDelta
+import dev.propelmc.cli.world.DevWorldStore
+import dev.propelmc.cli.world.SyncScope
+import java.io.ByteArrayOutputStream
+import java.io.OutputStream
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+
+/** What goes over the wire. The whole way is in the companion's `StateTransferLoopbackTest`. */
+class StateSyncTest {
+
+  @TempDir lateinit var temp: Path
+  private val companion = FakeCompanionSocket()
+  private val client = CompanionClient({ companion.endpoint })
+  private val scope = SyncScope("dev", "Shop")
+  private val sync by lazy { StateSync(DevWorldStore(temp), client, timeoutMs = 5_000) }
+
+  @BeforeEach
+  fun setUp() {
+    companion.start()
+    client.connect(5_000)
+    companion.awaitConnection()
+  }
+
+  @AfterEach
+  fun tearDown() {
+    client.close()
+    companion.close()
+  }
+
+  private fun write(path: String, text: String): Path {
+    val file = temp.resolve(path)
+    Files.createDirectories(file.parent)
+    return Files.writeString(file, text)
+  }
+
+  private fun requestId() =
+      Regex("\"requestId\":\"([^\"]+)\"").find(companion.received[1])!!.groupValues[1]
+
+  private fun <T> answering(work: () -> T, answer: (String) -> Unit, after: Int): T {
+    val result = CompletableFuture.supplyAsync(work)
+    companion.awaitReceived(after)
+    answer(requestId())
+    return result.get(5, TimeUnit.SECONDS)
+  }
+
+  /** What was pushed, by path. */
+  private fun pushed(): Map<String, String> {
+    val files = linkedMapOf<String, ByteArrayOutputStream>()
+    val target =
+        object : BundleReader.Target {
+          override fun open(path: String): OutputStream =
+              ByteArrayOutputStream().also { files[path] = it }
+
+          override fun deleted(path: String) = error("a push deletes nothing")
+        }
+    BundleReader(companion.payloads.reduce(ByteArray::plus).inputStream()).read(target)
+    return files.mapValues { it.value.toString(Charsets.UTF_8) }
+  }
+
+  private val pushOk = { id: String ->
+    companion.send("""{"type":"filesPushed","requestId":"$id","status":"ok"}""")
+  }
+
+  @Test
+  fun `a push takes the state and the build`() {
+    write("dev-world/dev/level.dat", "level")
+    write("ops.json", "[]")
+    val jar = write("build/shop.jar", "jar")
+
+    val result = answering({ sync.push(scope, mapOf("plugin.jar" to jar)) }, pushOk, after = 3)
+
+    assertTrue(result is TransferResult.Ok, "$result")
+    assertEquals(
+        mapOf("ops.json" to "[]", "world/level.dat" to "level", "build/plugin.jar" to "jar"),
+        pushed(),
+    )
+    assertEquals("/srv/server/.propel-dev/build/plugin.jar", StateSync.guestBuildPath("plugin.jar"))
+  }
+
+  @Test
+  fun `a push can be for the build alone`() {
+    write("dev-world/dev/level.dat", "level")
+    val jar = write("build/shop.jar", "jar")
+
+    answering({ sync.push(scope, mapOf("a.jar" to jar), withState = false) }, pushOk, after = 3)
+
+    assertEquals(mapOf("build/a.jar" to "jar"), pushed())
+  }
+
+  @Test
+  fun `a pull asks with what is here and applies what comes`() {
+    write("dev-world/dev/level.dat", "level")
+    val bundle = ByteArrayOutputStream()
+    BundleWriter(bundle).apply {
+      file("world/level.dat", "played".byteInputStream())
+      finish()
+    }
+
+    val result =
+        answering(
+            { sync.pull(scope) },
+            { id ->
+              companion.send(
+                  """{"type":"filesDelta","requestId":"$id","status":"ok","skipped":["a:b"]}"""
+              )
+              companion.send(
+                  """{"type":"chunk","requestId":"$id","payload":${bundle.size()},"last":true}""",
+                  bundle.toByteArray(),
+              )
+            },
+            after = 2,
+        )
+
+    assertEquals(
+        TransferResult.Ok(StateSync.Pulled(AppliedDelta(1, 0, 6), listOf("a:b"))),
+        result,
+    )
+    assertTrue(companion.received[1].contains("\"world/level.dat\":{\"size\":5,"))
+    assertEquals("played", Files.readString(temp.resolve("dev-world/dev/level.dat")))
+  }
+
+  @Test
+  fun `a pull that fails is passed on`() {
+    companion.dropConnection()
+    assertSame(TransferResult.ServerExited, sync.pull(scope))
+  }
+
+  @Test
+  fun `a world is generated only while the project has none`() {
+    val world = DevWorld("dev", null, mapOf("level-seed" to 42L, "generate-structures" to false))
+
+    val first = sync.refreshRequest(world)
+    assertEquals("dev", first.worldName)
+    assertEquals(mapOf("level-seed" to "42", "generate-structures" to "false"), first.generation)
+
+    write("dev-world/dev/level.dat", "level")
+    assertNull(sync.refreshRequest(world).generation)
+  }
+}

@@ -3,6 +3,7 @@ package dev.propelmc.cli.ipc
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import dev.propelmc.cli.instant.RedefineCapability
+import dev.propelmc.cli.sync.FileStamp
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
@@ -219,6 +220,32 @@ class CompanionWireTest {
     }
   }
 
+  @Test
+  fun `the messages about files have the shape both sides know`() {
+    assertEquals(
+        """{"requestId":"p","worldName":"dev","pluginName":"Shop","type":"pushFiles"}""",
+        CompanionWire.encodePushFiles(PushFilesRequest("p", "dev", "Shop")),
+    )
+    val manifest = mapOf("world/level.dat" to FileStamp(3, 4_157_704_578))
+    assertEquals(
+        """{"requestId":"d","worldName":"dev","pluginName":"Shop",""" +
+            """"manifest":{"world/level.dat":{"size":3,"crc32":4157704578}},"type":"pullDelta"}""",
+        CompanionWire.encodePullDelta(PullDeltaRequest("d", "dev", "Shop", manifest)),
+    )
+    assertEquals("""{"type":"deployComplete"}""", CompanionWire.encodeDeployComplete())
+    assertEquals("""{"type":"deployFailed"}""", CompanionWire.encodeDeployFailed())
+  }
+
+  @Test
+  fun `a refresh says how to generate a world only when it is new`() {
+    val request = WorldRefreshRequest("w", "dev")
+    assertFalse(parse(CompanionWire.encodeWorldRefresh(request)).has("generation"))
+
+    val generated = request.copy(generation = mapOf("level-seed" to "42"))
+    val sent = parse(CompanionWire.encodeWorldRefresh(generated)).getAsJsonObject("generation")
+    assertEquals("42", sent.get("level-seed").asString)
+  }
+
   // ── Decoding ────────────────────────────────────────────────────────
 
   @Test
@@ -290,6 +317,30 @@ class CompanionWireTest {
     val event = CompanionWire.decode("""{"type":"report","requestId":"r1","status":"maybe"}""")
     val report = assertInstanceOf(CompanionEvent.Report::class.java, event).report
     assertNull(report.status)
+  }
+
+  @Test
+  fun `decodes the answers about files`() {
+    val pushed =
+        CompanionWire.decode(
+            """{"type":"filesPushed","requestId":"p","status":"ok","files":2,"bytes":9}"""
+        )
+    assertEquals(
+        CompanionEvent.PushReport(FilesPushed("p", TransferStatus.OK, files = 2, bytes = 9)),
+        pushed,
+    )
+    val delta =
+        CompanionWire.decode(
+            """{"type":"filesDelta","requestId":"d","status":"failed","skipped":["a:b"],""" +
+                """"message":"no"}"""
+        )
+    assertEquals(
+        CompanionEvent.Delta(
+            FilesDelta("d", TransferStatus.FAILED, skipped = listOf("a:b"), message = "no")
+        ),
+        delta,
+    )
+    assertNull(CompanionWire.decode("""{"type":"filesPushed","files":"many"}"""))
   }
 
   @Test

@@ -1,0 +1,125 @@
+package dev.propelmc.cli.propel
+
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+
+/*
+ * The parts of Propel's HTTP API v1 that a dev session uses, as `docs/api-v1.md` in Propel has
+ * them. Field names become snake_case on the wire. Propel may add fields to an answer, so what is
+ * not listed here is ignored, and every field has a default; it refuses unknown ones in a request.
+ */
+
+/** `GET /v1/health`. */
+internal data class Health(
+    val status: String = "",
+    val version: String = "",
+    val buildId: String = "",
+    val api: Int = 0,
+    val backend: String = "",
+    val instances: Int = 0,
+    val maxInstances: Int = 0,
+)
+
+/** `POST /v1/blobs`. */
+internal data class StoredBlob(val sha256: String = "", val bytes: Long = 0)
+
+/** `POST /v1/snapshots`. Not a data class: printing one would print a whole recipe. */
+internal class CreateSnapshotRequest(
+    /** The text of a `propel.toml`. */
+    val recipe: String,
+    val name: String? = null,
+    /** The text of a `propel.lock`, whose versions the build keeps to. */
+    val lock: String? = null,
+    /** Whether to fail rather than resolve something [lock] does not have. */
+    val locked: Boolean = false,
+    /** What Propel calls the recipe in its messages. */
+    val origin: String? = null,
+    val inputs: UploadedInputs? = null,
+)
+
+/** The digests of the recipe's local inputs, each by its index in the recipe. */
+internal data class UploadedInputs(
+    val plugins: Map<Int, List<UploadedFile>> = emptyMap(),
+    val mods: Map<Int, List<UploadedFile>> = emptyMap(),
+    val files: Map<Int, String> = emptyMap(),
+    val world: String? = null,
+    val serverJar: String? = null,
+)
+
+internal data class UploadedFile(val name: String, val sha256: String)
+
+/** One line of a build's stream before its result. */
+internal data class BuildProgress(
+    val phase: String = "",
+    /** Null when Propel only says that the phase is still going. */
+    val msg: String? = null,
+)
+
+internal data class Snapshot(
+    val id: String = "",
+    val name: String? = null,
+    /** Whether an identical one was there already, so that nothing was built. */
+    val cached: Boolean = false,
+    /** The `propel.lock` it was built from. */
+    val lock: JsonObject? = null,
+    val createdAt: String = "",
+    val expiresAt: String? = null,
+)
+
+/** `POST /v1/instances`. Not a data class: [metadata] holds the session's token. */
+internal class SpawnRequest(
+    val snapshot: String,
+    val name: String? = null,
+    /** Served to the guest by its metadata service. */
+    val metadata: JsonElement? = null,
+    /** How long to wait for the server to answer. */
+    val timeoutMs: Long = DEFAULT_READY_TIMEOUT_MS,
+    /** How long to wait for room on the host before failing with `capacity_exhausted`. */
+    val waitCapacityMs: Long = 0,
+) {
+  companion object {
+    const val DEFAULT_READY_TIMEOUT_MS = 30_000L
+  }
+}
+
+internal data class Instance(
+    val id: String = "",
+    val name: String? = null,
+    val snapshot: String = "",
+    val state: String = "",
+    val ports: List<InstancePort> = emptyList(),
+    val timingsMs: Map<String, Double> = emptyMap(),
+    /** Where the log goes on after the restore. */
+    val logOffset: Long? = null,
+    /** How many players a reset carried over. */
+    val transferred: Int? = null,
+) {
+  /** The address on this machine that reaches [guestPort], or null when it isn't forwarded. */
+  fun forwarded(guestPort: Long): HostAddress? =
+      ports.firstOrNull { it.guest.toLong() == guestPort }?.host?.let(HostAddress::parse)
+}
+
+internal data class InstancePort(
+    val guest: Int = 0,
+    val role: String? = null,
+    /** `address:port` on the daemon's host. */
+    val host: String? = null,
+)
+
+internal data class HostAddress(val host: String, val port: Int) {
+  companion object {
+    fun parse(text: String): HostAddress? {
+      val host = text.substringBeforeLast(':', "").removeSurrounding("[", "]")
+      val port = text.substringAfterLast(':').toIntOrNull()
+      return if (host.isEmpty() || port == null) null else HostAddress(host, port)
+    }
+  }
+}
+
+/** A line of the server's log. */
+internal data class LogLine(
+    val offset: Long = 0,
+    /** Where the next line starts, to go on from after a lost connection. */
+    val next: Long = 0,
+    val text: String = "",
+)

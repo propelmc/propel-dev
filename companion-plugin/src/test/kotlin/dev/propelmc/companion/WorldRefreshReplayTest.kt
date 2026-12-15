@@ -2,6 +2,7 @@ package dev.propelmc.companion
 
 import com.google.gson.Gson
 import com.google.gson.JsonObject
+import dev.propelmc.companion.testing.freePort
 import java.io.BufferedWriter
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
@@ -54,7 +55,7 @@ class WorldRefreshReplayTest {
                     onWorldRefresh = { refreshes += it },
                     onWorldWarmup = { warmups += it },
                 ),
-            port = 0,
+            port = freePort(),
         )
     try {
       val port = server.start()

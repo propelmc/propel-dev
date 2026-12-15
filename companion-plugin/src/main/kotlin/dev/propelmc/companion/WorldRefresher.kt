@@ -28,7 +28,7 @@ class WorldRefresher(
     /**
      * Where world directories live — the server root. Injected rather than read from
      * `server.worldContainer` so tests can point it at a temp dir (and because MockBukkit doesn't
-     * implement `getWorldContainer`).
+     * implement `getWorldContainer`). Where in it a world is depends on the server: [WorldLayout].
      */
     private val worldContainer: File,
     /**
@@ -42,6 +42,9 @@ class WorldRefresher(
       plugin.server.unloadWorld(world, save)
     },
 ) {
+  private val layout: WorldLayout
+    get() = WorldLayout.of(plugin.server, worldContainer)
+
   companion object {
     /** The throwaway world [warmup] loads and unloads. */
     const val WARMUP_WORLD_NAME = "_propel_warmup"
@@ -84,16 +87,24 @@ class WorldRefresher(
    * previous incarnation is unloaded first with `save = false` — the synced files are the
    * authoritative state, and letting the stale incarnation save would overwrite them with exactly
    * the world state the refresh exists to replace.
+   *
+   * A world without files is generated as [generation] says, or refused when that is null.
    */
-  fun refresh(worldName: String): Outcome {
+  fun refresh(worldName: String, generation: Map<String, String>? = null): Outcome {
     val start = System.currentTimeMillis()
     fun failed(message: String) =
         Outcome.Failed(worldName, message, System.currentTimeMillis() - start)
 
     val defaultWorld = plugin.server.worlds.firstOrNull()
-    refreshGuardFailure(worldName, defaultWorld?.name)?.let {
+    refreshGuardFailure(worldName, defaultWorld?.name, generation != null)?.let {
       return failed(it)
     }
+    val creator =
+        try {
+          WorldGeneration.creator(worldName, generation.orEmpty())
+        } catch (e: IllegalArgumentException) {
+          return failed(e.message.orEmpty())
+        }
 
     val previous = plugin.server.getWorld(worldName)
     if (previous != null) {
@@ -110,10 +121,12 @@ class WorldRefresher(
     }
 
     resolveUidCollision(worldName)
-    createWorld(WorldCreator(worldName))
-        ?: return failed("the server refused to load world '$worldName'")
-    plugin.logger.info("Refreshed world '$worldName'")
-    return Outcome.Ok(worldName, System.currentTimeMillis() - start, reloaded = previous != null)
+    val world = createWorld(creator) ?: if (forgetUuid(worldName)) createWorld(creator) else null
+    return if (world == null) failed("the server refused to load world '$worldName'")
+    else {
+      plugin.logger.info("Refreshed world '$worldName'")
+      Outcome.Ok(worldName, System.currentTimeMillis() - start, reloaded = previous != null)
+    }
   }
 
   /**
@@ -136,50 +149,64 @@ class WorldRefresher(
     if (uuid == null || plugin.server.getWorld(uuid) != null) uidFile.delete()
   }
 
+  /**
+   * From Minecraft 26 on a world's UUID is in a file of Paper's own format, so a collision is only
+   * known once the server has refused the world. Without the file it gets a new one. Returns
+   * whether there was one to remove.
+   */
+  private fun forgetUuid(worldName: String): Boolean =
+      layout.candidates(worldName).any { File(it, "data/paper/metadata.dat").delete() }
+
   /** The reason [worldName] can't be refreshed at all, or null when the request is well-formed. */
-  private fun refreshGuardFailure(worldName: String, defaultWorldName: String?): String? =
+  private fun refreshGuardFailure(
+      worldName: String,
+      defaultWorldName: String?,
+      mayGenerate: Boolean,
+  ): String? =
       when {
         worldName.isBlank() -> "worldRefresh needs a worldName"
         worldName == defaultWorldName ->
             "'$worldName' is the server's default world, which Bukkit cannot unload — " +
                 "the dev world must load under a different name than the server's level-name"
-        !File(File(worldContainer, worldName), "level.dat").isFile ->
+        !mayGenerate && !layout.hasWorld(worldName) ->
             "no world files for '$worldName' in ${worldContainer.absolutePath} — " +
                 "world sync must complete before the refresh"
         else -> null
       }
 
   /**
-   * Loads and unloads a throwaway void world, then deletes its directory. Pays the once-per-JVM
-   * JIT/classload cost of the chunk pipeline (~0.4 s) so the session's first real refresh doesn't.
+   * Generates a throwaway void world, saves it and loads it again, then deletes its directory. What
+   * the first refresh of a JVM would have to load and compile is then in the snapshot: on Paper
+   * 26.3 a pushed world took 70 ms to load instead of 190.
    */
   fun warmup(): Outcome {
     val start = System.currentTimeMillis()
-    val dir = File(worldContainer, WARMUP_WORLD_NAME)
-    dir.deleteRecursively() // a leftover from a crashed run must not be loaded as a stale world
+    // A leftover from a crashed run must not be loaded as a stale world.
+    deleteWarmupWorld()
+    val problem = warmupRound(save = true) ?: warmupRound(save = false)
+    if (problem != null) deleteWarmupWorld()
+    val took = System.currentTimeMillis() - start
+    return if (problem != null) Outcome.Failed(WARMUP_WORLD_NAME, problem, took)
+    else Outcome.Ok(WARMUP_WORLD_NAME, took, reloaded = false)
+  }
 
-    val world =
-        createWorld(
-            WorldCreator(WARMUP_WORLD_NAME)
-                .type(WorldType.FLAT)
-                .generatorSettings(VOID_GENERATOR_SETTINGS)
-                .generateStructures(false)
-        )
-            ?: return Outcome.Failed(
-                WARMUP_WORLD_NAME,
-                "the server refused to load the warmup world",
-                System.currentTimeMillis() - start,
-            )
-    val unloaded = unloadWorld(world, false)
-    if (!dir.deleteRecursively()) retryDeleteAsync(dir, DELETE_RETRIES)
-    if (!unloaded) {
-      return Outcome.Failed(
-          WARMUP_WORLD_NAME,
-          "could not unload the warmup world",
-          System.currentTimeMillis() - start,
-      )
-    }
-    return Outcome.Ok(WARMUP_WORLD_NAME, System.currentTimeMillis() - start, reloaded = false)
+  private fun deleteWarmupWorld() =
+      layout.candidates(WARMUP_WORLD_NAME).forEach { it.deleteRecursively() }
+
+  /** Loads the warmup world with one chunk and unloads it. Without [save] its files go as well. */
+  private fun warmupRound(save: Boolean): String? {
+    val creator =
+        WorldCreator(WARMUP_WORLD_NAME)
+            .type(WorldType.FLAT)
+            .generatorSettings(VOID_GENERATOR_SETTINGS)
+            .generateStructures(false)
+    val world = createWorld(creator) ?: return "the server refused to load the warmup world"
+    // Newer servers keep no chunks around a spawn, and so would load none.
+    world.getChunkAt(0, 0)
+    val dir = world.worldFolder // Where the server put it. Not known once it is unloaded.
+    val unloaded = unloadWorld(world, save)
+    if ((!save || !unloaded) && !dir.deleteRecursively()) retryDeleteAsync(dir, DELETE_RETRIES)
+    return if (unloaded) null else "could not unload the warmup world"
   }
 
   /**
@@ -202,7 +229,12 @@ class WorldRefresher(
 }
 
 /** Mirror of the CLI's `WorldRefreshRequest` — same JSON shape, no cross-module dependency. */
-data class HostWorldRefreshRequest(val requestId: String = "", val worldName: String = "")
+data class HostWorldRefreshRequest(
+    val requestId: String = "",
+    val worldName: String = "",
+    /** The `server.properties` about world generation, or null when the world must have files. */
+    val generation: Map<String, String>? = null,
+)
 
 /** Mirror of the CLI's `WorldWarmupRequest`. */
 data class HostWorldWarmupRequest(val requestId: String = "")

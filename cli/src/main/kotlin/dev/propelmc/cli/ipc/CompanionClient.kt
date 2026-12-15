@@ -2,15 +2,15 @@ package dev.propelmc.cli.ipc
 
 import dev.propelmc.cli.instant.CompanionLink
 import dev.propelmc.cli.instant.RedefineCapability
-import java.io.BufferedReader
-import java.io.BufferedWriter
 import java.io.IOException
-import java.io.InputStreamReader
-import java.io.OutputStreamWriter
+import java.io.InputStream
+import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 /** Where the companion listens, as Propel forwards it, and the token this session gave it. */
 internal data class CompanionEndpoint(val host: String, val port: Int, val token: String) {
@@ -45,7 +45,12 @@ internal class CompanionClient(
     private const val CONNECT_ATTEMPT_TIMEOUT_MS = 500
     private const val HANDSHAKE_READ_TIMEOUT_MS = 2_000
     private const val AWAIT_POLL_INTERVAL_MS = 100L
+    private const val PUSH_WATCH_POLL_MS = 50L
     private const val READER_JOIN_TIMEOUT_MS = 500L
+
+    /** How long the next chunk of a delta may take. The companion has it ready on disk. */
+    private const val CHUNK_TIMEOUT_MS = 30_000
+    private val NOTHING = ByteArray(0)
   }
 
   /** Outcome of [connect]'s dial loop. */
@@ -65,8 +70,8 @@ internal class CompanionClient(
   private class ProtocolMismatchException(message: String) : IOException(message)
 
   private val lock = Any()
-  private var socket: Socket? = null
-  private var writer: BufferedWriter? = null
+  private val socketRef = AtomicReference<Socket?>()
+  private var writer: OutputStream? = null
   @Volatile private var readerThread: Thread? = null
 
   @Volatile private var connected = false
@@ -91,6 +96,8 @@ internal class CompanionClient(
   private val reports = LinkedBlockingQueue<LoadReport>()
   private val instantReports = LinkedBlockingQueue<InstantSwapReport>()
   private val worldReports = LinkedBlockingQueue<WorldReport>()
+  private val pushReports = LinkedBlockingQueue<FilesPushed>()
+  @Volatile private var pull: PendingPull<*>? = null
 
   override val isConnected: Boolean
     get() = connected
@@ -128,13 +135,13 @@ internal class CompanionClient(
       )
       candidate.tcpNoDelay = true
       candidate.soTimeout = HANDSHAKE_READ_TIMEOUT_MS
-      val out = BufferedWriter(OutputStreamWriter(candidate.getOutputStream(), Charsets.UTF_8))
-      val reader = BufferedReader(InputStreamReader(candidate.getInputStream(), Charsets.UTF_8))
+      val out = candidate.getOutputStream()
+      val reader = FrameReader(candidate.getInputStream(), CompanionWire::parse)
       val welcome = performHandshake(target, out, reader)
       candidate.soTimeout = 0
       if (welcome.serverReady) serverReady = true
       synchronized(lock) {
-        socket = candidate
+        socketRef.set(candidate)
         writer = out
         // Publish the capability BEFORE flipping `connected`: every reader gates on isConnected,
         // so setting it afterwards leaves a window where another thread sees a live connection
@@ -143,7 +150,7 @@ internal class CompanionClient(
         connected = true
       }
       readerThread =
-          Thread({ readLoop(reader) }, "companion-ipc-reader").apply {
+          Thread({ readLoop(candidate, reader) }, "companion-ipc-reader").apply {
             isDaemon = true
             start()
           }
@@ -168,15 +175,13 @@ internal class CompanionClient(
    */
   private fun performHandshake(
       target: CompanionEndpoint,
-      out: BufferedWriter,
-      reader: BufferedReader,
+      out: OutputStream,
+      reader: FrameReader,
   ): CompanionEvent.Welcome {
     val hello = CompanionWire.encodeHello(target.token)
-    out.write(hello)
-    out.write("\n")
-    out.flush()
-    tee?.record(ProtocolTee.SEND, hello)
-    val line = reader.readLine() ?: throw IOException("companion closed during handshake")
+    out.write("$hello\n".toByteArray())
+    tee?.record(ProtocolTee.SEND, CompanionWire.encodeHello(ProtocolTee.HIDDEN_TOKEN))
+    val line = reader.read()?.line ?: throw IOException("companion closed during handshake")
     tee?.record(ProtocolTee.RECV, line)
     return parseWelcome(line)
   }
@@ -199,47 +204,50 @@ internal class CompanionClient(
    * Reader thread: decodes and dispatches companion events until EOF/error marks the connection
    * dropped. Undecodable lines are skipped (still teed) so an unknown event can't kill the session.
    */
-  private fun readLoop(reader: BufferedReader) {
+  private fun readLoop(connection: Socket, reader: FrameReader) {
     try {
-      while (true) {
-        val line = reader.readLine() ?: break
-        tee?.record(ProtocolTee.RECV, line)
-        when (val event = CompanionWire.decode(line)) {
-          is CompanionEvent.Ready -> serverReady = true
-          is CompanionEvent.SaveComplete -> saveCompletions.put(Unit)
-          is CompanionEvent.Report -> reports.put(event.report)
-          is CompanionEvent.InstantReport -> instantReports.put(event.report)
-          is CompanionEvent.WorldOpReport -> worldReports.put(event.report)
-          // LoadProgress is a streamed stage with no consumer yet; a
-          // Welcome outside the handshake and an unknown line are likewise ignored.
-          is CompanionEvent.LoadProgress,
-          is CompanionEvent.Welcome,
-          null -> {}
-        }
-      }
+      while (true) dispatch(connection, reader, nextFrame(reader) ?: break)
     } catch (_: IOException) {
       // Fall through to the disconnect mark.
     } finally {
       connected = false
+      pull?.connectionDropped()
       // Release the fd promptly on EOF/crash instead of leaving it in CLOSE_WAIT until the
-      // caller closes it. close() is idempotent, so the later close is harmless.
-      synchronized(lock) {
-        try {
-          socket?.close()
-        } catch (_: IOException) {}
-      }
+      // caller closes it. Closed outside `lock` so a blocked write never stalls cleanup.
+      closeSocketNow()
+    }
+  }
+
+  private fun nextFrame(reader: FrameReader): Frame? =
+      reader.read()?.also { tee?.record(ProtocolTee.RECV, it.line) }
+
+  private fun dispatch(connection: Socket, reader: FrameReader, frame: Frame) {
+    when (val event = frame.message?.let(CompanionWire::decode)) {
+      is CompanionEvent.Ready -> serverReady = true
+      is CompanionEvent.SaveComplete -> saveCompletions.put(Unit)
+      is CompanionEvent.Report -> reports.put(event.report)
+      is CompanionEvent.InstantReport -> instantReports.put(event.report)
+      is CompanionEvent.WorldOpReport -> worldReports.put(event.report)
+      is CompanionEvent.PushReport -> pushReports.put(event.report)
+      is CompanionEvent.Delta -> receiveDelta(connection, reader, event.header)
+      // LoadProgress is a streamed stage with no consumer yet; a
+      // Welcome outside the handshake and an unknown line are likewise ignored.
+      is CompanionEvent.LoadProgress,
+      is CompanionEvent.Welcome,
+      null -> {}
     }
   }
 
   /** Sends one raw line, best-effort. A send failure marks the connection dropped. */
-  private fun send(rawLine: String): Boolean {
+  private fun send(rawLine: String): Boolean = send(rawLine, NOTHING, 0)
+
+  private fun send(rawLine: String, payload: ByteArray, length: Int): Boolean {
     synchronized(lock) {
       val out = writer ?: return false
       if (!connected) return false
       return try {
-        out.write(rawLine)
-        out.write("\n")
-        out.flush()
+        out.write("$rawLine\n".toByteArray())
+        if (length > 0) out.write(payload, 0, length)
         tee?.record(ProtocolTee.SEND, rawLine)
         true
       } catch (_: IOException) {
@@ -262,6 +270,137 @@ internal class CompanionClient(
 
   fun sendWorldWarmup(request: WorldWarmupRequest): Boolean =
       send(CompanionWire.encodeWorldWarmup(request))
+
+  /** Lets the players in who wait for this build. Sent once the plugin runs. */
+  fun sendDeployComplete(): Boolean = send(CompanionWire.encodeDeployComplete())
+
+  /** Turns the players away who wait for this build. */
+  fun sendDeployFailed(): Boolean = send(CompanionWire.encodeDeployFailed())
+
+  // ── Files ───────────────────────────────────────────────────────────
+
+  /**
+   * Sends the bundle that [write] writes and waits until the companion has put its files in place.
+   * An exception of [write]'s own is passed on, and the companion drops what it has got so far.
+   */
+  fun pushFiles(
+      request: PushFilesRequest,
+      timeoutMs: Long,
+      write: (OutputStream) -> Unit,
+  ): TransferResult<FilesPushed> {
+    val deadline = System.currentTimeMillis() + timeoutMs
+    val aborted = AtomicReference<TransferResult<FilesPushed>?>()
+    val sent =
+        sendWithDeadline(deadline, aborted) {
+          if (!send(CompanionWire.encodePushFiles(request))) return@sendWithDeadline false
+          Chunks.send(request.requestId, ::send, write)
+          true
+        }
+    aborted.get()?.let {
+      return it
+    }
+    if (!sent) return TransferResult.ServerExited
+    val remaining = (deadline - System.currentTimeMillis()).coerceAtLeast(0L)
+    return await(
+        pushReports,
+        remaining,
+        onDisconnected = { TransferResult.ServerExited },
+        onTimeout = { TransferResult.TimedOut },
+        accept = { it.takeIf { r -> r.requestId == request.requestId }?.toResult() },
+    )
+  }
+
+  private fun sendWithDeadline(
+      deadline: Long,
+      aborted: AtomicReference<TransferResult<FilesPushed>?>,
+      block: () -> Boolean,
+  ): Boolean {
+    val finished = CountDownLatch(1)
+    val watcher =
+        Thread(
+                {
+                  while (!finished.await(PUSH_WATCH_POLL_MS, TimeUnit.MILLISECONDS)) {
+                    val outcome =
+                        when {
+                          !isAlive() -> TransferResult.ServerExited
+                          System.currentTimeMillis() >= deadline -> TransferResult.TimedOut
+                          else -> continue
+                        }
+                    if (aborted.compareAndSet(null, outcome)) {
+                      connected = false
+                      closeSocketNow()
+                    }
+                    return@Thread
+                  }
+                },
+                "companion-ipc-push-watchdog",
+            )
+            .apply {
+              isDaemon = true
+              start()
+            }
+    return try {
+      block()
+    } catch (e: IOException) {
+      if (aborted.get() == null && connected) throw e
+      false
+    } finally {
+      finished.countDown()
+      watcher.join(PUSH_WATCH_POLL_MS * 2)
+    }
+  }
+
+  private fun closeSocketNow() {
+    try {
+      socketRef.getAndSet(null)?.close()
+    } catch (_: IOException) {}
+  }
+
+  private fun FilesPushed.toResult(): TransferResult<FilesPushed> =
+      if (status == TransferStatus.OK) TransferResult.Ok(this)
+      else TransferResult.Failed(message ?: "the server could not take the files")
+
+  /**
+   * Asks for what has changed on the server and hands the bundle to [receive], which runs on the
+   * reader thread. [timeoutMs] is for the companion to save and compare; from then on the bundle
+   * may take as long as it keeps coming.
+   */
+  fun <T> pullDelta(
+      request: PullDeltaRequest,
+      timeoutMs: Long,
+      receive: (FilesDelta, InputStream) -> T,
+  ): TransferResult<T> {
+    val pending = PendingPull(request.requestId, receive)
+    pull = pending
+    try {
+      if (!send(CompanionWire.encodePullDelta(request))) return TransferResult.ServerExited
+      // The reader may have ended before it could see this pull.
+      if (!connected) pending.connectionDropped()
+      return pending.await(timeoutMs, isAlive)
+    } finally {
+      pull = null
+    }
+  }
+
+  /** Runs on the reader thread. Also reads past a delta that nobody waits for any more. */
+  private fun receiveDelta(connection: Socket, reader: FrameReader, header: FilesDelta) {
+    val pending = pull?.takeIf { it.requestId == header.requestId }
+    if (header.status != TransferStatus.OK) {
+      pending?.refused(header.message ?: "the server could not send its files")
+      return
+    }
+    val chunks =
+        ChunkInputStream(
+            header.requestId,
+            next = { nextFrame(reader) },
+            other = { dispatch(connection, reader, it) },
+        )
+    connection.soTimeout = CHUNK_TIMEOUT_MS
+    pending?.receive(header, chunks)
+    chunks.drain()
+    connection.soTimeout = 0
+    pending?.finish()
+  }
 
   /**
    * Waits for the explicit server-readiness event. Readiness already streamed (or snapshotted in
@@ -381,14 +520,11 @@ internal class CompanionClient(
       else LoadWaitResult.Failed(message ?: "plugin load failed", this)
 
   override fun close() {
-    synchronized(lock) {
-      connected = false
-      try {
-        socket?.close()
-      } catch (_: IOException) {}
-      socket = null
-      writer = null
-    }
+    // Close the socket outside `lock` first so any thread blocked in a socket write unblocks
+    // immediately instead of deadlocking shutdown (e.g. Ctrl-C against a frozen VM).
+    connected = false
+    closeSocketNow()
+    synchronized(lock) { writer = null }
     readerThread?.join(READER_JOIN_TIMEOUT_MS)
     readerThread = null
   }

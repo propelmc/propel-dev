@@ -10,7 +10,16 @@ import com.google.gson.annotations.SerializedName
  * On a fresh server this comes strictly before the [LoadRequest]: the other way round, `onEnable`
  * captures `World` objects that the refresh then invalidates.
  */
-internal data class WorldRefreshRequest(val requestId: String, val worldName: String)
+internal data class WorldRefreshRequest(
+    val requestId: String,
+    val worldName: String,
+    /**
+     * How to generate the world when it has no files: the `server.properties` that say so. Null for
+     * a world that has been pushed, whose files are then required. A push that went wrong must not
+     * end in a new world.
+     */
+    val generation: Map<String, String>? = null,
+)
 
 /**
  * Asks the companion to load and unload a throwaway world (`worldWarmup`), so the JVM has compiled

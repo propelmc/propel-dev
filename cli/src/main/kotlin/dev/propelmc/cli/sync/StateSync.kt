@@ -1,0 +1,77 @@
+package dev.propelmc.cli.sync
+
+import dev.propelmc.cli.config.DevWorld
+import dev.propelmc.cli.config.RecipeSynthesizer
+import dev.propelmc.cli.ipc.CompanionClient
+import dev.propelmc.cli.ipc.FilesPushed
+import dev.propelmc.cli.ipc.PullDeltaRequest
+import dev.propelmc.cli.ipc.PushFilesRequest
+import dev.propelmc.cli.ipc.TransferResult
+import dev.propelmc.cli.ipc.WorldRefreshRequest
+import dev.propelmc.cli.ipc.newRequestId
+import dev.propelmc.cli.world.AppliedDelta
+import dev.propelmc.cli.world.DevWorldStore
+import dev.propelmc.cli.world.SyncScope
+import java.nio.file.Files
+import java.nio.file.Path
+
+/**
+ * Carries the project's persistent state into a fresh server and back out of one that is about to
+ * go: the dev world, its players, the plugin's data and the operators.
+ *
+ * In a new server the order is [push], the world refresh, the load, and only then is the deploy
+ * complete. Before a server goes, [pull].
+ */
+internal class StateSync(
+    private val store: DevWorldStore,
+    private val companion: CompanionClient,
+    private val timeoutMs: Long = TIMEOUT_MS,
+) {
+  /** [changes] were applied. [skipped] files have names that only the server can have. */
+  data class Pulled(val changes: AppliedDelta, val skipped: List<String>)
+
+  /**
+   * Sends the state of [scope] and the files of the plugin's [build], by the name each gets in
+   * [guestBuildPath]. A push can also be for the build alone, with [withState] off.
+   */
+  fun push(
+      scope: SyncScope,
+      build: Map<String, Path> = emptyMap(),
+      withState: Boolean = true,
+  ): TransferResult<FilesPushed> {
+    val state = if (withState) store.files(scope) else emptyMap()
+    val files = state + build.mapKeys { (name, _) -> "${SyncPaths.BUILD}/$name" }
+    val request = PushFilesRequest(newRequestId(), scope.world, scope.plugin)
+    return companion.pushFiles(request, timeoutMs) { out ->
+      val bundle = BundleWriter(out)
+      for ((path, file) in files) Files.newInputStream(file).use { bundle.file(path, it) }
+      bundle.finish()
+    }
+  }
+
+  /** Fetches what has changed and puts it in place, all of it or nothing. */
+  fun pull(scope: SyncScope): TransferResult<Pulled> {
+    val request = PullDeltaRequest(newRequestId(), scope.world, scope.plugin, store.manifest(scope))
+    return companion.pullDelta(request, timeoutMs) { header, bundle ->
+      Pulled(store.apply(scope, bundle), header.skipped)
+    }
+  }
+
+  /** Loads the world that was pushed, or generates it when the project has none yet. */
+  fun refreshRequest(world: DevWorld): WorldRefreshRequest {
+    val exists = Files.isDirectory(store.worldDir(world.name))
+    return WorldRefreshRequest(
+        newRequestId(),
+        world.name,
+        generation = if (exists) null else world.generation.mapValues { it.value.toString() },
+    )
+  }
+
+  companion object {
+    private const val TIMEOUT_MS = 60_000L
+
+    /** Where the file that [push] sent as [name] is inside the server. */
+    fun guestBuildPath(name: String): String =
+        "${RecipeSynthesizer.GUEST_SERVER_DIR}/.propel-dev/build/$name"
+  }
+}

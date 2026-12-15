@@ -132,7 +132,7 @@ internal class DevCommand(
 
     fun sessionPending(ui: TerminalUI): Nothing {
       ui.block {
-        error("This build of propel-dev cannot run a dev session yet (pending milestone M2)")
+        error("This build of propel-dev cannot run a dev session yet (pending milestone M3)")
         status("The project's configuration was read without problems")
         status("'propel create', 'propel dev init' and 'propel dev clean' work")
       }

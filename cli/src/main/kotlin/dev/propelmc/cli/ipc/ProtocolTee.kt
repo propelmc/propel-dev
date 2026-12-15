@@ -10,14 +10,15 @@ import java.io.IOException
  * "dir": "send"|"recv", "line": <raw message line>}`.
  *
  * The raw line is stored verbatim (as a string, not re-parsed) so the log is a byte-faithful
- * forensic record and can be replayed through [CompanionWire.decode] in protocol tests. It holds
- * the session token, so it belongs in `.propel/`, never in a commit. Best-effort: a failed append
- * never disturbs the live protocol.
+ * forensic record and can be replayed through [CompanionWire.decode] in protocol tests. The one
+ * exception is the session token, which no log may hold: the handshake is recorded with
+ * [HIDDEN_TOKEN] in its place. Best-effort: a failed append never disturbs the live protocol.
  */
 internal class ProtocolTee(private val file: File) {
   companion object {
     const val SEND = "send"
     const val RECV = "recv"
+    const val HIDDEN_TOKEN = "scrubbed"
   }
 
   init {

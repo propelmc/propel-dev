@@ -17,18 +17,18 @@ import org.bukkit.plugin.java.JavaPlugin
  */
 open class PropelDevCompanionPlugin : JavaPlugin() {
 
-  /**
-   * The session token the CLI must present, or null while none is known, which refuses every
-   * connection. The snapshot never holds one: it is read from Propel's metadata service after a
-   * restore.
-   */
-  @Volatile internal var sessionToken: String? = null
-
+  private var metadata: MdsClient? = null
   private var messageHandler: CompanionMessageHandler? = null
   private var socketServer: CompanionSocketServer? = null
+  private var worldSync: WorldSyncHandler? = null
 
   override fun onEnable() {
-    val socket = buildSocketServer()
+    val loginLatch = DeployLoginLatch(refresh = { metadata?.refresh() })
+    // Brings the session's token after a restore. The snapshot never holds one.
+    val metadata =
+        MdsClient(logger, onChange = { loginLatch.observe(it.version, it.deployPending) })
+    this.metadata = metadata
+    val socket = buildSocketServer(metadata)
     val handler =
         CompanionMessageHandler(
             this,
@@ -36,13 +36,23 @@ open class PropelDevCompanionPlugin : JavaPlugin() {
               InnerPluginHost(server, javaClass.classLoader, ReflectionProbe.probe(server), logger)
             },
             ipc = socket,
+            loginLatch = loginLatch,
         )
     messageHandler = handler
     socketServer = socket
+    worldSync =
+        WorldSyncHandler(
+            server,
+            serverRoot(),
+            logger,
+            ipc = socket,
+            WorldSyncHandler.Threads(main = ::runOnMainThread, background = ::runInBackground),
+        )
 
     server.pluginManager.registerEvents(ErrorCatcher(this), this)
-    server.pluginManager.registerEvents(AutoOpListener(serverRoot()), this)
+    server.pluginManager.registerEvents(AutoOpListener(), this)
     server.pluginManager.registerEvents(SaveProtectionListener(handler), this)
+    server.pluginManager.registerEvents(loginLatch, this)
     // ServerLoadEvent fires once every plugin is loaded and the server is fully started; onEnable
     // is too early. Readiness is an explicit message, never inferred from the connection.
     server.pluginManager.registerEvents(
@@ -54,6 +64,8 @@ open class PropelDevCompanionPlugin : JavaPlugin() {
         },
         this,
     )
+    // Nothing while the snapshot is built, but a server in native mode may start with it.
+    metadata.refresh()
     // Last: nothing can connect before everything above is in place. A port already in use throws,
     // and Paper logs it and disables the companion.
     val port = socket.start()
@@ -99,10 +111,10 @@ open class PropelDevCompanionPlugin : JavaPlugin() {
    * The socket endpoint with every message hopped onto the server main thread before it reaches the
    * handler, whose state is main-thread-confined. The handler is assigned before the socket starts.
    */
-  private fun buildSocketServer(): CompanionSocketServer =
+  private fun buildSocketServer(metadata: MdsClient): CompanionSocketServer =
       CompanionSocketServer(
           logger,
-          tokenProvider = { sessionToken },
+          tokenProvider = { metadata.refresh().devToken },
           messages =
               CompanionMessages(
                   onStatus = onMainThread(CompanionMessageHandler::handleStatus),
@@ -110,14 +122,36 @@ open class PropelDevCompanionPlugin : JavaPlugin() {
                   onInstantSwap = onMainThread(CompanionMessageHandler::handleInstantSwap),
                   onWorldRefresh = onMainThread(CompanionMessageHandler::handleWorldRefresh),
                   onWorldWarmup = onMainThread(CompanionMessageHandler::handleWorldWarmup),
+                  onPushFiles = { request, files -> sync().handlePush(request, files) },
+                  onPullDelta = { runOnMainThread { sync().handlePull(it) } },
+                  onDeployComplete = {
+                    metadata.refresh()
+                    runOnMainThread { handler().handleDeployComplete() }
+                  },
+                  onDeployFailed = {
+                    metadata.refresh()
+                    runOnMainThread { handler().handleDeployFailed() }
+                  },
               ),
       )
 
   private fun <T> onMainThread(handle: CompanionMessageHandler.(T) -> Unit): (T) -> Unit =
       { value ->
-        val handler = checkNotNull(messageHandler) { "message before the companion was enabled" }
-        server.scheduler.runTask(this, Runnable { handler.handle(value) })
+        runOnMainThread { handler().handle(value) }
       }
+
+  private fun runOnMainThread(task: () -> Unit) {
+    server.scheduler.runTask(this, task)
+  }
+
+  private fun runInBackground(task: () -> Unit) {
+    server.scheduler.runTaskAsynchronously(this, task)
+  }
+
+  private fun handler() =
+      checkNotNull(messageHandler) { "message before the companion was enabled" }
+
+  private fun sync() = checkNotNull(worldSync) { "message before the companion was enabled" }
 
   /** `<root>/plugins/<name>` is the data folder, so the root is two levels up. */
   private fun serverRoot(): File = dataFolder.absoluteFile.parentFile.parentFile

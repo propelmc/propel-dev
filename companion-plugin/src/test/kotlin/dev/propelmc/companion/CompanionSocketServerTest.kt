@@ -6,8 +6,11 @@ import dev.propelmc.companion.CompanionSocketServer.StatusUpdate
 import dev.propelmc.companion.host.HostLoadReport
 import dev.propelmc.companion.host.HostLoadRequest
 import dev.propelmc.companion.host.HostLoadStatus
+import dev.propelmc.companion.sync.FileStamp
+import dev.propelmc.companion.testing.freePort
 import java.io.BufferedReader
 import java.io.BufferedWriter
+import java.io.File
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.BindException
@@ -15,6 +18,7 @@ import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.NetworkInterface
 import java.net.Socket
+import java.net.SocketException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.logging.Logger
 import org.junit.jupiter.api.AfterEach
@@ -27,6 +31,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 
 /**
  * Exercises [CompanionSocketServer] against a real localhost TCP client speaking the CLI's wire
@@ -46,6 +51,9 @@ class CompanionSocketServerTest {
   private val instantSwaps = CopyOnWriteArrayList<HostInstantSwapRequest>()
   private val worldRefreshes = CopyOnWriteArrayList<HostWorldRefreshRequest>()
   private val worldWarmups = CopyOnWriteArrayList<HostWorldWarmupRequest>()
+  private val pushes = CopyOnWriteArrayList<Pair<HostPushFilesRequest, String>>()
+  private val pulls = CopyOnWriteArrayList<HostPullDeltaRequest>()
+  private val deploys = CopyOnWriteArrayList<String>()
   private lateinit var server: CompanionSocketServer
   private val openSockets = mutableListOf<Socket>()
 
@@ -62,9 +70,16 @@ class CompanionSocketServerTest {
                     onInstantSwap = { instantSwaps += it },
                     onWorldRefresh = { worldRefreshes += it },
                     onWorldWarmup = { worldWarmups += it },
+                    onPushFiles = { request, files ->
+                      if (request.worldName == "unread") error("no interest in the files")
+                      pushes += request to files.readBytes().decodeToString()
+                    },
+                    onPullDelta = { pulls += it },
+                    onDeployComplete = { deploys += "complete" },
+                    onDeployFailed = { deploys += "failed" },
                 ),
             capability = HostRedefineCapability.BODY_ONLY,
-            port = 0,
+            port = freePort(),
         )
   }
 
@@ -400,7 +415,7 @@ class CompanionSocketServerTest {
                   error("plugin is disabled")
                 }
             ),
-            port = 0,
+            port = freePort(),
         )
     throwing.use {
       port = it.start()
@@ -409,6 +424,182 @@ class CompanionSocketServerTest {
       client.send("""{"type":"status","state":"ready"}""")
       awaitTrue("both dispatched") { statuses.size == 2 }
     }
+  }
+
+  // ── Files and deploys ───────────────────────────────────────────────
+
+  private fun chunk(id: String, payload: String, last: Boolean) =
+      """{"type":"chunk","requestId":"$id","payload":${payload.length},"last":$last}""" +
+          "\n" +
+          payload
+
+  private fun Client.sendRaw(text: String) {
+    writer.write(text)
+    writer.flush()
+  }
+
+  @Test
+  fun `a push is handed over as one stream, with what comes in between dispatched`() {
+    port = server.start()
+    val (client, _) = connect()
+
+    client.send("""{"type":"pushFiles","requestId":"p","worldName":"dev","pluginName":"Sample"}""")
+    client.sendRaw(chunk("p", "first\n", last = false))
+    client.send("""{"type":"status","state":"building"}""")
+    client.sendRaw(chunk("p", "second", last = true))
+    client.send("""{"type":"status","state":"ready"}""")
+
+    awaitTrue("everything dispatched") { statuses.size == 2 }
+    assertEquals(
+        listOf(HostPushFilesRequest("p", "dev", "Sample") to "first\nsecond"),
+        pushes.toList(),
+    )
+  }
+
+  @Test
+  fun `files nobody reads do not get in the way of what follows`() {
+    port = server.start()
+    val (client, _) = connect()
+
+    client.send("""{"type":"pushFiles","requestId":"p","worldName":"unread"}""")
+    client.sendRaw(chunk("p", "{\"type\":", last = false))
+    client.sendRaw(chunk("p", "\"x\"}\n", last = true))
+    client.sendRaw(chunk("stray", "left over", last = false))
+    client.send("""{"type":"status","state":"ready"}""")
+
+    awaitTrue("status dispatched") { statuses.isNotEmpty() }
+    assertTrue(pushes.isEmpty())
+  }
+
+  @Test
+  fun `a connection that drops during a push clears the slot`() {
+    port = server.start()
+    val (client, _) = connect()
+    client.send("""{"type":"pushFiles","requestId":"p","worldName":"dev"}""")
+    client.sendRaw(chunk("p", "first", last = false))
+    client.socket.close()
+
+    val (next, _) = connect()
+    server.sendSaveComplete()
+
+    assertNotNull(next.readLine())
+    assertTrue(pushes.isEmpty())
+  }
+
+  @Test
+  fun `a pull is dispatched with its manifest`() {
+    port = server.start()
+    val (client, _) = connect()
+
+    client.send(
+        """{"type":"pullDelta","requestId":"d","worldName":"dev","pluginName":"Sample",""" +
+            """"manifest":{"world/level.dat":{"size":3,"crc32":4157704578}}}"""
+    )
+
+    awaitTrue("pull dispatched") { pulls.isNotEmpty() }
+    val manifest = mapOf("world/level.dat" to FileStamp(3, 4_157_704_578))
+    assertEquals(HostPullDeltaRequest("d", "dev", "Sample", manifest), pulls.single())
+  }
+
+  @Test
+  fun `the end of a deploy is dispatched, whichever it is`() {
+    port = server.start()
+    val (client, _) = connect()
+
+    client.send("""{"type":"deployComplete"}""")
+    client.send("""{"type":"deployFailed"}""")
+
+    awaitTrue("both dispatched") { deploys.size == 2 }
+    assertEquals(listOf("complete", "failed"), deploys.toList())
+  }
+
+  @Test
+  fun `the answer to a push has its wire shape`() {
+    port = server.start()
+    val (client, _) = connect()
+
+    server.sendFilesPushed(HostFilesPushed("p", HostTransferStatus.OK, files = 2, bytes = 9))
+
+    assertEquals(
+        """{"requestId":"p","status":"ok","files":2,"bytes":9,"durationMs":0,""" +
+            """"type":"filesPushed"}""",
+        client.readLine(),
+    )
+  }
+
+  @Test
+  fun `a delta is followed by its bundle`(@TempDir temp: File) {
+    port = server.start()
+    val (client, _) = connect()
+    val bundle = File(temp, "bundle").apply { writeText("the bundle") }
+
+    server.sendFilesDelta(
+        HostFilesDelta("d", HostTransferStatus.OK, changed = 1, skipped = listOf("a:b")),
+        bundle,
+    )
+    server.sendSaveComplete()
+
+    val header = gson.fromJson(client.readLine(), JsonObject::class.java)
+    assertEquals("filesDelta", header.get("type").asString)
+    assertEquals(1, header.get("changed").asInt)
+    assertEquals("a:b", header.getAsJsonArray("skipped").single().asString)
+    assertEquals(
+        """{"type":"chunk","requestId":"d","payload":10,"last":true}""",
+        client.readLine(),
+    )
+    val payload = CharArray(10)
+    assertEquals(10, client.reader.read(payload))
+    assertEquals("the bundle", String(payload))
+    assertTrue(client.readLine()!!.contains("saveComplete"))
+  }
+
+  @Test
+  fun `a failed delta has no bundle, and one that cannot be read is broken off`(
+      @TempDir temp: File
+  ) {
+    port = server.start()
+    val (client, _) = connect()
+    val missing = File(temp, "missing")
+
+    server.sendFilesDelta(HostFilesDelta("a", HostTransferStatus.FAILED, message = "no"), missing)
+    server.sendFilesDelta(HostFilesDelta("b", HostTransferStatus.OK), missing)
+    server.sendSaveComplete()
+
+    assertTrue(client.readLine()!!.contains("\"failed\""))
+    assertTrue(client.readLine()!!.contains("\"filesDelta\""))
+    assertTrue(client.readLine()!!.contains("\"abort\":true"))
+    assertTrue(client.readLine()!!.contains("saveComplete"))
+  }
+
+  @Test
+  fun `a delta nobody is there for is dropped`(@TempDir temp: File) {
+    port = server.start()
+    server.sendFilesDelta(HostFilesDelta("d", HostTransferStatus.OK), File(temp, "missing"))
+    // As for every other send, there is nothing to see but that it does not throw.
+  }
+
+  @Test
+  fun `a hello without an end is not read to its end`() {
+    port = server.start()
+    val socket = Socket(InetAddress.getLoopbackAddress(), port).also { openSockets += it }
+    socket.soTimeout = 2_000 // Less than a hello may take.
+    Client(socket).sendRaw("x".repeat(5_000))
+
+    val end = runCatching { socket.inputStream.read() }
+
+    // What it has not read turns the end of the connection into a reset on some systems.
+    assertTrue(end.getOrNull() == -1 || end.exceptionOrNull() is SocketException, "$end")
+    assertEquals("welcome", connect().second.get("type").asString)
+  }
+
+  @Test
+  fun `a payload of an impossible size drops the connection`() {
+    port = server.start()
+    val (client, _) = connect()
+
+    client.send("""{"type":"chunk","requestId":"p","payload":99999999}""")
+
+    assertNull(client.readLine())
   }
 
   // ── Events out ──────────────────────────────────────────────────────
@@ -509,7 +700,12 @@ class CompanionSocketServerTest {
     // streamed `ready` event that follows.
     repeat(40) { iteration ->
       val fresh =
-          CompanionSocketServer(Logger.getLogger("test"), { token }, CompanionMessages(), port = 0)
+          CompanionSocketServer(
+              Logger.getLogger("test"),
+              { token },
+              CompanionMessages(),
+              port = freePort(),
+          )
       try {
         val port = fresh.start()
         val socket = Socket()

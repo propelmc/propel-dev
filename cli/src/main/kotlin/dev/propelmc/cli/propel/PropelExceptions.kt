@@ -1,0 +1,49 @@
+package dev.propelmc.cli.propel
+
+import com.google.gson.JsonObject
+import java.io.IOException
+
+/** A call to Propel's API that came to nothing. Every message is meant for the user. */
+internal sealed class PropelException(message: String, cause: Throwable? = null) :
+    IOException(message, cause)
+
+/**
+ * Propel answered with an error. [code] is one of its stable error codes (`not_found`, `in_use`,
+ * `recipe_invalid`…) and the only part to decide anything by. [status] is null for an error that
+ * ended a stream, which had begun with a 200.
+ */
+internal class PropelApiException(
+    val status: Int?,
+    val code: String,
+    message: String,
+    val retryable: Boolean = false,
+    val details: JsonObject? = null,
+) : PropelException(message) {
+
+  /** `recipe_invalid` lists each problem; other errors have none. */
+  val problems: List<String>
+    get() =
+        details
+            ?.get("problems")
+            ?.takeIf { it.isJsonArray }
+            ?.asJsonArray
+            ?.filter { it.isJsonPrimitive }
+            ?.map { it.asString }
+            .orEmpty()
+
+  companion object {
+    const val UNAUTHORIZED = "unauthorized"
+    const val NOT_FOUND = "not_found"
+
+    /** For an error answer that isn't in Propel's shape. */
+    const val UNKNOWN = "unknown"
+  }
+}
+
+/** No Propel daemon answers: nothing listens, what does isn't Propel, or it went quiet. */
+internal class PropelUnreachableException(message: String, cause: Throwable? = null) :
+    PropelException(message, cause)
+
+/** Propel answered, but with something this build of propel-dev can't read. */
+internal class PropelProtocolException(message: String, cause: Throwable? = null) :
+    PropelException(message, cause)

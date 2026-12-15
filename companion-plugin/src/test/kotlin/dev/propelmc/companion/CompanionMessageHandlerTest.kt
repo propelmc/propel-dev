@@ -10,12 +10,13 @@ import dev.propelmc.companion.host.HostLoadStatus
 import dev.propelmc.companion.host.InnerPluginHost
 import dev.propelmc.companion.host.ReflectionProbe
 import dev.propelmc.companion.host.UnsupportedPaperVersionException
+import dev.propelmc.companion.testing.FakeServerWithSpm
+import dev.propelmc.companion.testing.WorldsServerMock
 import java.io.File
 import java.util.logging.Logger
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.Server
 import org.bukkit.command.SimpleCommandMap
-import org.bukkit.plugin.PluginManager
 import org.bukkit.plugin.SimplePluginManager
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -27,7 +28,6 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.mockbukkit.mockbukkit.MockBukkit
-import org.mockbukkit.mockbukkit.ServerMock
 
 /**
  * Drives [CompanionMessageHandler.handleLoadRequest] / [CompanionMessageHandler.handleStatus]
@@ -44,7 +44,7 @@ class CompanionMessageHandlerTest {
 
   @TempDir lateinit var tempDir: File
 
-  private lateinit var server: ServerMock
+  private lateinit var server: WorldsServerMock
   private lateinit var hostingPlugin: org.bukkit.plugin.java.JavaPlugin
   private lateinit var fakeHost: RecordingHost
   private lateinit var ipc: RecordingIpc
@@ -55,10 +55,9 @@ class CompanionMessageHandlerTest {
 
   @BeforeEach
   fun setUp() {
-    server = MockBukkit.mock(SavingServerMock())
-    hostingPlugin = MockBukkit.createMockPlugin("PropelDev")
-
     serverRoot = File(tempDir, "server").apply { mkdirs() }
+    server = MockBukkit.mock(WorldsServerMock(serverRoot))
+    hostingPlugin = MockBukkit.createMockPlugin("PropelDev")
 
     val spm = SimplePluginManager(server, SimpleCommandMap(server, mutableMapOf()))
     fakeServer = FakeServerWithSpm(server, spm)
@@ -476,6 +475,7 @@ class CompanionMessageHandlerTest {
 
   @Test
   fun `a successful world refresh is answered with an ok report`() {
+    server.addDefaultWorld()
     File(serverRoot, "devworld").mkdirs()
     File(serverRoot, "devworld/level.dat").writeText("level")
 
@@ -489,7 +489,19 @@ class CompanionMessageHandlerTest {
   }
 
   @Test
+  fun `a refresh passes on how to generate a world that is new`() {
+    server.addDefaultWorld()
+    val generation = mapOf("level-type" to "flat")
+
+    handler.handleWorldRefresh(HostWorldRefreshRequest("w2", "devworld", generation))
+
+    assertEquals(HostWorldOpStatus.OK, ipc.worldReports.single().status)
+    assertNotNull(server.getWorld("devworld"))
+  }
+
+  @Test
   fun `a world warmup is answered with an ok report`() {
+    server.addDefaultWorld()
     handler.handleWorldWarmup(HostWorldWarmupRequest(requestId = "w3"))
 
     val report = ipc.worldReports.single()
@@ -660,6 +672,10 @@ class CompanionMessageHandlerTest {
       worldReports += report
       order += "worldReport"
     }
+
+    override fun sendFilesPushed(report: HostFilesPushed) = error("not this handler's")
+
+    override fun sendFilesDelta(header: HostFilesDelta, bundle: File?) = error("not this handler's")
   }
 
   /** Open InnerPluginHost subclass that records dispatches for assertion. */
@@ -679,17 +695,5 @@ class CompanionMessageHandlerTest {
     }
 
     override fun current(): org.bukkit.plugin.java.JavaPlugin? = null
-  }
-
-  private class FakeServerWithSpm(
-      private val delegate: Server,
-      private val spm: SimplePluginManager,
-  ) : Server by delegate {
-    override fun getPluginManager(): PluginManager = spm
-  }
-
-  /** MockBukkit does not implement `savePlayers`, and its exception would skip the save tests. */
-  private class SavingServerMock : ServerMock() {
-    override fun savePlayers() = Unit
   }
 }

@@ -45,6 +45,8 @@ class CompanionMessageHandler(
     private val worldRefresherProvider: () -> WorldRefresher = {
       WorldRefresher(plugin, serverRoot)
     },
+    /** Who waits for the plugin to load. */
+    private val loginLatch: DeployLoginLatch = DeployLoginLatch(),
 ) {
   companion object {
     /** Streamed stage sent when a load request is accepted for dispatch. */
@@ -183,6 +185,16 @@ class CompanionMessageHandler(
     }
   }
 
+  // ── The deploy (`deployComplete` / `deployFailed` messages) ────────
+
+  /** The CLI has pushed the state, loaded the world and seen the plugin load: players may join. */
+  fun handleDeployComplete() = loginLatch.complete()
+
+  /**
+   * There is nothing to join: turns away whoever waits, and whoever comes before the next build.
+   */
+  fun handleDeployFailed() = loginLatch.fail()
+
   // ── Instant swaps (`instantSwap` messages) ─────────────────────────
 
   /**
@@ -252,7 +264,7 @@ class CompanionMessageHandler(
    */
   fun handleWorldRefresh(request: HostWorldRefreshRequest) {
     answerWorldReport(request.requestId, HostWorldOp.REFRESH, request.worldName) {
-      it.refresh(request.worldName)
+      it.refresh(request.worldName, request.generation)
     }
   }
 

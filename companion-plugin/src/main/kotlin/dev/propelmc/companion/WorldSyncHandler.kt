@@ -1,0 +1,381 @@
+package dev.propelmc.companion
+
+import com.google.gson.annotations.SerializedName
+import dev.propelmc.companion.sync.BundleReader
+import dev.propelmc.companion.sync.BundleWriter
+import dev.propelmc.companion.sync.FileStamp
+import dev.propelmc.companion.sync.Operators
+import dev.propelmc.companion.sync.SyncPaths
+import dev.propelmc.companion.sync.stampOf
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.NoSuchFileException
+import java.nio.file.Path
+import java.util.logging.Level
+import java.util.logging.Logger
+import org.bukkit.Server
+
+/**
+ * Takes the project's state into this server (`pushFiles`) and gives it back (`pullDelta`). The
+ * files themselves belong to the CLI; what is here lasts as long as the server.
+ *
+ * The work is split by thread. A bundle is unpacked, and a delta sent, off the main thread, since
+ * both wait for the network. What touches the server runs on it: saving, comparing, and putting
+ * files in place, so that nothing writes a file while it is read or replaced.
+ */
+class WorldSyncHandler(
+    private val server: Server,
+    private val serverRoot: File,
+    private val logger: Logger,
+    private val ipc: CompanionIpc,
+    private val threads: Threads,
+) {
+  /** Both run a task later, on the thread they are named after. */
+  class Threads(val main: (() -> Unit) -> Unit, val background: (() -> Unit) -> Unit)
+
+  private val state = File(serverRoot, ".propel-dev")
+  private val operators = Operators(server)
+  private val layout: WorldLayout
+    get() = WorldLayout.of(server, serverRoot)
+
+  /**
+   * The roots that a push has filled. Only there does a file that is missing mean that it was
+   * deleted: in a server that never got the world, all of them are. Main thread only.
+   */
+  private val pushed = mutableSetOf<String>()
+
+  // ── Push ────────────────────────────────────────────────────────────
+
+  private class Unpacked(val directory: File, val files: Map<String, FileStamp>)
+
+  /** Unpacks [bundle] on the calling thread, then has the main thread put it in place. */
+  fun handlePush(request: HostPushFilesRequest, bundle: InputStream) {
+    val start = System.currentTimeMillis()
+    val directory = File(state, "incoming-${System.nanoTime()}")
+    answeringFailure(request, start, directory) {
+      val unpacked = unpack(request, directory, bundle)
+      threads.main {
+        answeringFailure(request, start, directory) {
+          place(request, unpacked)
+          directory.deleteRecursively()
+          ipc.sendFilesPushed(
+              HostFilesPushed(
+                  requestId = request.requestId,
+                  status = HostTransferStatus.OK,
+                  files = unpacked.files.size,
+                  bytes = unpacked.files.values.sumOf { it.size },
+                  durationMs = System.currentTimeMillis() - start,
+              )
+          )
+        }
+      }
+    }
+  }
+
+  private fun answeringFailure(
+      request: HostPushFilesRequest,
+      start: Long,
+      directory: File,
+      work: () -> Unit,
+  ) {
+    try {
+      work()
+    } catch (@Suppress("TooGenericExceptionCaught") e: Exception) { // The CLI waits for an answer.
+      logger.log(Level.WARNING, "Could not take the files the CLI sent", e)
+      directory.deleteRecursively()
+      ipc.sendFilesPushed(
+          HostFilesPushed(
+              requestId = request.requestId,
+              status = HostTransferStatus.FAILED,
+              durationMs = System.currentTimeMillis() - start,
+              message = messageOf(e),
+          )
+      )
+    }
+  }
+
+  private fun unpack(
+      request: HostPushFilesRequest,
+      directory: File,
+      bundle: InputStream,
+  ): Unpacked {
+    val target =
+        object : BundleReader.Target {
+          override fun open(path: String): OutputStream {
+            rootOf(path, request.pluginName)
+            val file = SyncPaths.resolve(directory, path)
+            file.parentFile.mkdirs()
+            return file.outputStream()
+          }
+
+          override fun deleted(path: String) =
+              throw IOException("a push deletes nothing, but names \"$path\"")
+        }
+    return Unpacked(directory, BundleReader(bundle).read(target))
+  }
+
+  /** The root that [path] is in. Refuses a file that belongs to nothing the CLI may send. */
+  private fun rootOf(path: String, pluginName: String): String {
+    val root = path.substringBefore('/')
+    val allowed =
+        when (root) {
+          SyncPaths.WORLD,
+          SyncPaths.BUILD -> '/' in path
+          SyncPaths.PLAYERS -> path.split('/').let { it.size > 2 && it[1] in PLAYER_FILES }
+          SyncPaths.PLUGINS -> path.startsWith("${SyncPaths.PLUGINS}/$pluginName/")
+          else -> path == SyncPaths.OPS
+        }
+    if (!allowed) throw IOException("no place for \"$path\" in this server")
+    return root
+  }
+
+  private fun place(request: HostPushFilesRequest, unpacked: Unpacked) {
+    val roots = unpacked.files.keys.mapTo(sortedSetOf()) { rootOf(it, request.pluginName) }
+    // Everything that can refuse comes first, so that a refusal has changed nothing.
+    val world = if (SyncPaths.WORLD in roots) placeForWorld(request.worldName, unpacked) else null
+    val players = if (SyncPaths.PLAYERS in roots) layout.players else emptyMap()
+    if (SyncPaths.OPS in roots) {
+      operators.replaceWith(File(unpacked.directory, SyncPaths.OPS).readText())
+    }
+    if (world != null) {
+      layout.candidates(request.worldName).forEach(::delete)
+      move(File(unpacked.directory, SyncPaths.WORLD), world)
+    }
+    for ((name, place) in players) {
+      move(File(unpacked.directory, "${SyncPaths.PLAYERS}/$name"), place)
+    }
+    if (SyncPaths.PLUGINS in roots) {
+      val data = "${SyncPaths.PLUGINS}/${request.pluginName}"
+      move(File(unpacked.directory, data), File(serverRoot, data))
+    }
+    if (SyncPaths.BUILD in roots) {
+      move(File(unpacked.directory, SyncPaths.BUILD), File(state, SyncPaths.BUILD))
+    }
+    pushed += roots
+  }
+
+  private fun placeForWorld(name: String, unpacked: Unpacked): File {
+    SyncPaths.requireSafe(name)
+    val levelDat = "${SyncPaths.WORLD}/${WorldLayout.LEVEL_DAT}" in unpacked.files
+    val target =
+        layout.placeFor(name, levelDat)
+            ?: throw IOException(
+                "the world '$name' has no level.dat: it was last played on Minecraft 26 or later, " +
+                    "and this server cannot read it"
+            )
+    val occupied =
+        layout.candidates(name).map { it.absoluteFile.normalize() }.toSet() +
+            target.absoluteFile.normalize()
+    val collidesWithLoaded =
+        server.worlds.any { it.name == name || it.worldFolder.absoluteFile.normalize() in occupied }
+    if (collidesWithLoaded) {
+      throw IOException("the world '$name' is loaded; its files can only go into a fresh server")
+    }
+    return target
+  }
+
+  /** [from] takes the place of [to]; without it, [to] is gone. */
+  private fun move(from: File, to: File) {
+    delete(to)
+    if (!from.exists()) return
+    Files.createDirectories(to.parentFile.toPath())
+    Files.move(from.toPath(), to.toPath())
+  }
+
+  private fun delete(file: File) {
+    if (!file.deleteRecursively()) throw IOException("could not replace $file")
+  }
+
+  // ── Pull ────────────────────────────────────────────────────────────
+
+  /** Saves and compares on the main thread, then sends the delta on another one. */
+  fun handlePull(request: HostPullDeltaRequest) {
+    val start = System.currentTimeMillis()
+    val spool = File(state, "outgoing-${System.nanoTime()}.bundle")
+    val header =
+        try {
+          collect(request, spool, start)
+        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) { // As for a push.
+          logger.log(Level.WARNING, "Could not collect what has changed", e)
+          spool.delete()
+          HostFilesDelta(
+              requestId = request.requestId,
+              status = HostTransferStatus.FAILED,
+              durationMs = System.currentTimeMillis() - start,
+              message = messageOf(e),
+          )
+        }
+    threads.background {
+      try {
+        ipc.sendFilesDelta(header, spool.takeIf { it.exists() })
+      } finally {
+        spool.delete()
+      }
+    }
+  }
+
+  /** One pull on its way into its bundle. */
+  private class Delta(val known: Map<String, FileStamp>, val bundle: BundleWriter) {
+    val seen = mutableSetOf<String>()
+    val skipped = mutableListOf<String>()
+    var changed = 0
+  }
+
+  private fun collect(request: HostPullDeltaRequest, spool: File, start: Long): HostFilesDelta {
+    SyncPaths.requireSafe(request.pluginName)
+    server.savePlayers()
+    val world = server.getWorld(request.worldName)
+    // Paper's plain save() returns before the region files are written.
+    world?.save(true)
+
+    val directories = buildMap {
+      world?.let { put(SyncPaths.WORLD, it.worldFolder) }
+      layout.players.forEach { (name, place) -> put("${SyncPaths.PLAYERS}/$name", place) }
+      val data = "${SyncPaths.PLUGINS}/${request.pluginName}"
+      put(data, File(serverRoot, data))
+    }
+    Files.createDirectories(state.toPath())
+    return spool.outputStream().buffered().use { out ->
+      val delta = Delta(request.manifest, BundleWriter(out))
+      val roots = (directories.keys.map { it.substringBefore('/') } + SyncPaths.OPS).toSet()
+      val covered = roots.filter { isOurs(it, request.manifest) }
+      for ((path, directory) in directories) {
+        if (path.substringBefore('/') in covered) delta.addTree(path, directory)
+      }
+      if (SyncPaths.OPS in covered) {
+        delta.add(SyncPaths.OPS) { operators.export().byteInputStream() }
+      }
+      val deleted = request.manifest.keys.filter { it.substringBefore('/') in covered } - delta.seen
+      deleted.forEach(delta.bundle::deleted)
+      delta.bundle.finish()
+      HostFilesDelta(
+          requestId = request.requestId,
+          status = HostTransferStatus.OK,
+          changed = delta.changed,
+          deleted = deleted.size,
+          durationMs = System.currentTimeMillis() - start,
+          skipped = delta.skipped,
+      )
+    }
+  }
+
+  /**
+   * Whether this server's files of [root] go on from the CLI's: it got them from there, or the CLI
+   * has none. Otherwise a push went wrong, and what is here must not replace what is there.
+   */
+  private fun isOurs(root: String, known: Map<String, FileStamp>): Boolean =
+      root in pushed || known.keys.none { it.substringBefore('/') == root }
+
+  private fun Delta.addTree(path: String, directory: File) {
+    val children =
+        try {
+          Files.list(directory.toPath()).use { stream ->
+            stream.sorted(Comparator.comparing { it.fileName.toString() }).toList()
+          }
+        } catch (_: NoSuchFileException) {
+          return
+        }
+    for (child in children) {
+      val fileName = child.fileName.toString()
+      if (fileName in IGNORED) continue
+      val name = "$path/$fileName"
+      when {
+        !SyncPaths.isSafe(name) -> skipped += name
+        Files.isDirectory(child, NOFOLLOW_LINKS) -> addTree(name, child.toFile())
+        Files.isRegularFile(child, NOFOLLOW_LINKS) -> addFile(name, child)
+        Files.exists(child, NOFOLLOW_LINKS) -> skipped += name // A link or stranger.
+      }
+    }
+  }
+
+  private fun Delta.addFile(path: String, file: Path) {
+    val before = known[path]
+    if (before != null) {
+      val stream = openIfPresent(file) ?: return
+      if (stream.use(::stampOf) == before) {
+        seen += path
+        return
+      }
+    }
+    val stream = openIfPresent(file) ?: return
+    stream.use { bundle.file(path, it) }
+    seen += path
+    changed++
+  }
+
+  private fun openIfPresent(file: Path): InputStream? =
+      try {
+        Files.newInputStream(file, NOFOLLOW_LINKS)
+      } catch (_: NoSuchFileException) {
+        null
+      }
+
+  private fun Delta.add(path: String, open: () -> InputStream) {
+    seen += path
+    val before = known[path]
+    if (before != null && open().use(::stampOf) == before) return
+    open().use { bundle.file(path, it) }
+    changed++
+  }
+
+  private fun messageOf(e: Exception): String =
+      if (e is IOException) e.message ?: e.javaClass.simpleName
+      else "${e.javaClass.simpleName}: ${e.message}"
+
+  private companion object {
+    val PLAYER_FILES = setOf("data", "stats", "advancements")
+
+    /** Says which process has the world open, and nothing about the world. */
+    val IGNORED = setOf("session.lock")
+  }
+}
+
+/** Mirror of the CLI's `PushFilesRequest`. */
+data class HostPushFilesRequest(
+    val requestId: String = "",
+    val worldName: String = "",
+    val pluginName: String = "",
+)
+
+/** Mirror of the CLI's `PullDeltaRequest`. */
+data class HostPullDeltaRequest(
+    val requestId: String = "",
+    val worldName: String = "",
+    val pluginName: String = "",
+    /** What the CLI has, by logical path. */
+    val manifest: Map<String, FileStamp> = emptyMap(),
+)
+
+/** Mirror of the CLI's `TransferStatus`; serialized as the lowercase value. */
+enum class HostTransferStatus {
+  @SerializedName("ok") OK,
+  @SerializedName("failed") FAILED,
+}
+
+/** Mirror of the CLI's `FilesPushed`, sent as a `filesPushed` message. */
+data class HostFilesPushed(
+    val requestId: String,
+    val status: HostTransferStatus,
+    val files: Int = 0,
+    val bytes: Long = 0,
+    val durationMs: Long = 0,
+    val message: String? = null,
+)
+
+/**
+ * Mirror of the CLI's `FilesDelta`, sent as a `filesDelta` message. The chunks of a bundle follow
+ * one that is [HostTransferStatus.OK].
+ */
+data class HostFilesDelta(
+    val requestId: String,
+    val status: HostTransferStatus,
+    val changed: Int = 0,
+    val deleted: Int = 0,
+    val durationMs: Long = 0,
+    val skipped: List<String> = emptyList(),
+    val message: String? = null,
+)

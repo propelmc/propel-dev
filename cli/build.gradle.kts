@@ -30,6 +30,24 @@ dependencies {
   testRuntimeOnly(libs.junit.platform.launcher)
 }
 
+val live = "live"
+
+tasks.test { useJUnitPlatform { excludeTags(live) } }
+
+// The tests that need a real Propel: they build a snapshot and start servers on this machine, with
+// the Paper version of -PlivePaper.
+tasks.register<Test>("liveTest") {
+  description = "Runs a session's steps against the Propel daemon on this machine."
+  group = LifecycleBasePlugin.VERIFICATION_GROUP
+  testClassesDirs = sourceSets.test.get().output.classesDirs
+  classpath = sourceSets.test.get().runtimeClasspath
+  useJUnitPlatform { includeTags(live) }
+  testLogging { showStandardStreams = true }
+  systemProperty("propel.live.output", layout.buildDirectory.dir("live").get().asFile.path)
+  systemProperty("propel.live.paper", providers.gradleProperty("livePaper").getOrElse("26.3"))
+  outputs.upToDateWhen { false }
+}
+
 // The companion and the agent travel inside the CLI jar, which uploads them as blobs. They are
 // renamed to .bin because Shadow unpacks every .jar it finds among the resources.
 val embeddedJars =

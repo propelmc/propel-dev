@@ -132,7 +132,7 @@ class DevCommandTest : RenderTestBase() {
 
     assertEquals(1, DevCommand(ui, newPrompts(terminal)).exitCode())
 
-    assertTrue(terminal.writes.any { it.contains("pending milestone M2") })
+    assertTrue(terminal.writes.any { it.contains("pending milestone M3") })
     terminal.assertViewClosed()
   }
 }

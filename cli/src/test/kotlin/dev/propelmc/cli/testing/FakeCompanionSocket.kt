@@ -4,11 +4,9 @@ import com.google.gson.Gson
 import com.google.gson.JsonObject
 import dev.propelmc.cli.ipc.CompanionEndpoint
 import dev.propelmc.cli.ipc.CompanionWire
-import java.io.BufferedReader
-import java.io.BufferedWriter
+import dev.propelmc.cli.ipc.FrameReader
 import java.io.IOException
-import java.io.InputStreamReader
-import java.io.OutputStreamWriter
+import java.io.OutputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -40,10 +38,13 @@ internal class FakeCompanionSocket(
   private val connectionReady = CountDownLatch(1)
 
   @Volatile private var client: Socket? = null
-  @Volatile private var writer: BufferedWriter? = null
+  @Volatile private var writer: OutputStream? = null
 
   /** Every line received from the CLI after (and including) the hello, in order. */
   val received = CopyOnWriteArrayList<String>()
+
+  /** The payloads of the received lines that had one, in order. */
+  val payloads = CopyOnWriteArrayList<ByteArray>()
 
   /** Where the CLI dials, or null until [start]: a server that is still booting has none. */
   val endpoint: CompanionEndpoint?
@@ -77,9 +78,9 @@ internal class FakeCompanionSocket(
   }
 
   private fun handle(socket: Socket) {
-    val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
-    val out = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8))
-    val hello = reader.readLine() ?: return
+    val reader = FrameReader(socket.getInputStream(), CompanionWire::parse)
+    val out = socket.getOutputStream()
+    val hello = reader.read()?.line ?: return
     received += hello
     val helloToken = gson.fromJson(hello, JsonObject::class.java)?.get("token")?.asString
     if (!answerHello) return // Leave the CLI hanging in its handshake read.
@@ -87,24 +88,21 @@ internal class FakeCompanionSocket(
       socket.close() // Real companion drops non-matching tokens without a welcome.
       return
     }
-    out.write(
-        JsonObject()
-            .apply {
-              addProperty("type", "welcome")
-              addProperty("protocolVersion", welcomeProtocolVersion)
-              addProperty("serverReady", serverReadyOnWelcome)
-              capability?.let { addProperty("capability", it) }
-            }
-            .toString()
-    )
-    out.write("\n")
-    out.flush()
+    val welcome =
+        JsonObject().apply {
+          addProperty("type", "welcome")
+          addProperty("protocolVersion", welcomeProtocolVersion)
+          addProperty("serverReady", serverReadyOnWelcome)
+          capability?.let { addProperty("capability", it) }
+        }
+    out.write("$welcome\n".toByteArray())
     client = socket
     writer = out
     connectionReady.countDown()
     while (true) {
-      val line = reader.readLine() ?: break
-      received += line
+      val frame = reader.read() ?: break
+      if (frame.payload.isNotEmpty()) payloads += frame.payload
+      received += frame.line
     }
   }
 
@@ -115,14 +113,10 @@ internal class FakeCompanionSocket(
     }
   }
 
-  /** Sends one raw NDJSON line to the connected CLI. */
-  fun send(line: String) {
+  /** Sends one raw NDJSON line to the connected CLI, with [payload] after it. */
+  fun send(line: String, payload: ByteArray = ByteArray(0)) {
     val out = checkNotNull(writer) { "no connected client" }
-    synchronized(out) {
-      out.write(line)
-      out.write("\n")
-      out.flush()
-    }
+    synchronized(out) { out.write("$line\n".toByteArray() + payload) }
   }
 
   fun sendReady() = send("""{"type":"ready"}""")

@@ -6,11 +6,10 @@ import com.google.gson.JsonParseException
 import com.google.gson.JsonPrimitive
 import dev.propelmc.companion.host.HostLoadReport
 import dev.propelmc.companion.host.HostLoadRequest
-import java.io.BufferedReader
-import java.io.BufferedWriter
+import java.io.File
 import java.io.IOException
-import java.io.InputStreamReader
-import java.io.OutputStreamWriter
+import java.io.InputStream
+import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -36,6 +35,12 @@ interface CompanionIpc {
 
   /** Terminal answer to a `worldRefresh` or `worldWarmup` request. */
   fun sendWorldReport(report: HostWorldReport)
+
+  /** Terminal answer to a `pushFiles` request. */
+  fun sendFilesPushed(report: HostFilesPushed)
+
+  /** Answer to a `pullDelta` request, with the bundle that follows it. Blocks until it is sent. */
+  fun sendFilesDelta(header: HostFilesDelta, bundle: File?)
 }
 
 /**
@@ -48,13 +53,19 @@ class CompanionMessages(
     val onInstantSwap: (HostInstantSwapRequest) -> Unit = {},
     val onWorldRefresh: (HostWorldRefreshRequest) -> Unit = {},
     val onWorldWarmup: (HostWorldWarmupRequest) -> Unit = {},
+    /** The files come as the stream, which is only there during the call. */
+    val onPushFiles: (HostPushFilesRequest, InputStream) -> Unit = { _, _ -> },
+    val onPullDelta: (HostPullDeltaRequest) -> Unit = {},
+    val onDeployComplete: () -> Unit = {},
+    val onDeployFailed: () -> Unit = {},
 )
 
 /**
  * The companion's side of the CLI↔companion socket: a TCP server on a fixed guest port, which
  * Propel forwards to a port on the developer's loopback. NDJSON wire format — one JSON object per
- * line, UTF-8, discriminated by `type`. Mirror of the CLI's `CompanionWire`; the modules share no
- * code, so shape changes must land on both sides (and bump [PROTOCOL_VERSION]).
+ * line, UTF-8, discriminated by `type`, where a line with a `payload` is followed by that many raw
+ * bytes (see [FrameReader]). Mirror of the CLI's `CompanionWire`; the modules share no code, so
+ * shape changes must land on both sides (and bump [PROTOCOL_VERSION]).
  *
  * It binds every interface because the forward arrives on the guest's network address, not its
  * loopback.
@@ -84,7 +95,7 @@ class CompanionSocketServer(
 ) : CompanionIpc, AutoCloseable {
   companion object {
     /** Mirror of the CLI's `CompanionWire.PROTOCOL_VERSION`. */
-    const val PROTOCOL_VERSION = 6
+    const val PROTOCOL_VERSION = 7
 
     /** Mirror of the CLI's `RecipeSynthesizer.COMPANION_PORT`. */
     const val DEFAULT_PORT = 7173
@@ -99,13 +110,23 @@ class CompanionSocketServer(
     private const val TYPE_INSTANT_SWAP = "instantSwap"
     private const val TYPE_WORLD_REFRESH = "worldRefresh"
     private const val TYPE_WORLD_WARMUP = "worldWarmup"
+    private const val TYPE_PUSH_FILES = "pushFiles"
+    private const val TYPE_PULL_DELTA = "pullDelta"
+    private const val TYPE_DEPLOY_COMPLETE = "deployComplete"
+    private const val TYPE_DEPLOY_FAILED = "deployFailed"
     private const val TYPE_REPORT = "report"
     private const val TYPE_INSTANT_REPORT = "instantReport"
     private const val TYPE_WORLD_REPORT = "worldReport"
     private const val TYPE_SAVE_COMPLETE = "saveComplete"
     private const val TYPE_LOAD_PROGRESS = "loadProgress"
+    private const val TYPE_FILES_PUSHED = "filesPushed"
+    private const val TYPE_FILES_DELTA = "filesDelta"
 
     private const val HANDSHAKE_TIMEOUT_MS = 5_000
+
+    /** A world of a hundred thousand files has a manifest of some ten megabytes. */
+    private const val MAX_LINE = 1 shl 26
+    private val NOTHING = ByteArray(0)
   }
 
   /** A decoded CLI `status` message: build state plus its optional display extras. */
@@ -119,7 +140,7 @@ class CompanionSocketServer(
   // The single authenticated connection, guarded by writeLock. Replaced when a new client
   // authenticates; cleared when its reader hits EOF.
   private var client: Socket? = null
-  private var clientWriter: BufferedWriter? = null
+  private var clientWriter: OutputStream? = null
 
   @Volatile private var serverReady = false
   @Volatile private var closed = false
@@ -158,10 +179,31 @@ class CompanionSocketServer(
 
   override fun sendWorldReport(report: HostWorldReport) = sendTagged(report, TYPE_WORLD_REPORT)
 
-  /** Sends a report object as its plain JSON shape plus the wire's `type` discriminator. */
-  private fun sendTagged(payload: Any, type: String) {
-    sendLine(gson.toJsonTree(payload).asJsonObject.apply { addProperty("type", type) }.toString())
+  override fun sendFilesPushed(report: HostFilesPushed) = sendTagged(report, TYPE_FILES_PUSHED)
+
+  override fun sendFilesDelta(header: HostFilesDelta, bundle: File?) {
+    // To the connection that asked, which a new one may replace halfway: that one would get chunks
+    // without their beginning.
+    val connection = synchronized(writeLock) { client }
+    val line = tagged(header, TYPE_FILES_DELTA)
+    if (!sendTo(connection, line, NOTHING, 0)) return
+    if (header.status != HostTransferStatus.OK || bundle == null) return
+    val frames = FrameSink { chunk, payload, length -> sendTo(connection, chunk, payload, length) }
+    try {
+      Chunks.send(header.requestId, frames) { out -> bundle.inputStream().use { it.copyTo(out) } }
+    } catch (e: IOException) {
+      logger.fine("Companion socket transfer failed: ${e.message}")
+    }
   }
+
+  private fun sendTo(to: Socket?, line: String, payload: ByteArray, length: Int): Boolean =
+      synchronized(writeLock) { to != null && client === to && sendLocked(line, payload, length) }
+
+  /** Sends a report object as its plain JSON shape plus the wire's `type` discriminator. */
+  private fun sendTagged(payload: Any, type: String) = sendLine(tagged(payload, type))
+
+  private fun tagged(payload: Any, type: String): String =
+      gson.toJsonTree(payload).asJsonObject.apply { addProperty("type", type) }.toString()
 
   override fun sendSaveComplete() {
     sendLine(JsonObject().apply { addProperty("type", TYPE_SAVE_COMPLETE) }.toString())
@@ -216,9 +258,10 @@ class CompanionSocketServer(
    */
   private fun handshake(candidate: Socket) {
     candidate.soTimeout = HANDSHAKE_TIMEOUT_MS
-    val reader = BufferedReader(InputStreamReader(candidate.getInputStream(), Charsets.UTF_8))
-    val writer = BufferedWriter(OutputStreamWriter(candidate.getOutputStream(), Charsets.UTF_8))
-    val line = reader.readLine() ?: throw IOException("closed before hello")
+    candidate.tcpNoDelay = true
+    val reader = FrameReader(candidate.getInputStream(), ::parse)
+    val writer = candidate.getOutputStream()
+    val line = reader.read()?.line ?: throw IOException("closed before hello")
     val rejection =
         when (val verdict = validateHello(line)) {
           is HelloVerdict.Rejected -> verdict.reason
@@ -244,6 +287,7 @@ class CompanionSocketServer(
       clientWriter = writer
     }
     candidate.soTimeout = 0
+    reader.maxLine = MAX_LINE
 
     try {
       previous?.close()
@@ -254,7 +298,7 @@ class CompanionSocketServer(
     }
   }
 
-  private fun writeWelcome(writer: BufferedWriter) {
+  private fun writeWelcome(writer: OutputStream) {
     val welcome =
         JsonObject().apply {
           addProperty("type", TYPE_WELCOME)
@@ -262,9 +306,7 @@ class CompanionSocketServer(
           addProperty("serverReady", serverReady)
           add("capability", gson.toJsonTree(capability))
         }
-    writer.write(welcome.toString())
-    writer.write("\n")
-    writer.flush()
+    writer.write("$welcome\n".toByteArray())
   }
 
   private sealed interface HelloVerdict {
@@ -308,11 +350,10 @@ class CompanionSocketServer(
    * Reads and dispatches CLI messages until the connection drops. Unknown or malformed lines are
    * logged and skipped — a newer CLI must not be able to kill the companion's endpoint.
    */
-  private fun readLoop(connection: Socket, reader: BufferedReader) {
+  private fun readLoop(connection: Socket, reader: FrameReader) {
     try {
       while (true) {
-        val line = reader.readLine() ?: break
-        dispatch(line)
+        dispatch(reader, reader.read() ?: break)
       }
     } catch (_: IOException) {
       // Dropped connection — fall through to cleanup.
@@ -340,17 +381,19 @@ class CompanionSocketServer(
    * the reader thread. Same invariant as the accept loop: a CLI message can never brick the
    * endpoint.
    */
-  private fun dispatch(line: String) {
+  private fun dispatch(reader: FrameReader, frame: Frame) {
     try {
-      dispatchDecoded(line)
+      dispatchDecoded(reader, frame)
+    } catch (e: IOException) {
+      throw e // The connection itself, which nothing can be read from any more.
     } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
       logger.fine("Companion socket dispatch failed: ${e.javaClass.simpleName}: ${e.message}")
     }
   }
 
-  private fun dispatchDecoded(line: String) {
+  private fun dispatchDecoded(reader: FrameReader, frame: Frame) {
+    val obj = frame.message ?: return
     try {
-      val obj = gson.fromJson(line, JsonObject::class.java) ?: return
       when (val type = obj.string("type")) {
         TYPE_STATUS -> decodeStatus(obj)?.let(messages.onStatus)
         TYPE_LOAD -> messages.onLoad(gson.fromJson(obj, HostLoadRequest::class.java))
@@ -360,12 +403,36 @@ class CompanionSocketServer(
             messages.onWorldRefresh(gson.fromJson(obj, HostWorldRefreshRequest::class.java))
         TYPE_WORLD_WARMUP ->
             messages.onWorldWarmup(gson.fromJson(obj, HostWorldWarmupRequest::class.java))
+        TYPE_PUSH_FILES ->
+            receiveFiles(reader, gson.fromJson(obj, HostPushFilesRequest::class.java))
+        TYPE_PULL_DELTA ->
+            messages.onPullDelta(gson.fromJson(obj, HostPullDeltaRequest::class.java))
+        TYPE_DEPLOY_COMPLETE -> messages.onDeployComplete()
+        TYPE_DEPLOY_FAILED -> messages.onDeployFailed()
+        Chunks.TYPE -> {} // Of a transfer that was broken off.
         else -> logger.fine("Unknown companion socket message type: $type")
       }
     } catch (e: JsonParseException) {
       logger.warning("Invalid companion socket message: ${e.message}")
     }
   }
+
+  private fun receiveFiles(reader: FrameReader, request: HostPushFilesRequest) {
+    val chunks = ChunkInputStream(request.requestId, reader::read) { dispatch(reader, it) }
+    try {
+      messages.onPushFiles(request, chunks)
+    } finally {
+      chunks.drain()
+    }
+  }
+
+  private fun parse(line: String): JsonObject? =
+      try {
+        gson.fromJson(line, JsonObject::class.java)
+      } catch (e: JsonParseException) {
+        logger.warning("Invalid companion socket message: ${e.message}")
+        null
+      }
 
   private fun decodeStatus(obj: JsonObject): StatusUpdate? =
       obj.string("state")?.let {
@@ -381,12 +448,14 @@ class CompanionSocketServer(
   }
 
   /** [sendLine]'s body, for callers that already hold [writeLock] (e.g. [markServerReady]). */
-  private fun sendLineLocked(line: String) {
-    val writer = clientWriter ?: return
+  private fun sendLineLocked(line: String): Boolean = sendLocked(line, NOTHING, 0)
+
+  private fun sendLocked(line: String, payload: ByteArray, length: Int): Boolean {
+    val writer = clientWriter ?: return false
     try {
-      writer.write(line)
-      writer.write("\n")
-      writer.flush()
+      writer.write("$line\n".toByteArray())
+      if (length > 0) writer.write(payload, 0, length)
+      return true
     } catch (e: IOException) {
       logger.fine("Companion socket send failed: ${e.message}")
       try {
@@ -394,6 +463,7 @@ class CompanionSocketServer(
       } catch (_: IOException) {}
       client = null
       clientWriter = null
+      return false
     }
   }
 

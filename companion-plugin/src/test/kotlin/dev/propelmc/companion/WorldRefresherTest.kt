@@ -1,6 +1,8 @@
 package dev.propelmc.companion
 
+import dev.propelmc.companion.testing.WorldsServerMock
 import java.io.File
+import org.bukkit.WorldCreator
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -16,7 +18,6 @@ import org.junit.jupiter.api.condition.DisabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import org.mockbukkit.mockbukkit.MockBukkit
-import org.mockbukkit.mockbukkit.ServerMock
 
 /**
  * Drives [WorldRefresher] directly against MockBukkit. The world container is a temp dir the tests
@@ -27,13 +28,14 @@ class WorldRefresherTest {
 
   @TempDir lateinit var container: File
 
-  private lateinit var server: ServerMock
+  private lateinit var server: WorldsServerMock
   private lateinit var plugin: org.bukkit.plugin.java.JavaPlugin
   private lateinit var refresher: WorldRefresher
 
   @BeforeEach
   fun setUp() {
-    server = MockBukkit.mock()
+    server = MockBukkit.mock(WorldsServerMock(container))
+    server.addDefaultWorld()
     plugin = MockBukkit.createMockPlugin("PropelDev")
     refresher = WorldRefresher(plugin, container)
   }
@@ -58,10 +60,9 @@ class WorldRefresherTest {
 
   @Test
   fun `the server's default world cannot be refreshed`() {
-    server.addSimpleWorld("world")
-    createWorldFiles("world")
+    createWorldFiles(WorldsServerMock.VOID)
 
-    val outcome = refresher.refresh("world")
+    val outcome = refresher.refresh(WorldsServerMock.VOID)
 
     val failed = assertInstanceOf(WorldRefresher.Outcome.Failed::class.java, outcome)
     assertTrue(
@@ -85,7 +86,6 @@ class WorldRefresherTest {
 
   @Test
   fun `a first refresh loads the world as a secondary world`() {
-    server.addSimpleWorld("world") // the untouched void default
     createWorldFiles("devworld")
 
     val outcome = refresher.refresh("devworld")
@@ -93,18 +93,36 @@ class WorldRefresherTest {
     val ok = assertInstanceOf(WorldRefresher.Outcome.Ok::class.java, outcome)
     assertEquals("devworld", ok.worldName)
     assertNotNull(server.getWorld("devworld"), "the world must be loaded")
-    assertNotNull(server.getWorld("world"), "the default world must be untouched")
+    assertNotNull(server.getWorld(WorldsServerMock.VOID), "the default world must be untouched")
   }
 
   @Test
-  fun `a refresh works without any default world present`() {
-    createWorldFiles("devworld")
-    assertInstanceOf(WorldRefresher.Outcome.Ok::class.java, refresher.refresh("devworld"))
+  fun `a project without a world gets a generated one`() {
+    val creators = mutableListOf<WorldCreator>()
+    val refresher =
+        refresherWith(
+            createWorld = {
+              creators += it
+              it.createWorld()
+            }
+        )
+
+    val outcome = refresher.refresh("devworld", mapOf("level-seed" to "42"))
+
+    assertInstanceOf(WorldRefresher.Outcome.Ok::class.java, outcome)
+    assertEquals(42, creators.single().seed())
+  }
+
+  @Test
+  fun `a world that cannot be generated as asked is refused`() {
+    val outcome = refresher.refresh("devworld", mapOf("level-type" to "terralith:overworld"))
+
+    val failed = assertInstanceOf(WorldRefresher.Outcome.Failed::class.java, outcome)
+    assertTrue(failed.message.contains("terralith:overworld"), failed.message)
   }
 
   @Test
   fun `a repeat refresh unloads the previous incarnation and loads a fresh one`() {
-    server.addSimpleWorld("world")
     createWorldFiles("devworld")
 
     assertInstanceOf(WorldRefresher.Outcome.Ok::class.java, refresher.refresh("devworld"))
@@ -118,7 +136,7 @@ class WorldRefresherTest {
 
   @Test
   fun `players standing in the previous incarnation are parked at the default spawn`() {
-    val defaultWorld = server.addSimpleWorld("world")
+    val defaultWorld = server.worlds.first()
     createWorldFiles("devworld")
     refresher.refresh("devworld")
     val player = server.addPlayer()
@@ -143,7 +161,7 @@ class WorldRefresherTest {
 
   @Test
   fun `a uid dat colliding with a loaded world is deleted so a fresh UUID is minted`() {
-    val defaultWorld = server.addSimpleWorld("world")
+    val defaultWorld = server.worlds.first()
     createWorldFiles("devworld")
     writeUid("devworld", defaultWorld.uid) // cloned from the live world — same UUID
 
@@ -158,7 +176,6 @@ class WorldRefresherTest {
 
   @Test
   fun `a non-colliding uid dat is kept — the refreshed world keeps its stable UUID`() {
-    server.addSimpleWorld("world")
     createWorldFiles("devworld")
     writeUid("devworld", java.util.UUID.randomUUID())
 
@@ -168,12 +185,75 @@ class WorldRefresherTest {
 
   @Test
   fun `an unreadable uid dat is deleted rather than handed to the server`() {
-    server.addSimpleWorld("world")
     createWorldFiles("devworld")
     File(container, "devworld/uid.dat").writeBytes(byteArrayOf(1, 2, 3)) // truncated
 
     assertInstanceOf(WorldRefresher.Outcome.Ok::class.java, refresher.refresh("devworld"))
     assertFalse(File(container, "devworld/uid.dat").exists())
+  }
+
+  // ── From Minecraft 26 on ────────────────────────────────────────────
+
+  /** The same server with worlds as dimensions, which have no `level.dat` of their own. */
+  private fun modernServer(): WorldRefresher {
+    MockBukkit.unmock()
+    server = MockBukkit.mock(WorldsServerMock(container, modern = true))
+    server.addDefaultWorld()
+    plugin = MockBukkit.createMockPlugin("PropelDev")
+    return WorldRefresher(plugin, container)
+  }
+
+  private fun dimension(name: String) =
+      File(container, "${WorldsServerMock.VOID}/dimensions/minecraft/$name")
+
+  @Test
+  fun `a dimension without a level dat is loaded where it is`() {
+    val refresher = modernServer()
+    File(dimension("devworld"), "region").mkdirs()
+
+    assertInstanceOf(WorldRefresher.Outcome.Ok::class.java, refresher.refresh("devworld"))
+  }
+
+  @Test
+  fun `a world of the old layout is left for the server to import`() {
+    val refresher = modernServer()
+    createWorldFiles("devworld")
+
+    assertInstanceOf(WorldRefresher.Outcome.Ok::class.java, refresher.refresh("devworld"))
+    assertEquals(dimension("devworld"), server.getWorld("devworld")?.worldFolder)
+    assertFalse(File(container, "devworld").exists())
+  }
+
+  @Test
+  fun `a dimension whose UUID is taken is loaded under a new one`() {
+    modernServer()
+    val uuid = File(dimension("devworld"), "data/paper/metadata.dat")
+    uuid.parentFile.mkdirs()
+    uuid.writeText("the UUID of another world")
+    var attempts = 0
+    // As the server does it: null, with a line on the console.
+    val refresher =
+        refresherWith(
+            createWorld = {
+              attempts++
+              if (uuid.exists()) null else it.createWorld()
+            }
+        )
+
+    assertInstanceOf(WorldRefresher.Outcome.Ok::class.java, refresher.refresh("devworld"))
+    assertEquals(2, attempts)
+  }
+
+  @Test
+  fun `warmup deletes the dimension it made and one left over`() {
+    val refresher = modernServer()
+    val dir = dimension(WorldRefresher.WARMUP_WORLD_NAME)
+    File(dir, "region").mkdirs()
+    File(dir, "region/r.0.0.mca").writeText("stale")
+
+    assertInstanceOf(WorldRefresher.Outcome.Ok::class.java, refresher.warmup())
+
+    assertFalse(dir.exists())
   }
 
   // ── warmup ──────────────────────────────────────────────────────────
@@ -194,6 +274,32 @@ class WorldRefresherTest {
   }
 
   @Test
+  fun `warmup loads what it saved, one chunk each time`() {
+    val unloads = mutableListOf<Pair<Boolean, Boolean>>()
+    val refresher =
+        refresherWith(
+            unloadWorld = { world, save ->
+              unloads += world.isChunkLoaded(0, 0) to save
+              server.unloadWorld(world, save)
+            }
+        )
+
+    assertInstanceOf(WorldRefresher.Outcome.Ok::class.java, refresher.warmup())
+
+    assertEquals(listOf(true to true, true to false), unloads)
+  }
+
+  @Test
+  fun `a warmup world that does not load again is cleared away`() {
+    var loads = 0
+    val refresher = refresherWith(createWorld = { if (loads++ == 0) it.createWorld() else null })
+
+    assertInstanceOf(WorldRefresher.Outcome.Failed::class.java, refresher.warmup())
+
+    assertFalse(File(container, WorldRefresher.WARMUP_WORLD_NAME).exists())
+  }
+
+  @Test
   fun `warmup clears a leftover directory from a crashed run before loading`() {
     val leftover = File(container, WorldRefresher.WARMUP_WORLD_NAME)
     File(leftover, "region").mkdirs()
@@ -211,7 +317,7 @@ class WorldRefresherTest {
 
   /** A refresher whose world calls are scripted rather than delegated to MockBukkit. */
   private fun refresherWith(
-      createWorld: (org.bukkit.WorldCreator) -> org.bukkit.World? = { it.createWorld() },
+      createWorld: (WorldCreator) -> org.bukkit.World? = { it.createWorld() },
       unloadWorld: (org.bukkit.World, Boolean) -> Boolean = { w, save ->
         server.unloadWorld(w, save)
       },
@@ -229,7 +335,6 @@ class WorldRefresherTest {
 
   @Test
   fun `a refresh whose previous incarnation will not unload fails instead of loading a second`() {
-    server.addSimpleWorld("world")
     createWorldFiles("devworld")
     assertInstanceOf(WorldRefresher.Outcome.Ok::class.java, refresher.refresh("devworld"))
     val stuck = server.getWorld("devworld")

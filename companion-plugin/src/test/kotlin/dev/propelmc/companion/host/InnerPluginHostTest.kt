@@ -2,11 +2,10 @@
 
 package dev.propelmc.companion.host
 
+import dev.propelmc.companion.testing.FakeServerWithSpm
 import java.io.File
 import java.util.logging.Logger
-import org.bukkit.Server
 import org.bukkit.command.SimpleCommandMap
-import org.bukkit.plugin.PluginManager
 import org.bukkit.plugin.SimplePluginManager
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -177,12 +176,5 @@ class InnerPluginHostTest {
         (result as HostLoadResult.Failed).message.contains("InvalidDescriptionException"),
         result.message,
     )
-  }
-
-  private class FakeServerWithSpm(
-      private val delegate: Server,
-      private val spm: SimplePluginManager,
-  ) : Server by delegate {
-    override fun getPluginManager(): PluginManager = spm
   }
 }

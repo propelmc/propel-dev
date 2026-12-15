@@ -2,6 +2,7 @@ package dev.propelmc.companion
 
 import dev.propelmc.companion.CompanionSocketServer.StatusUpdate
 import dev.propelmc.companion.host.HostLoadReport
+import dev.propelmc.companion.testing.WorldsServerMock
 import java.io.File
 import org.bukkit.Material
 import org.junit.jupiter.api.AfterEach
@@ -9,25 +10,22 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import org.mockbukkit.mockbukkit.MockBukkit
-import org.mockbukkit.mockbukkit.ServerMock
 import org.mockbukkit.mockbukkit.entity.PlayerMock
 import org.mockbukkit.mockbukkit.simulate.entity.PlayerSimulation
 
 class SaveProtectionListenerTest {
 
-  private lateinit var server: ServerMock
+  @TempDir lateinit var root: File
+  private lateinit var server: WorldsServerMock
   private lateinit var handler: CompanionMessageHandler
   private lateinit var player: PlayerMock
 
   @BeforeEach
   fun setUp() {
-    server =
-        MockBukkit.mock(
-            object : ServerMock() {
-              override fun savePlayers() = Unit
-            }
-        )
+    server = MockBukkit.mock(WorldsServerMock(root))
+    server.addDefaultWorld()
     val plugin = MockBukkit.createMockPlugin("PropelDev")
     handler = CompanionMessageHandler(plugin, { error("no load here") }, SilentIpc, File("."))
     server.pluginManager.registerEvents(SaveProtectionListener(handler), plugin)
@@ -74,5 +72,9 @@ class SaveProtectionListenerTest {
     override fun sendLoadProgress(requestId: String, stage: String) = Unit
 
     override fun sendWorldReport(report: HostWorldReport) = Unit
+
+    override fun sendFilesPushed(report: HostFilesPushed) = Unit
+
+    override fun sendFilesDelta(header: HostFilesDelta, bundle: java.io.File?) = Unit
   }
 }
