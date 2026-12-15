@@ -10,10 +10,18 @@ import java.io.File
 import java.io.OutputStream
 import java.nio.file.Files
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.logging.Logger
+import org.bukkit.World
+import org.bukkit.WorldCreator
+import org.bukkit.event.world.ChunkLoadEvent
+import org.bukkit.plugin.PluginDescriptionFile
+import org.bukkit.plugin.java.JavaPlugin
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotSame
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeFalse
@@ -24,12 +32,14 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import org.mockbukkit.mockbukkit.MockBukkit
 import org.mockbukkit.mockbukkit.entity.OfflinePlayerMock
+import org.mockbukkit.mockbukkit.world.WorldMock
 
 /** [WorldSyncHandler] on both layouts, with the answers it would send. */
 class WorldSyncHandlerTest {
 
   @TempDir lateinit var root: File
   private lateinit var server: WorldsServerMock
+  private lateinit var others: OtherDimensions
   private lateinit var sync: WorldSyncHandler
   private val ipc = RecordingIpc()
   private val alice = UUID(1, 1)
@@ -75,6 +85,7 @@ class WorldSyncHandlerTest {
     server = MockBukkit.mock(WorldsServerMock(root, modern))
     server.addDefaultWorld()
     server.playerList.addOfflinePlayer(OfflinePlayerMock(alice, "Alice"))
+    others = OtherDimensions(server)
     val now = { task: () -> Unit -> task() }
     sync =
         WorldSyncHandler(
@@ -83,6 +94,7 @@ class WorldSyncHandlerTest {
             Logger.getLogger("sync").apply { useParentHandlers = false },
             ipc,
             WorldSyncHandler.Threads(main = now, background = now),
+            others,
         )
   }
 
@@ -133,7 +145,13 @@ class WorldSyncHandlerTest {
   }
 
   private fun loadDevWorld() {
-    server.createWorld(org.bukkit.WorldCreator("dev"))
+    server.createWorld(WorldCreator("dev"))
+  }
+
+  /** What the server reports when somebody goes through a portal. */
+  private fun visit(world: String) {
+    val chunk = server.getWorld(world)!!.getChunkAt(0, 0)
+    others.onChunkLoad(ChunkLoadEvent(chunk, false))
   }
 
   // ── Push ────────────────────────────────────────────────────────────
@@ -313,6 +331,23 @@ class WorldSyncHandlerTest {
   }
 
   @Test
+  fun `what a server gave once, it goes on giving`() {
+    loadDevWorld()
+    write("dev/region/a.mca", "a")
+    write("dev/region/b.mca", "b")
+    pull()
+    assertEquals(setOf("world/region/a.mca", "world/region/b.mca", "ops.json"), ipc.files.keys)
+
+    // The CLI has them now, and they never came in a push.
+    write("dev/region/a.mca", "A")
+    file("dev/region/b.mca").delete()
+    pull("world/region/a.mca" to "a", "world/region/b.mca" to "b", "ops.json" to "[]\n")
+
+    assertEquals(mapOf("world/region/a.mca" to "A"), ipc.files)
+    assertEquals(listOf("world/region/b.mca"), ipc.deleted)
+  }
+
+  @Test
   fun `the import into the new layout comes back as changes`() {
     start(modern = true)
     push("world/level.dat" to "level", "world/region/a.mca" to "a")
@@ -469,6 +504,210 @@ class WorldSyncHandlerTest {
     val report = push("world/region/a.mca" to "x", world = "overworld")
     assertEquals(HostTransferStatus.FAILED, report.status)
     assertTrue(report.message!!.contains("loaded"), report.message)
+  }
+
+  // ── The nether and the end ──────────────────────────────────────────
+
+  private val nether = "${WorldsServerMock.VOID}_nether"
+
+  @Test
+  fun `the nether is sent once somebody was there, and the end is not`() {
+    server.addOtherDimensions()
+    write("$nether/DIM-1/region/r.0.0.mca", "spawn chunks, which every new world has")
+    pull()
+    assertEquals(setOf("ops.json"), ipc.files.keys)
+
+    visit(nether)
+    server.saved.clear()
+    pull()
+
+    assertEquals(setOf("nether/DIM-1/region/r.0.0.mca", "ops.json"), ipc.files.keys)
+    assertEquals(listOf(nether), server.saved)
+  }
+
+  @Test
+  fun `a push puts the nether in the place of the server's own`() {
+    server.addOtherDimensions()
+    val before = server.getWorld(nether)
+    write("$nether/DIM-1/region/r.9.9.mca", "generated here")
+
+    val report = push("nether/level.dat" to "level", "nether/DIM-1/region/r.0.0.mca" to "a portal")
+
+    assertEquals(HostTransferStatus.OK, report.status, report.message)
+    assertEquals("a portal", file("$nether/DIM-1/region/r.0.0.mca").readText())
+    assertFalse(file("$nether/DIM-1/region/r.9.9.mca").exists())
+    val after = server.getWorld(nether)!!
+    assertNotSame(before, after)
+    assertEquals(World.Environment.NETHER, after.environment)
+  }
+
+  @Test
+  fun `what a push put there counts as visited, and what is gone from it as deleted`() {
+    server.addOtherDimensions()
+    push("the_end/level.dat" to "level", "the_end/DIM1/region/r.0.0.mca" to "an island")
+    file("${WorldsServerMock.VOID}_the_end/DIM1/region/r.0.0.mca").delete()
+
+    pull("the_end/level.dat" to "level", "the_end/DIM1/region/r.0.0.mca" to "an island")
+
+    assertEquals(listOf("the_end/DIM1/region/r.0.0.mca"), ipc.deleted)
+  }
+
+  @Test
+  fun `a server from 26 on gets a nether from before where it imports worlds from`() {
+    start(modern = true)
+    server.addOtherDimensions()
+    write("${WorldsServerMock.VOID}/dimensions/minecraft/the_nether/region/r.9.9.mca", "new")
+
+    val report = push("nether/level.dat" to "level", "nether/DIM-1/region/r.0.0.mca" to "a portal")
+
+    assertEquals(HostTransferStatus.OK, report.status, report.message)
+    val directory = File(level, "dimensions/minecraft/the_nether")
+    // As it came, so that the server converts it whole: the mock only moves it.
+    assertEquals("a portal", File(directory, "DIM-1/region/r.0.0.mca").readText())
+    assertFalse(File(directory, "region").exists(), "what it had generated is gone")
+  }
+
+  @Test
+  fun `a nether of 26 is refused by an older server`() {
+    server.addOtherDimensions()
+
+    val report = push("nether/region/r.0.0.mca" to "a portal", "build/a.jar" to "jar")
+
+    assertEquals(HostTransferStatus.FAILED, report.status)
+    assertTrue(report.message!!.contains("last played on Minecraft 26 or later"), report.message)
+    assertFalse(file(".propel-dev/build").exists(), "a refusal changes nothing")
+  }
+
+  @Test
+  fun `a server without a nether leaves its files with the CLI`() {
+    val files = arrayOf("nether/level.dat" to "level", "nether/DIM-1/region/r.0.0.mca" to "a")
+
+    assertEquals(HostTransferStatus.OK, push(*files).status)
+    pull(*files)
+
+    assertTrue(ipc.deleted.isEmpty(), "${ipc.deleted}")
+  }
+
+  // ── Native mode ─────────────────────────────────────────────────────
+
+  @Test
+  fun `the default world is sent whole, with what differs from the snapshot's`() {
+    start(modern = true)
+    server.addOtherDimensions()
+    val dimension = "${WorldsServerMock.VOID}/dimensions/minecraft"
+    write("$dimension/overworld/region/r.0.0.mca", "a house")
+    write("$dimension/the_nether/region/r.0.0.mca", "a portal")
+    write("${WorldsServerMock.VOID}/players/data/$alice.dat", "position")
+    write("${WorldsServerMock.VOID}/level.dat", "level")
+    val known =
+        mapOf("world/level.dat" to "level", "world/data/raids.dat" to "gone").mapValues {
+          stampOf(it.value.byteInputStream())
+        }
+
+    sync.handlePull(HostPullDeltaRequest("d", WorldsServerMock.VOID, "MyPlugin", known))
+
+    assertEquals(
+        setOf(
+            "world/dimensions/minecraft/overworld/region/r.0.0.mca",
+            "world/dimensions/minecraft/the_nether/region/r.0.0.mca",
+            "world/players/data/$alice.dat",
+            "ops.json",
+        ),
+        ipc.files.keys,
+    )
+    // Nothing was ever pushed here: the files came with the snapshot.
+    assertEquals(listOf("world/data/raids.dat"), ipc.deleted)
+    assertEquals(3, server.saved.size, "${server.saved}")
+    assertEquals(listOf("minecraft:save-all flush"), server.commands, "for the scoreboard")
+  }
+
+  private fun pullLevel(vararg manifest: Pair<String, String>) {
+    val stamps = manifest.toMap().mapValues { stampOf(it.value.byteInputStream()) }
+    sync.handlePull(HostPullDeltaRequest("d", WorldsServerMock.VOID, "MyPlugin", stamps))
+  }
+
+  @Test
+  fun `up to 1_21 the other dimensions go into the level, where Paper takes them from`() {
+    server.addOtherDimensions()
+    write("${WorldsServerMock.VOID}/region/r.0.0.mca", "a house")
+    write("$nether/DIM-1/region/r.0.0.mca", "a portal")
+    write("${WorldsServerMock.VOID}_the_end/DIM1/region/r.0.0.mca", "an island")
+
+    pullLevel("world/DIM-1/region/r.9.9.mca" to "gone")
+
+    assertEquals(
+        mapOf(
+            "world/region/r.0.0.mca" to "a house",
+            "world/DIM-1/region/r.0.0.mca" to "a portal",
+            "world/DIM1/region/r.0.0.mca" to "an island",
+            "ops.json" to "[]\n",
+        ),
+        ipc.files,
+    )
+    assertEquals(listOf("world/DIM-1/region/r.9.9.mca"), ipc.deleted)
+  }
+
+  @Test
+  fun `one that the level has of its own is not mixed with the server's`() {
+    server.addOtherDimensions()
+    write("${WorldsServerMock.VOID}/DIM-1/region/r.0.0.mca", "never imported")
+    write("$nether/DIM-1/region/r.0.0.mca", "a portal")
+
+    pullLevel()
+
+    assertEquals("never imported", ipc.files["world/DIM-1/region/r.0.0.mca"])
+  }
+
+  // ── The plugin ──────────────────────────────────────────────────────
+
+  @Test
+  fun `the plugin is disabled first, so that it saves what it has in memory`() {
+    val plugin = MockBukkit.createMockPlugin("MyPlugin")
+
+    pull()
+    assertFalse(plugin.isEnabled)
+    assertEquals(HostTransferStatus.OK, pull().status, "a second time it is off already")
+  }
+
+  /** A plugin that does something in its `onDisable`. */
+  open class Busy : JavaPlugin() {
+    var onDisabled: () -> Unit = {}
+
+    override fun onDisable() = onDisabled()
+  }
+
+  @Test
+  fun `a world that the plugin unloads as it goes is sent all the same`() {
+    loadDevWorld()
+    write("dev/region/a.mca", "a")
+    MockBukkit.loadWith(Busy::class.java, PluginDescriptionFile("MyPlugin", "1", "x")).onDisabled =
+        {
+          server.removeWorld(server.getWorld("dev") as WorldMock)
+        }
+
+    pull()
+
+    assertEquals("a", ipc.files["world/region/a.mca"])
+    assertTrue(server.saved.isEmpty(), "there is nothing left to save")
+  }
+
+  @Test
+  fun `what the plugin saves on another thread is waited for`() {
+    val plugin = MockBukkit.createMockPlugin("MyPlugin")
+    val running = CountDownLatch(1)
+    server.scheduler.runTaskAsynchronously(
+        plugin,
+        Runnable {
+          running.countDown()
+          Thread.sleep(300)
+          write("plugins/MyPlugin/late.yml", "saved")
+        },
+    )
+    assertTrue(running.await(5, TimeUnit.SECONDS))
+
+    pull()
+
+    assertEquals("saved", ipc.files["plugins/MyPlugin/late.yml"])
   }
 
   private companion object {

@@ -48,6 +48,13 @@ interface Terminal {
    */
   fun enterRawMode(): AutoCloseable
 
-  /** Returns a non-blocking reader for raw-mode keystroke consumption. */
+  /**
+   * Stops showing what is typed, so that it does not move the cursor below a pinned footer. Unlike
+   * in raw mode, input still comes line by line and Ctrl-C is still a signal. Close the handle to
+   * restore the terminal. No-op on non-TTY implementations.
+   */
+  fun disableEcho(): AutoCloseable
+
+  /** The input, for keystrokes in raw mode and for lines otherwise. */
   fun reader(): NonBlockingReader
 }

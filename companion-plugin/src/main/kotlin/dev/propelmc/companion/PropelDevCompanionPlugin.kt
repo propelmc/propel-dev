@@ -40,6 +40,7 @@ open class PropelDevCompanionPlugin : JavaPlugin() {
         )
     messageHandler = handler
     socketServer = socket
+    val otherDimensions = OtherDimensions(server)
     worldSync =
         WorldSyncHandler(
             server,
@@ -47,12 +48,16 @@ open class PropelDevCompanionPlugin : JavaPlugin() {
             logger,
             ipc = socket,
             WorldSyncHandler.Threads(main = ::runOnMainThread, background = ::runInBackground),
+            otherDimensions,
         )
 
     server.pluginManager.registerEvents(ErrorCatcher(this), this)
     server.pluginManager.registerEvents(AutoOpListener(), this)
     server.pluginManager.registerEvents(SaveProtectionListener(handler), this)
     server.pluginManager.registerEvents(loginLatch, this)
+    server.pluginManager.registerEvents(otherDimensions, this)
+    val router = DevWorldRouter(server) { metadata.current.devWorld }
+    for (listener in router.listeners()) server.pluginManager.registerEvents(listener, this)
     // ServerLoadEvent fires once every plugin is loaded and the server is fully started; onEnable
     // is too early. Readiness is an explicit message, never inferred from the connection.
     server.pluginManager.registerEvents(

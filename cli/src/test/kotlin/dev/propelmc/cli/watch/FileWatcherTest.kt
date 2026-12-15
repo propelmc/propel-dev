@@ -158,4 +158,16 @@ class FileWatcherTest {
     assertNull(reports.poll(500, TimeUnit.MILLISECONDS))
     assertTrue(reports.isEmpty())
   }
+
+  @Test
+  fun `it stops at once, not at its next look`() {
+    watch()
+    Thread.sleep(150) // Past its first look.
+    val began = System.nanoTime()
+    repeat(5) {
+      checkNotNull(watcher).stop()
+      watch()
+    }
+    assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began) < 300)
+  }
 }

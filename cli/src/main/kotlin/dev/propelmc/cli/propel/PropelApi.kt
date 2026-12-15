@@ -94,9 +94,17 @@ internal data class Instance(
     /** How many players a reset carried over. */
     val transferred: Int? = null,
 ) {
+  /** Whether the server is there, or about to be. An instance that crashed is listed as well. */
+  val isUp: Boolean
+    get() = state in UP
+
   /** The address on this machine that reaches [guestPort], or null when it isn't forwarded. */
   fun forwarded(guestPort: Long): HostAddress? =
       ports.firstOrNull { it.guest.toLong() == guestPort }?.host?.let(HostAddress::parse)
+
+  companion object {
+    private val UP = setOf("starting", "ready")
+  }
 }
 
 internal data class InstancePort(
@@ -107,6 +115,8 @@ internal data class InstancePort(
 )
 
 internal data class HostAddress(val host: String, val port: Int) {
+  override fun toString() = if (':' in host) "[$host]:$port" else "$host:$port"
+
   companion object {
     fun parse(text: String): HostAddress? {
       val host = text.substringBeforeLast(':', "").removeSurrounding("[", "]")

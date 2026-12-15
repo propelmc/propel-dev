@@ -7,7 +7,8 @@ import dev.propelmc.cli.ui.Ansi.dim
 import dev.propelmc.cli.ui.Ansi.green
 import dev.propelmc.cli.ui.Ansi.red
 import dev.propelmc.cli.ui.Ansi.yellow
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -233,13 +234,13 @@ class TerminalUI(terminal: Terminal) {
       auto
     }
 
-    val done = AtomicBoolean(false)
+    val done = CountDownLatch(1)
     val thread =
         Thread(
             {
-              while (!done.get()) {
-                Thread.sleep(SPINNER_FRAME_INTERVAL_MS)
-                lock.withLock { if (!done.get()) renderer.render(state.tickSpinner()) }
+              // A sleep would hold up whatever follows a step until the end of the frame.
+              while (!done.await(SPINNER_FRAME_INTERVAL_MS, TimeUnit.MILLISECONDS)) {
+                lock.withLock { if (done.count > 0) renderer.render(state.tickSpinner()) }
               }
             },
             "spinner",
@@ -250,7 +251,7 @@ class TerminalUI(terminal: Terminal) {
     return try {
       block()
     } finally {
-      done.set(true)
+      done.countDown()
       thread.join(SPINNER_THREAD_JOIN_TIMEOUT_MS)
       lock.withLock {
         val ops = state.clearSpinner() + if (autoBlock) state.endBlock() else emptyList()

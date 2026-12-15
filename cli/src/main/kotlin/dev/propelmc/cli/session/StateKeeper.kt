@@ -1,0 +1,119 @@
+package dev.propelmc.cli.session
+
+import dev.propelmc.cli.ipc.CompanionWire
+import dev.propelmc.cli.ipc.TransferResult
+import dev.propelmc.cli.sync.StateSync
+import dev.propelmc.cli.ui.TerminalUI
+import dev.propelmc.cli.util.formatDurationMs
+import dev.propelmc.cli.util.rethrowInterrupt
+import dev.propelmc.cli.world.SeedWorldTracker
+import java.io.IOException
+
+/**
+ * Hands the project's [DevState] from one server to the next: fetches what the old one has, and
+ * makes ready on disk what the new one gets.
+ */
+internal class StateKeeper(
+    private val ui: TerminalUI,
+    private val host: ServerHost,
+    private val limits: SessionLimits,
+    /** Whether the next server begins with a new world. Holds until one has been made ready. */
+    var startsOver: Boolean,
+) {
+  /** The state whose world has been made ready in this session. */
+  private var prepared: DevState? = null
+
+  /**
+   * Makes the state ready for [next], with what [current] has now unless it starts over. False when
+   * [current] has to stay.
+   *
+   * [current] keeps its state until it goes, also when the world starts over. A server for [next]
+   * may never come, and then what happens on [current] from here on is worth saving.
+   */
+  fun handOver(current: DevServer?, next: Plan): Boolean {
+    val isReady = !next.hasCompanion || !startsOver && next.state.isSameWorldAs(prepared)
+    // Before the plugin is stopped or a world thrown away for a seed that is not there.
+    if (!isReady) next.state.requireSeed()
+    if (current != null && !startsOver && !save(current, limits.saveMs)) {
+      sayItStays(current)
+      return false
+    }
+    if (!isReady) prepare(next.state)
+    startsOver = false
+    return true
+  }
+
+  fun sayItStays(current: DevServer) =
+      ui.status(
+          if (current.isPluginStopped) "The old server goes on, but without the plugin"
+          else "The server goes on as it is"
+      )
+
+  private fun prepare(state: DevState) {
+    val found = if (startsOver) state.reset() else state.prepare()
+    prepared = state
+    when (found) {
+      SeedWorldTracker.State.SEEDED ->
+          ui.success("World '${state.world.name}' copied from ${state.world.seedPath}")
+      SeedWorldTracker.State.NEW -> ui.success("World '${state.world.name}' starts fresh")
+      SeedWorldTracker.State.DRIFTED ->
+          ui.warning(
+              "Seed world in propel.toml changed. ${Key.RESET_WORLD.howTo} starts the dev world " +
+                  "over from it"
+          )
+      SeedWorldTracker.State.KEPT -> {}
+    }
+  }
+
+  /**
+   * Fetches the world, the players and the plugin's data from [current], within [timeoutMs]. False
+   * when they arrived but could not be put away: then nothing may take that server's place.
+   *
+   * A server that does not answer at all is different. It may never do so again, as with a plugin
+   * that blocks the main thread, and the fix for that is what the developer is trying to load.
+   */
+  fun save(current: DevServer, timeoutMs: Long): Boolean {
+    val state = current.state ?: return true
+    val began = System.currentTimeMillis()
+    val result =
+        ui.spin("Saving the world...") {
+          val deadline = began + timeoutMs
+          val isThere = current.seemsUp || host.recover(current, timeoutMs)
+          val companion = current.companion
+          if (!isThere || companion == null) TransferResult.ServerExited
+          else {
+            companion.sendStatus(CompanionWire.STATE_SAVING)
+            current.isPluginStopped = true
+            val left = (deadline - System.currentTimeMillis()).coerceAtLeast(0)
+            pull(StateSync(state.store, companion, left), state)
+          }
+        }
+    when (result) {
+      is TransferResult.Ok -> {
+        ui.success("World saved", formatDurationMs(System.currentTimeMillis() - began))
+        if (result.value.skipped.isNotEmpty()) {
+          ui.warning("Left out, as no other system could read it: ${result.value.skipped.first()}")
+        }
+      }
+      is TransferResult.Failed -> {
+        ui.error("The world could not be saved: ${result.message}")
+        current.link.sendStatus(CompanionWire.STATE_ERROR, message = "The world could not be saved")
+        return false
+      }
+      TransferResult.TimedOut,
+      TransferResult.ServerExited ->
+          ui.warning(
+              "The server did not save its world. What changed since the last reload is lost"
+          )
+    }
+    return true
+  }
+
+  private fun pull(sync: StateSync, state: DevState): TransferResult<StateSync.Pulled> =
+      try {
+        sync.pull(state.scope)
+      } catch (e: IOException) {
+        e.rethrowInterrupt()
+        TransferResult.Failed(e.message ?: e.javaClass.simpleName)
+      }
+}

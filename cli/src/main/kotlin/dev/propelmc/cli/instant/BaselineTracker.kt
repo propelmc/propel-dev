@@ -29,7 +29,8 @@ internal class BaselineTracker {
   /**
    * The companion confirmed redefining exactly [fqcns] from [candidate]. Only those classes
    * advance; everything else (including resources) stays at the loaded baseline. The output layout
-   * stays the baseline's too — a patch is only ever admitted when the two captures agree on it.
+   * and the libraries stay the baseline's too — a patch is only ever admitted when the two captures
+   * agree on them.
    */
   fun confirmPatched(candidate: BuildCandidate, fqcns: Collection<String>) {
     val base = current ?: return
@@ -37,7 +38,7 @@ internal class BaselineTracker {
     for (fqcn in fqcns) {
       candidate.classes[fqcn]?.let { patched[fqcn] = it }
     }
-    current = BuildCandidate(patched, base.resourceCrcs, base.sourceDirs)
+    current = BuildCandidate(patched, base.resourceCrcs, base.sourceDirs, base.libraries)
   }
 
   /** The server is gone (crash, restart pending) — nothing is confirmed running anymore. */

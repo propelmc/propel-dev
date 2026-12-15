@@ -126,6 +126,25 @@ class CompanionMessageHandlerTest {
     )
   }
 
+  @Test
+  fun `a plugin that the server loads itself is only asked after`() {
+    fun answerFor(id: String): HostLoadReport {
+      handler.handleLoadRequest(HostLoadRequest(requestId = id, pluginName = "Sample"))
+      return ipc.reports.last().also { assertEquals(id, it.requestId) }
+    }
+
+    assertTrue("did not load 'Sample'" in answerFor("r1").message!!)
+
+    val sample = MockBukkit.createMockPlugin("Sample")
+    assertEquals(HostLoadStatus.OK, answerFor("r2").status)
+
+    server.pluginManager.disablePlugin(sample)
+    val disabled = answerFor("r3")
+    assertEquals(HostLoadStatus.FAILED, disabled.status)
+    assertTrue("did not enable" in disabled.message!!)
+    assertEquals(0, fakeHost.dispatches)
+  }
+
   // ── Lazy host provider ──────────────────────────────────────────────
 
   @Test
@@ -362,6 +381,22 @@ class CompanionMessageHandlerTest {
         report.reason!!.contains("Sample is not loaded"),
         "the refusal must name the plugin that isn't hosted; got: ${report.reason}",
     )
+  }
+
+  @Test
+  fun `an instant swap for a hosted plugin that a save has stopped is refused`() {
+    val hosted = MockBukkit.createMockPlugin("Sample")
+    val hosting =
+        object : RecordingHost(fakeServer, javaClass.classLoader, probe) {
+          override fun current() = hosted
+        }
+    val itsHandler = CompanionMessageHandler(hostingPlugin, { hosting }, ipc, serverRoot)
+    itsHandler.handleLoadRequest(request("r1"))
+    server.pluginManager.disablePlugin(hosted)
+
+    itsHandler.handleInstantSwap(instantRequest("i6"))
+
+    assertTrue("Sample is not loaded" in ipc.instantReports.last().reason!!)
   }
 
   @Test

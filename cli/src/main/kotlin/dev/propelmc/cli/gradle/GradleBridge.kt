@@ -5,7 +5,10 @@ import com.google.gson.reflect.TypeToken
 import dev.propelmc.cli.ui.TerminalUI
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.OutputStream
 import java.net.URLDecoder
+import org.gradle.tooling.BuildCancelledException
+import org.gradle.tooling.CancellationTokenSource
 import org.gradle.tooling.GradleConnectionException
 import org.gradle.tooling.GradleConnector
 import org.gradle.tooling.ProjectConnection
@@ -128,6 +131,7 @@ open class GradleBridge(private val projectDir: File, private val ui: TerminalUI
   }
 
   private var connection: ProjectConnection? = null
+  @Volatile private var cancellation: CancellationTokenSource? = null
 
   private fun connect(): ProjectConnection {
     if (connection == null) {
@@ -136,30 +140,43 @@ open class GradleBridge(private val projectDir: File, private val ui: TerminalUI
     return connection!!
   }
 
-  open fun build(): Boolean = runTask("jar")
+  /**
+   * Stops the build that another thread waits for, if there is one. It ends without an error
+   * message: whoever cancels it knows. Without this, [close] would wait for the build to finish. An
+   * interrupt of the waiting thread does the same, and is passed on.
+   */
+  open fun cancel() {
+    cancellation?.cancel()
+  }
 
-  open fun clean(): Boolean = runTask("clean")
-
-  open fun compileOnly(): Boolean = runTask("classes")
-
-  private fun runTask(taskName: String): Boolean {
-    val stdout = ByteArrayOutputStream()
-    val stderr = ByteArrayOutputStream()
-    return try {
+  private fun run(taskName: String, stdout: OutputStream, stderr: OutputStream) {
+    val source = GradleConnector.newCancellationTokenSource()
+    cancellation = source
+    try {
       connect()
           .newBuild()
           .forTasks(taskName)
+          .withCancellationToken(source.token())
           .setStandardOutput(stdout)
           .setStandardError(stderr)
           .run()
-      true
-    } catch (e: GradleConnectionException) {
-      ui.status("Build failed: ${rootCauseMessage(e)}")
-      val output = stderr.toString() + stdout.toString()
-      showBuildErrors(output)
-      false
+    } catch (
+        @Suppress("TooGenericExceptionCaught") // The Tooling API wraps an interrupt, or passes it
+        // on although it declares none, and goes on building either way.
+        e: Exception) {
+      if (
+          !Thread.interrupted() && generateSequence<Throwable>(e) { it.cause }.none(::isInterrupt)
+      ) {
+        throw e
+      }
+      source.cancel()
+      throw InterruptedException().initCause(e)
+    } finally {
+      cancellation = null
     }
   }
+
+  private fun isInterrupt(cause: Throwable) = cause is InterruptedException
 
   /**
    * Walks [e]'s cause chain to find the deepest non-null message. The Tooling API wraps every
@@ -175,20 +192,17 @@ open class GradleBridge(private val projectDir: File, private val ui: TerminalUI
     return root.message?.lines()?.firstOrNull { it.isNotBlank() } ?: e.message ?: "unknown error"
   }
 
+  /** Compiles, makes the deployable jar, and says where everything is. */
   open fun metadata(): MetadataResult = runMetadataTask("propelMetadata")
 
+  /** The same without the plugin's own jar. The jars of sibling projects it needs are made. */
   open fun metadataFast(): MetadataResult = runMetadataTask("propelMetadataFast")
 
   private fun runMetadataTask(taskName: String): MetadataResult {
     val stdout = ByteArrayOutputStream()
     val stderr = ByteArrayOutputStream()
     return try {
-      connect()
-          .newBuild()
-          .forTasks(taskName)
-          .setStandardOutput(stdout)
-          .setStandardError(stderr)
-          .run()
+      run(taskName, stdout, stderr)
 
       val metadataFile = File(projectDir, METADATA_FILE)
       if (!metadataFile.exists()) {
@@ -198,6 +212,8 @@ open class GradleBridge(private val projectDir: File, private val ui: TerminalUI
 
       parseMetadataFile(metadataFile)?.let { MetadataResult.Success(it) }
           ?: MetadataResult.TaskFailed
+    } catch (_: BuildCancelledException) {
+      MetadataResult.TaskFailed
     } catch (e: GradleConnectionException) {
       val rootMsg = rootCauseMessage(e)
       // "no propelMetadata task" means the gradle plugin isn't applied (caller hint: dev init);

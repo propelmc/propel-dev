@@ -1,0 +1,99 @@
+package dev.propelmc.cli.session
+
+import dev.propelmc.cli.config.DevWorld
+import dev.propelmc.cli.config.FileCopy
+import dev.propelmc.cli.config.PropelToml
+import dev.propelmc.cli.config.ReloadMode
+import dev.propelmc.cli.config.ServerSource
+import dev.propelmc.cli.config.ServerSpec
+import dev.propelmc.cli.world.SeedWorldTracker.State
+import java.io.File
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+
+class DevStateTest {
+
+  @TempDir lateinit var project: File
+  private val recipe =
+      PropelToml(
+          ServerSpec("paper", ServerSource.Managed("26.3"), eula = true),
+          files = listOf(FileCopy("config.yml", "plugins/Shop/config.yml")),
+          world = "seed",
+      )
+
+  private fun state(mode: ReloadMode, world: DevWorld = DevWorld("world", null, emptyMap())) =
+      DevState(project.toPath(), mode, world, "Shop")
+
+  private fun write(path: String, text: String = path) {
+    File(project, path).apply { parentFile.mkdirs() }.writeText(text)
+  }
+
+  @Test
+  fun `each mode keeps a state of its own`() {
+    write("seed/level.dat", "a seed")
+    val seeded = DevWorld("world", "seed", emptyMap())
+
+    assertEquals(State.SEEDED, state(ReloadMode.DYNAMIC, seeded).prepare())
+    assertEquals(State.KEPT, state(ReloadMode.DYNAMIC, seeded).prepare())
+    assertEquals(State.SEEDED, state(ReloadMode.NATIVE, seeded).prepare())
+
+    assertTrue(File(project, ".propel/dev-world/world/level.dat").isFile)
+    assertTrue(File(project, ".propel/native/dev-world/world/level.dat").isFile)
+    assertEquals(State.SEEDED, state(ReloadMode.NATIVE, seeded).reset())
+  }
+
+  @Test
+  fun `the same world is one of the same mode, name and seed`() {
+    val state = state(ReloadMode.DYNAMIC)
+    assertTrue(state.isSameWorldAs(state(ReloadMode.DYNAMIC)))
+    assertFalse(state.isSameWorldAs(null))
+    assertFalse(state.isSameWorldAs(state(ReloadMode.NATIVE)))
+    assertFalse(
+        state.isSameWorldAs(state(ReloadMode.DYNAMIC, DevWorld("world", "seed", emptyMap())))
+    )
+  }
+
+  @Test
+  fun `only natively is the state built into the server`() {
+    write(".propel/dev-world/world/level.dat")
+    assertSame(recipe, state(ReloadMode.DYNAMIC).builtInto(recipe))
+  }
+
+  @Test
+  fun `without a state, the recipe's own seed stays`() {
+    assertEquals(recipe, state(ReloadMode.NATIVE).builtInto(recipe))
+  }
+
+  @Test
+  fun `the recipe's own files win over what the last server left there`() {
+    val kept = ".propel/native"
+    write("$kept/dev-world/world/level.dat")
+    write("$kept/dev-world/@plugins/Shop/config.yml")
+    write("$kept/dev-world/@plugins/Shop/data.yml")
+    write("$kept/ops.json", "[]")
+
+    val built = state(ReloadMode.NATIVE).builtInto(recipe)
+
+    assertEquals("$kept/dev-world/world", built.world)
+    assertEquals(
+        setOf(
+            FileCopy("config.yml", "plugins/Shop/config.yml"),
+            FileCopy("$kept/dev-world/@plugins/Shop/data.yml", "plugins/Shop/data.yml"),
+            FileCopy("$kept/ops.json", "ops.json"),
+        ),
+        built.files.toSet(),
+    )
+    assertEquals(3, built.files.size)
+  }
+
+  @Test
+  fun `and they are the recipe's own however it writes their place`() {
+    write(".propel/native/dev-world/@plugins/Shop/config.yml")
+    val written = recipe.copy(files = listOf(FileCopy("config.yml", "./plugins//Shop/config.yml")))
+    assertEquals(written.files, state(ReloadMode.NATIVE).builtInto(written).files)
+  }
+}

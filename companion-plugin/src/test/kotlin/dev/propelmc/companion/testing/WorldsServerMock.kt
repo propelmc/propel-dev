@@ -3,6 +3,7 @@ package dev.propelmc.companion.testing
 import java.io.File
 import org.bukkit.World
 import org.bukkit.WorldCreator
+import org.bukkit.command.CommandSender
 import org.mockbukkit.mockbukkit.ServerMock
 import org.mockbukkit.mockbukkit.world.WorldMock
 
@@ -19,6 +20,23 @@ internal class WorldsServerMock(val root: File, private val modern: Boolean = fa
   var playerSaves = 0
     private set
 
+  /** The server's own commands that were run, in order. MockBukkit has none of them. */
+  val commands = mutableListOf<String>()
+
+  /** Whether this is a server of 1.21.9 or later, which can have another world to respawn in. */
+  var hasRespawnWorld = true
+
+  override fun setRespawnWorld(world: World) {
+    if (!hasRespawnWorld) throw NoSuchMethodError("setRespawnWorld")
+    super.setRespawnWorld(world)
+  }
+
+  override fun dispatchCommand(sender: CommandSender, commandLine: String): Boolean {
+    if (!commandLine.startsWith("minecraft:")) return super.dispatchCommand(sender, commandLine)
+    commands += commandLine
+    return true
+  }
+
   /** Whether the next world fails to load, which a server says with a null. */
   var refusesWorlds = false
 
@@ -28,11 +46,22 @@ internal class WorldsServerMock(val root: File, private val modern: Boolean = fa
     return FolderWorld(WorldCreator(name), folder).also(::addWorld)
   }
 
+  /** Adds the nether and the end of the default world, as a server that allows them starts with. */
+  fun addOtherDimensions() {
+    for (creator in
+        listOf(
+            WorldCreator("${VOID}_nether").environment(World.Environment.NETHER),
+            WorldCreator("${VOID}_the_end").environment(World.Environment.THE_END),
+        )) checkNotNull(createWorld(creator))
+  }
+
   override fun createWorld(creator: WorldCreator): World? {
     if (refusesWorlds) return null
     val legacy = File(root, creator.name())
+    // The default world's own two go by the names that Minecraft has for them.
+    val key = creator.name().lowercase().replace("${VOID}_nether", "the_nether")
     val folder =
-        if (modern) File(root, "$VOID/dimensions/minecraft/${creator.name().lowercase()}")
+        if (modern) File(root, "$VOID/dimensions/minecraft/${key.removePrefix("${VOID}_")}")
         else legacy
     if (modern && File(legacy, "level.dat").isFile) {
       folder.parentFile.mkdirs()

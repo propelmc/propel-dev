@@ -1,13 +1,21 @@
 package dev.propelmc.cli.commands
 
+import com.github.ajalt.clikt.core.ProgramResult
 import dev.propelmc.cli.config.RequestedMode
+import dev.propelmc.cli.propel.PropelUnreachableException
+import dev.propelmc.cli.server.EmbeddedJars
+import dev.propelmc.cli.session.EulaRecord
+import dev.propelmc.cli.session.SessionServices
+import dev.propelmc.cli.testing.FakeGradleBridge
 import dev.propelmc.cli.testing.RenderTestBase
+import dev.propelmc.cli.ui.EXIT_CANCELLED
 import dev.propelmc.cli.ui.RecordingTerminal
 import dev.propelmc.cli.ui.assertEmittedInOrder
 import dev.propelmc.cli.ui.assertViewClosed
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -15,8 +23,11 @@ class DevCommandTest : RenderTestBase() {
 
   private val sessions = mutableListOf<DevOptions>()
 
-  private fun newCommand(): Pair<DevCommand, RecordingTerminal> {
-    val (ui, terminal) = newUi()
+  private fun newCommand(
+      keys: String = "",
+      isTty: Boolean = true,
+  ): Pair<DevCommand, RecordingTerminal> {
+    val (ui, terminal) = newUi(keys, isTty)
     return DevCommand(ui, newPrompts(terminal)) { sessions += it } to terminal
   }
 
@@ -91,15 +102,70 @@ class DevCommandTest : RenderTestBase() {
     assertEquals(emptyList<DevOptions>(), sessions)
   }
 
+  // ── Without a recipe ────────────────────────────────────────────────
+
+  private fun writePaperProject() =
+      write("build.gradle.kts", "compileOnly(\"io.papermc.paper:paper-api:1.21.4-R0.1-SNAPSHOT\")")
+
   @Test
-  fun `a project without a recipe starts all the same`() {
-    write("build.gradle.kts", "compileOnly(\"io.papermc.paper:paper-api:1.21.4-R0.1-SNAPSHOT\")")
-    val (cmd, t) = newCommand()
+  fun `a project without a recipe asks for the EULA once, and then starts`() {
+    writePaperProject()
+    val (cmd, t) = newCommand(DOWN + ENTER)
 
     assertEquals(0, cmd.exitCode())
 
     assertNull(sessions.single().recipe)
     t.assertEmittedInOrder("paper@1.21.4", "propel dev init")
+
+    assertEquals(0, newCommand().first.exitCode(), "nobody types anything the second time")
+    assertEquals(2, sessions.size)
+    assertFalse(file("propel.toml").exists())
+  }
+
+  @Test
+  fun `pressing Enter alone accepts nothing`() {
+    writePaperProject()
+    val (cmd, t) = newCommand(ENTER)
+
+    assertEquals(1, cmd.exitCode())
+
+    assertTrue(sessions.isEmpty())
+    assertFalse(EulaRecord.isAccepted(canonicalTempDir))
+    t.assertEmittedInOrder("EULA is not accepted", "propel dev init")
+    t.assertViewClosed()
+  }
+
+  @Test
+  fun `leaving the prompt is a cancel`() {
+    writePaperProject()
+
+    assertEquals(EXIT_CANCELLED, newCommand(CTRL_C).first.exitCode())
+
+    assertTrue(sessions.isEmpty())
+    assertFalse(EulaRecord.isAccepted(canonicalTempDir))
+  }
+
+  @Test
+  fun `an answer that cannot be written down is said so, and starts nothing`() {
+    writePaperProject()
+    write(".propel", "a file where the directory goes")
+    val (cmd, t) = newCommand(DOWN + ENTER)
+
+    assertEquals(1, cmd.exitCode())
+
+    assertTrue(sessions.isEmpty())
+    t.assertEmittedInOrder("Could not remember that the EULA is accepted")
+    t.assertViewClosed()
+  }
+
+  @Test
+  fun `where nobody can answer, nothing is accepted`() {
+    writePaperProject()
+
+    assertEquals(1, newCommand(isTty = false).first.exitCode())
+
+    assertTrue(sessions.isEmpty())
+    assertFalse(EulaRecord.isAccepted(canonicalTempDir))
   }
 
   @Test
@@ -126,13 +192,23 @@ class DevCommandTest : RenderTestBase() {
   }
 
   @Test
-  fun `until there is a session, the command says so and fails`() {
-    writeRecipe()
+  fun `a session that cannot begin says why and what to do`() {
     val (ui, terminal) = newUi()
+    val options =
+        DevOptions(canonicalTempDir, null, RequestedMode.AUTO, false, true, null, debounceMs = 0)
+    val services =
+        SessionServices(
+            FakeGradleBridge(canonicalTempDir, ui),
+            { throw PropelUnreachableException("Propel is not set up") },
+            EmbeddedJars(ByteArray(0), ByteArray(0)),
+        )
 
-    assertEquals(1, DevCommand(ui, newPrompts(terminal)).exitCode())
+    val failure =
+        assertThrows(ProgramResult::class.java) {
+          runSession(options, ui, newPrompts(terminal), services)
+        }
 
-    assertTrue(terminal.writes.any { it.contains("pending milestone M3") })
-    terminal.assertViewClosed()
+    assertEquals(1, failure.statusCode)
+    terminal.assertEmittedInOrder("Propel is not set up", "propel doctor")
   }
 }

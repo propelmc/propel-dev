@@ -2,6 +2,7 @@ package dev.propelmc.cli.instant
 
 import java.io.File
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -57,5 +58,33 @@ class BuildCandidateTest {
     val candidate = BuildCandidate(mapOf("com.example.A" to byteArrayOf(1, 2, 3)), emptyMap())
     assertEquals(BuildCandidate.crc32(byteArrayOf(1, 2, 3)), candidate.classCrc("com.example.A"))
     assertEquals(0L, candidate.classCrc("com.example.Missing"))
+  }
+
+  @Test
+  fun `a build is the same as another by its content, and its libraries by time and size`() {
+    val classes = File(tempDir, "classes").apply { mkdirs() }
+    File(classes, "Main.class").writeBytes(byteArrayOf(1, 2))
+    val jar = File(tempDir, "money.jar").apply { writeText("1.0") }
+    val sibling = File(tempDir, "sibling").apply { mkdirs() }
+    File(sibling, "Util.class").writeBytes(byteArrayOf(3))
+    fun capture() =
+        BuildCandidate.capture(
+            listOf(classes),
+            null,
+            libraries = listOf(jar, sibling, File(tempDir, "gone.jar")),
+        )
+    val before = capture()
+    assertTrue(capture().isSameBuildAs(before))
+
+    File(classes, "Main.class").writeBytes(byteArrayOf(1, 3))
+    val patched = capture()
+    assertFalse(patched.isSameBuildAs(before))
+    assertEquals(before.libraries, patched.libraries)
+
+    File(sibling, "Util.class").writeBytes(byteArrayOf(3, 4))
+    val siblingChanged = capture()
+    assertFalse(siblingChanged.isSameBuildAs(patched))
+    jar.writeText("1.1, which is longer")
+    assertFalse(capture().isSameBuildAs(siblingChanged))
   }
 }

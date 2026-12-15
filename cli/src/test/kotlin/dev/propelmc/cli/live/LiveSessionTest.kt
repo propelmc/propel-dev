@@ -182,6 +182,8 @@ class LiveSessionTest {
       val files = DevWorldStore(state).files(scope).keys
       assertTrue("plugins/${LivePlugin.NAME}/config.yml" in files, "$files")
       assertTrue(files.any { it.startsWith("world/region/") }, "$files")
+      assertTrue(files.any { it.startsWith("nether/") && it.endsWith(".mca") }, "$files")
+      assertTrue(files.none { it.startsWith("the_end/") }, "nobody has been there")
       assertTrue(operator.toString() in Files.readString(state.resolve("ops.json")))
 
       val unchanged = timed("pull again") { ok(sync.pull(scope)) }
@@ -198,6 +200,7 @@ class LiveSessionTest {
 
     deploy(server, token) { sync ->
       awaitLog("${LivePlugin.FOUND}GOLD_BLOCK")
+      awaitLog("${LivePlugin.FOUND_IN_NETHER}GOLD_BLOCK")
       val pulled = timed("pull, with ${LARGE shr 20} MB unchanged") { ok(sync.pull(scope)) }
       println("  ${pulled.changes}")
       assertTrue(pulled.changes.bytes < LARGE, "what has not changed is not sent")

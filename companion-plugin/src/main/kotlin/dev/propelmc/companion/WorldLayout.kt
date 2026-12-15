@@ -35,10 +35,16 @@ class WorldLayout(
   /** `data`, `stats` and `advancements`, and where each is. */
   val players: Map<String, File>
     get() {
-      val level = dimensions?.parentFile?.parentFile ?: overworld
       return if (isModern) PLAYER_FILES.associateWith { File(level, "players/$it") }
       else PLAYER_FILES.associateWith { File(level, if (it == "data") "playerdata" else it) }
     }
+
+  /**
+   * The default world's level with everything in it: from 26 on the players and the other
+   * dimensions too, before that the players only.
+   */
+  val level: File
+    get() = dimensions?.parentFile?.parentFile ?: overworld
 
   /** Every place the world [name] can be in. */
   fun candidates(name: String): List<File> = listOfNotNull(legacy(name), modern(name))

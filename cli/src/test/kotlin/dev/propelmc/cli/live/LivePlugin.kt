@@ -16,6 +16,7 @@ import org.objectweb.asm.Opcodes
  *   Block block = getServer().getWorld(WORLD).getBlockAt(0, 100, 0);
  *   getLogger().info("The block was ".concat(block.getType().toString()));
  *   block.setType(Material.GOLD_BLOCK);
+ *   // The same once more in the NETHER.
  *   getConfig().set("enabled", "yes");
  *   saveConfig();
  * }
@@ -27,6 +28,8 @@ internal object LivePlugin {
   const val NAME = "LiveTest"
   const val WORLD = "world"
   const val FOUND = "The block was "
+  const val NETHER = "_propel_void_nether"
+  const val FOUND_IN_NETHER = "The nether's block was "
   private const val CLASS = "dev/propelmc/live/LiveTest"
   private const val PLUGIN = "org/bukkit/plugin/java/JavaPlugin"
   private const val BLOCK = "org/bukkit/block/Block"
@@ -53,26 +56,8 @@ internal object LivePlugin {
       visitMethodInsn(Opcodes.INVOKESPECIAL, PLUGIN, "<init>", "()V", false)
     }
     writer.method("onEnable") {
-      ownCall("getServer", "()Lorg/bukkit/Server;")
-      visitLdcInsn(WORLD)
-      apiCall("org/bukkit/Server", "getWorld", "(Ljava/lang/String;)Lorg/bukkit/World;")
-      visitInsn(Opcodes.ICONST_0)
-      visitIntInsn(Opcodes.BIPUSH, 100)
-      visitInsn(Opcodes.ICONST_0)
-      apiCall("org/bukkit/World", "getBlockAt", "(III)L$BLOCK;")
-      visitVarInsn(Opcodes.ASTORE, 1)
-
-      ownCall("getLogger", "()Ljava/util/logging/Logger;")
-      visitLdcInsn(FOUND)
-      visitVarInsn(Opcodes.ALOAD, 1)
-      apiCall(BLOCK, "getType", "()L$MATERIAL;")
-      call("java/lang/Object", "toString", "()Ljava/lang/String;")
-      call("java/lang/String", "concat", "(Ljava/lang/String;)Ljava/lang/String;")
-      call("java/util/logging/Logger", "info", "(Ljava/lang/String;)V")
-
-      visitVarInsn(Opcodes.ALOAD, 1)
-      visitFieldInsn(Opcodes.GETSTATIC, MATERIAL, "GOLD_BLOCK", "L$MATERIAL;")
-      apiCall(BLOCK, "setType", "(L$MATERIAL;)V")
+      swapBlock(WORLD, FOUND)
+      swapBlock(NETHER, FOUND_IN_NETHER)
 
       val config = "org/bukkit/configuration/file/FileConfiguration"
       ownCall("getConfig", "()L$config;")
@@ -83,6 +68,30 @@ internal object LivePlugin {
     }
     writer.visitEnd()
     return writer.toByteArray()
+  }
+
+  /** Says which block is at one place in [world], and puts gold there. */
+  private fun MethodVisitor.swapBlock(world: String, found: String) {
+    ownCall("getServer", "()Lorg/bukkit/Server;")
+    visitLdcInsn(world)
+    apiCall("org/bukkit/Server", "getWorld", "(Ljava/lang/String;)Lorg/bukkit/World;")
+    visitInsn(Opcodes.ICONST_0)
+    visitIntInsn(Opcodes.BIPUSH, 100)
+    visitInsn(Opcodes.ICONST_0)
+    apiCall("org/bukkit/World", "getBlockAt", "(III)L$BLOCK;")
+    visitVarInsn(Opcodes.ASTORE, 1)
+
+    ownCall("getLogger", "()Ljava/util/logging/Logger;")
+    visitLdcInsn(found)
+    visitVarInsn(Opcodes.ALOAD, 1)
+    apiCall(BLOCK, "getType", "()L$MATERIAL;")
+    call("java/lang/Object", "toString", "()Ljava/lang/String;")
+    call("java/lang/String", "concat", "(Ljava/lang/String;)Ljava/lang/String;")
+    call("java/util/logging/Logger", "info", "(Ljava/lang/String;)V")
+
+    visitVarInsn(Opcodes.ALOAD, 1)
+    visitFieldInsn(Opcodes.GETSTATIC, MATERIAL, "GOLD_BLOCK", "L$MATERIAL;")
+    apiCall(BLOCK, "setType", "(L$MATERIAL;)V")
   }
 
   private fun ClassWriter.method(name: String, body: MethodVisitor.() -> Unit) {

@@ -120,12 +120,36 @@ class WorldRefresher(
       }
     }
 
+    val isNew = !layout.hasWorld(worldName)
     resolveUidCollision(worldName)
     val world = createWorld(creator) ?: if (forgetUuid(worldName)) createWorld(creator) else null
     return if (world == null) failed("the server refused to load world '$worldName'")
     else {
+      if (isNew && defaultWorld != null) takeRules(from = defaultWorld, to = world)
+      makeRespawnWorld(world)
       plugin.logger.info("Refreshed world '$worldName'")
       Outcome.Ok(worldName, System.currentTimeMillis() - start, reloaded = previous != null)
+    }
+  }
+
+  /**
+   * `server.properties` sets these for the default world only. A world of the project's own has
+   * them in its files.
+   */
+  private fun takeRules(from: World, to: World) {
+    to.difficulty = from.difficulty
+    to.isHardcore = from.isHardcore
+  }
+
+  /**
+   * Has the server itself look for a safe place in [world] for whoever is new or has died. Servers
+   * before 1.21.9 cannot: there only [DevWorldRouter] sends them to the world's spawn.
+   */
+  private fun makeRespawnWorld(world: World) {
+    try {
+      plugin.server.respawnWorld = world
+    } catch (_: NoSuchMethodError) {
+      // See above.
     }
   }
 

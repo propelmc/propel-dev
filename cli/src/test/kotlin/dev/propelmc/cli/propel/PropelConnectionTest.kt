@@ -4,8 +4,8 @@ import dev.propelmc.cli.testing.FakePropelDaemon
 import dev.propelmc.cli.testing.FakePropelDaemon.Companion.fixture
 import dev.propelmc.cli.testing.FakePropelDaemon.Companion.json
 import dev.propelmc.cli.testing.FakePropelDaemon.Companion.recorded
+import dev.propelmc.cli.testing.freePort
 import java.io.IOException
-import java.net.ServerSocket
 import java.nio.file.Files
 import java.nio.file.Path
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -49,7 +49,7 @@ class PropelConnectionTest {
 
   @Test
   fun `a sleeping daemon is woken, and its token read again`() {
-    val port = ServerSocket(0).use { it.localPort }
+    val port = freePort()
     val target = PropelTarget.Tcp("127.0.0.1", port)
     val heard = mutableListOf<String>()
     var started: FakePropelDaemon? = null

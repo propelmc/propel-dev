@@ -32,15 +32,18 @@ internal class StateSync(
 
   /**
    * Sends the state of [scope] and the files of the plugin's [build], by the name each gets in
-   * [guestBuildPath]. A push can also be for the build alone, with [withState] off.
+   * [guestBuildPath].
+   *
+   * [declared] files, by logical path, take the place of the state's: what the recipe copies into
+   * the plugin's data is the project's to say, not the last server's.
    */
   fun push(
       scope: SyncScope,
       build: Map<String, Path> = emptyMap(),
-      withState: Boolean = true,
+      declared: Map<String, Path> = emptyMap(),
   ): TransferResult<FilesPushed> {
-    val state = if (withState) store.files(scope) else emptyMap()
-    val files = state + build.mapKeys { (name, _) -> "${SyncPaths.BUILD}/$name" }
+    val files =
+        store.files(scope) + declared + build.mapKeys { (name, _) -> "${SyncPaths.BUILD}/$name" }
     val request = PushFilesRequest(newRequestId(), scope.world, scope.plugin)
     return companion.pushFiles(request, timeoutMs) { out ->
       val bundle = BundleWriter(out)

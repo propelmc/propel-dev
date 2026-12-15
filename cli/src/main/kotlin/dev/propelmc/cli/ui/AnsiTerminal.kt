@@ -1,6 +1,7 @@
 package dev.propelmc.cli.ui
 
 import dev.propelmc.cli.util.Platform
+import java.io.IOError
 import org.jline.terminal.Attributes
 import org.jline.terminal.Terminal as JlineTerminal
 import org.jline.terminal.TerminalBuilder
@@ -39,7 +40,16 @@ class AnsiTerminal : Terminal {
   private fun jline(): JlineTerminal =
       synchronized(jlineLock) {
         jlineInstance
-            ?: TerminalBuilder.builder().system(true).dumb(true).build().also { jlineInstance = it }
+            ?: TerminalBuilder.builder()
+                .system(true)
+                .dumb(true)
+                // JLine closes this one in a shutdown hook of its own, while the session still has
+                // things to say on the other.
+                .systemOutput(TerminalBuilder.SystemOutput.SysErrOrSysOut)
+                // Or JLine takes the JVM's own handler away, and Ctrl-C ends it without its hooks.
+                .nativeSignals(false)
+                .build()
+                .also { jlineInstance = it }
       }
 
   override fun write(text: String) {
@@ -62,12 +72,23 @@ class AnsiTerminal : Terminal {
     val attrs = Attributes(t.attributes)
     attrs.setLocalFlag(Attributes.LocalFlag.ISIG, false)
     t.attributes = attrs
-    return AutoCloseable {
-      try {
-        t.attributes = saved
-      } catch (_: Exception) {
-        // best-effort — terminal may already be torn down during shutdown
-      }
+    return restoring(t, saved)
+  }
+
+  override fun disableEcho(): AutoCloseable {
+    val t = jline()
+    val saved = Attributes(t.attributes)
+    t.attributes = Attributes(saved).apply { setLocalFlag(Attributes.LocalFlag.ECHO, false) }
+    return restoring(t, saved)
+  }
+
+  private fun restoring(t: JlineTerminal, saved: Attributes) = AutoCloseable {
+    try {
+      t.attributes = saved
+    } catch (_: Exception) {
+      // best-effort — terminal may already be torn down during shutdown
+    } catch (_: IOError) {
+      // which JLine makes of an IOException
     }
   }
 

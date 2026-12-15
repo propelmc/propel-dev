@@ -1,6 +1,7 @@
 package dev.propelmc.cli.ui
 
 import dev.propelmc.cli.ui.TerminalUI.PhaseEnd
+import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -383,6 +384,15 @@ class TerminalUITest {
   }
 
   // ── spin ───────────────────────────────────────────────────────────
+
+  @Test
+  fun `a step is over when its work is, not when the spinner has turned`() {
+    val ui = TerminalUI(RecordingTerminal())
+    val began = System.nanoTime()
+    repeat(20) { ui.spin("Working...") {} }
+    val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began)
+    assertTrue(elapsed < 800, "20 steps that do nothing took $elapsed ms")
+  }
 
   @Test
   fun `spin without an outer block auto-commits result lines`() {

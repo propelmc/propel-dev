@@ -131,7 +131,7 @@ class StateTransferLoopbackTest {
               main = { task -> main.execute(task) },
               background = { task -> background.execute(task) },
           )
-      files = WorldSyncHandler(server, root, logger, socket, threads)
+      files = WorldSyncHandler(server, root, logger, socket, threads, OtherDimensions(server))
       return socket
     }
 

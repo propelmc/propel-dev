@@ -89,8 +89,7 @@ class RecipeSynthesizerTest {
                             "level-seed" to "42",
                             "level-type" to "minecraft:flat",
                             "generator-settings" to
-                                """{"layers":[],"biome":"minecraft:the_void"}""",
-                            "generate-structures" to false,
+                                """{"layers":[],"biome":"minecraft:the_void","structure_overrides":[]}""",
                         )
                 ),
             plugins = listOf(luckperms, companion),
@@ -114,6 +113,12 @@ class RecipeSynthesizerTest {
         ),
         synthesize(full).recipe,
     )
+  }
+
+  @Test
+  fun `without a seed, the nether and the end still get the same one every time`() {
+    assertEquals("propel-dev", synthesize().recipe.server.properties["level-seed"])
+    assertNull(synthesize(selection = native).recipe.server.properties["level-seed"])
   }
 
   @Test

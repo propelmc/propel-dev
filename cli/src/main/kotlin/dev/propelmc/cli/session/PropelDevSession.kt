@@ -1,0 +1,251 @@
+package dev.propelmc.cli.session
+
+import dev.propelmc.cli.commands.DevOptions
+import dev.propelmc.cli.gradle.GradleBridge
+import dev.propelmc.cli.propel.PropelClient
+import dev.propelmc.cli.propel.PropelConnection
+import dev.propelmc.cli.server.EmbeddedJars
+import dev.propelmc.cli.ui.InteractivePrompts
+import dev.propelmc.cli.ui.TerminalUI
+import dev.propelmc.cli.util.rethrowInterrupt
+import dev.propelmc.cli.watch.FileWatcher
+import dev.propelmc.cli.watch.WatchRoots
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+
+/** A session that cannot begin. [hints] say what to do about it. */
+internal class SessionFailedException(
+    message: String,
+    val hints: List<String> = emptyList(),
+    cause: Exception? = null,
+) : Exception(message, cause)
+
+/** What a session talks to. The tests have other ones. */
+internal class SessionServices(
+    val gradle: GradleBridge,
+    /** Finds the daemon and wakes it. The argument hears what Propel says meanwhile. */
+    val propel: ((String) -> Unit) -> PropelClient = PropelConnection()::open,
+    val embedded: EmbeddedJars = EmbeddedJars.load(),
+    val limits: SessionLimits = SessionLimits(),
+)
+
+/**
+ * `propel dev` from its start to Ctrl-C. It collects what happens (saves, keys, a server that is
+ * gone) and has the [ReloadLoop] deal with it, one round after the other, all on the thread that
+ * called [run].
+ */
+internal class PropelDevSession(
+    private val options: DevOptions,
+    private val ui: TerminalUI,
+    private val prompts: InteractivePrompts,
+    private val services: SessionServices,
+) {
+  private sealed interface Event {
+    class Saved(val paths: List<String>) : Event
+
+    class Pressed(val key: Key) : Event
+  }
+
+  private val events = LinkedBlockingQueue<Event>()
+  private val recipe = ProjectRecipe(options.projectDir, options.recipe)
+
+  private val finished = CountDownLatch(1)
+  private val lock = Any()
+  private var worker: Thread? = null
+  private var stopping = false
+  @Volatile private var host: ServerHost? = null
+
+  /** Everything to let go of at the end, the last one first. */
+  private val opened = ArrayDeque<AutoCloseable>()
+
+  /**
+   * Runs until [stop] is called, usually by Ctrl-C. Throws a [SessionFailedException] when there is
+   * nothing to run.
+   */
+  fun run() {
+    synchronized(lock) {
+      if (stopping) {
+        finished.countDown()
+        return
+      }
+      worker = Thread.currentThread()
+    }
+    try {
+      work()
+    } catch (e: InterruptedException) {
+      if (!synchronized(lock) { stopping }) throw e
+    } finally {
+      // From here on nobody may break off what saves the world.
+      synchronized(lock) { worker = null }
+      Thread.interrupted()
+      finish()
+    }
+  }
+
+  /**
+   * Ends the session from another thread, and waits until the world is saved and the server gone.
+   * When that takes too long, the server goes without a word: nobody is left to use it, and it
+   * would hold its memory until the next session. Calling it again changes nothing.
+   */
+  fun stop() {
+    synchronized(lock) {
+      stopping = true
+      worker?.interrupt()
+      worker = null
+    }
+    // Only then, or the session would take the build for a failed one.
+    services.gradle.cancel()
+    if (finished.await(services.limits.shutdownMs, TimeUnit.MILLISECONDS)) return
+    val kill = Thread({ host?.kill(null) }, "session-last-kill").apply { isDaemon = true }
+    kill.start()
+    kill.join(services.limits.lastKillMs)
+  }
+
+  private fun finish() {
+    try {
+      ui.clearPinnedFooter()
+      while (true) {
+        val next = opened.removeLastOrNull() ?: break
+        try {
+          next.close()
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Whatever it is, the server must still go.
+            e: Exception) {
+          ui.warning("Could not end everything: ${e.message ?: e.javaClass.simpleName}")
+        }
+      }
+    } finally {
+      // The program is on its way out, and may be gone once nobody waits for this any more.
+      if (synchronized(lock) { stopping }) ui.endView()
+      finished.countDown()
+    }
+  }
+
+  private fun <T : AutoCloseable> T.closedAtTheEnd(): T = also { opened += it }
+
+  private fun work() {
+    services.gradle.closedAtTheEnd()
+    openLock()
+    val relay = openRelay()
+    // From here on, as to connect can take as long as Propel takes to wake up.
+    watchFiles()
+    val host = connect(relay).closedAtTheEnd()
+    this.host = host
+    val build = ProjectBuild(options.projectDir, services.gradle)
+    val loop = ReloadLoop(options, ui, recipe, build, host, services.limits)
+    readKeys()
+    // Before anything else goes, the world is saved and the server ended.
+    AutoCloseable(loop::close).closedAtTheEnd()
+    ui.phase { loop.start().also { hint() } }
+    while (true) turn(loop)
+  }
+
+  /** Waits for something to happen, and deals with all of it at once. */
+  private fun turn(loop: ReloadLoop) {
+    val first = events.poll(services.limits.watchMs, TimeUnit.MILLISECONDS)
+    if (first == null) {
+      if (!loop.isServerWell()) ui.phase { loop.reportCrash() }
+      return
+    }
+    val batch = mutableListOf(first).also { events.drainTo(it) }
+    val paths = batch.filterIsInstance<Event.Saved>().flatMap { it.paths }.toSet()
+    val keys = batch.filterIsInstance<Event.Pressed>().map { it.key }.toSet()
+    val sorted = recipe.sort(paths)
+    val isChange = sorted.changesServer || sorted.ofPlugin.isNotEmpty()
+    if (keys.isEmpty() && !isChange) return
+
+    val changes = Changes(paths, sorted.changesServer, force = Key.SWAP in keys)
+    ui.phase {
+      if (isChange) change("Change detected: ${shown(paths)}")
+      if (Key.RESET_WORLD in keys) {
+        change("Starting the world over")
+        loop.resetWorld(changes)
+      } else {
+        if (changes.force) change("Reloading on a fresh server")
+        loop.reload(changes)
+      }
+    }
+  }
+
+  private fun shown(paths: Set<String>): String {
+    val project = FileWatcher.pathOf(options.projectDir)
+    val first = File(paths.first()).relativeToOrSelf(File(project)).invariantSeparatorsPath
+    return if (paths.size == 1) first else "$first (+${paths.size - 1} more)"
+  }
+
+  // ── What a session needs ────────────────────────────────────────────
+
+  /** Two sessions would each put their own world in the place of the other's. */
+  private fun openLock() {
+    val held =
+        try {
+          SessionLock.take(options.projectDir)
+        } catch (e: IOException) {
+          throw SessionFailedException("Cannot write to .propel: ${e.message}", cause = e)
+        }
+            ?: throw SessionFailedException(
+                "Another 'propel dev' is running in this project",
+                listOf("Stop it first: both would write the same dev world"),
+            )
+    held.closedAtTheEnd()
+  }
+
+  private fun openRelay(): PortRelay? {
+    val port = options.port ?: return null
+    try {
+      return PortRelay(port).closedAtTheEnd()
+    } catch (e: IOException) {
+      throw SessionFailedException("Port $port cannot be used: ${e.message}", cause = e)
+    }
+  }
+
+  private fun connect(relay: PortRelay?): ServerHost {
+    val open = { services.propel(ui::spinSubstatus) }
+    try {
+      return ui.spin("Connecting to Propel...") {
+        ServerHost(
+            options.projectDir,
+            ui,
+            services.limits,
+            services.embedded,
+            relay,
+            open,
+        )
+      }
+    } catch (e: IOException) {
+      e.rethrowInterrupt()
+      throw SessionFailedException(
+          e.message ?: "Propel does not answer",
+          listOf("'propel doctor' says what is wrong"),
+          e,
+      )
+    }
+  }
+
+  private fun watchFiles() {
+    val watcher =
+        FileWatcher(
+            roots = { WatchRoots.of(options.projectDir, recipe.declared) },
+            debounceMs = options.debounceMs,
+            onChange = { events += Event.Saved(it) },
+        )
+    watcher.start()
+    AutoCloseable(watcher::stop).closedAtTheEnd()
+  }
+
+  private fun readKeys() {
+    if (!prompts.isInteractive) return
+    prompts.hideTyping().closedAtTheEnd()
+    KeyReader(prompts::readTyped) { events += Event.Pressed(it) }.closedAtTheEnd()
+  }
+
+  private fun hint() {
+    if (prompts.isInteractive) {
+      val (swap, reset) = Key.SWAP.howTo to Key.RESET_WORLD.howTo
+      ui.status("$swap: fresh server   $reset: new world   Ctrl-C: stop")
+    }
+  }
+}

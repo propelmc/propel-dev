@@ -1,0 +1,408 @@
+package dev.propelmc.cli.session
+
+import dev.propelmc.cli.commands.DevOptions
+import dev.propelmc.cli.config.PropelTomlException
+import dev.propelmc.cli.config.UnsupportedRecipeException
+import dev.propelmc.cli.gradle.MetadataResult
+import dev.propelmc.cli.gradle.ProjectMetadata
+import dev.propelmc.cli.instant.BaselineTracker
+import dev.propelmc.cli.instant.BuildCandidate
+import dev.propelmc.cli.instant.InstantBanner
+import dev.propelmc.cli.instant.InstantLane
+import dev.propelmc.cli.ipc.CompanionWire
+import dev.propelmc.cli.propel.PropelApiException
+import dev.propelmc.cli.server.BaseSnapshot
+import dev.propelmc.cli.ui.TerminalUI
+import dev.propelmc.cli.ui.TerminalUI.PhaseEnd
+import dev.propelmc.cli.util.formatDurationMs
+import dev.propelmc.cli.util.rethrowInterrupt
+import java.io.IOException
+
+/** What has happened since the last round of the loop. */
+internal class Changes(
+    /** The files that changed, as the watcher reports them. */
+    val files: Set<String>,
+    /** Whether one of them is part of the server rather than of the plugin. */
+    val server: Boolean,
+    /** Take a fresh server, whatever changed. */
+    val force: Boolean,
+) {
+  companion object {
+    val NONE = Changes(emptySet(), server = false, force = false)
+  }
+}
+
+/**
+ * Keeps one server in step with the project. Everything here runs on the session's thread and
+ * inside a [TerminalUI.phase], and each round says how its phase ends.
+ *
+ * Every round compiles once. Then a change takes the cheapest way that is certain to be right:
+ * 1. **Patch**: only method bodies changed, so [InstantLane] replaces them in the running server.
+ * 2. **Swap**: the base snapshot is restored again in the place of the old server.
+ * 3. **Replace**: a server from another snapshot, since `propel.toml` changed or the plugin is part
+ *    of the snapshot. This is also how the first server starts.
+ *
+ * Whatever fails leaves the session running: with the old server as it was, or with none, and then
+ * the next round starts one.
+ */
+internal class ReloadLoop(
+    private val options: DevOptions,
+    private val ui: TerminalUI,
+    private val recipe: ProjectRecipe,
+    private val build: ProjectBuild,
+    private val host: ServerHost,
+    private val limits: SessionLimits,
+) {
+  private val planner = Planner(ui, options.mode, recipe, build)
+  private val states = StateKeeper(ui, host, limits, startsOver = options.freshWorld)
+
+  /** A snapshot that a server has started from, and what it was made for. */
+  private class Base(val plan: Plan, val snapshot: BaseSnapshot)
+
+  /** One build on its way to a server: [output] is what the compiler had left when it set out. */
+  private class Delivery(val plan: Plan, val output: BuildCandidate, val began: Long)
+
+  private var server: DevServer? = null
+
+  /**
+   * What [server] runs on, or the last one did. Null when something that is in it has changed
+   * since, or when nothing is certain about it because a server from it failed to start.
+   */
+  private var base: Base? = null
+
+  private val lane = InstantLane(ui, options.instant)
+  private val baseline = BaselineTracker()
+  private var isFirstRound = true
+  private var announced: List<Pair<String, String>> = emptyList()
+
+  // ── Rounds ──────────────────────────────────────────────────────────
+
+  /**
+   * Builds the plugin and starts a server with it. Throws a [SessionFailedException] for a project
+   * that does not use Propel's Gradle plugin: there is nothing that a session could run.
+   */
+  fun start(): PhaseEnd = reload(Changes.NONE)
+
+  /** Brings [changes] to the server, or to a new one if there is none. */
+  fun reload(changes: Changes): PhaseEnd = round { began ->
+    take(changes)
+    val current = liveServer()
+    val compiled = compile(current, began) ?: return@round PhaseEnd.Waiting
+    val next = planner.plan(compiled)
+    if (current != null && !changes.force) {
+      patch(current, next, began)?.let {
+        return@round it
+      }
+    }
+    update(current, next, began)
+  }
+
+  /** Throws the dev world away, and has a fresh server begin with a new one. */
+  fun resetWorld(changes: Changes): PhaseEnd = round { began ->
+    take(changes)
+    val current = liveServer()
+    // Without a server, whichever comes next is the one that was meant.
+    if (current == null) states.startsOver = true
+    val compiled = compile(current, began) ?: return@round PhaseEnd.Waiting
+    states.startsOver = true
+    try {
+      update(current, planner.plan(compiled), began)
+    } finally {
+      // It did not come to it, so the world stays until somebody asks again.
+      if (current != null && server === current) states.startsOver = false
+    }
+  }
+
+  private fun take(changes: Changes) {
+    if (changes.force) build.forget() else build.changed(changes.files)
+    if (changes.server) {
+      recipe.reload()
+      base = null
+    }
+  }
+
+  /** Null when it failed, which has been said by then. */
+  private fun compile(current: DevServer?, began: Long): ProjectMetadata? {
+    current?.link?.sendStatus(CompanionWire.STATE_BUILDING)
+    val result = ui.spin("Building the plugin...") { build.compile() }
+    val isFirst = isFirstRound
+    isFirstRound = false
+    when (result) {
+      is MetadataResult.Success -> {
+        ui.success("Build succeeded", since(began))
+        return result.metadata
+      }
+      MetadataResult.TaskFailed -> buildFailed(current, began)
+      MetadataResult.PluginNotApplied -> {
+        if (isFirst) {
+          throw SessionFailedException(
+              "This project does not apply the dev.propelmc Gradle plugin",
+              listOf(
+                  "Add it to an existing project with 'propel dev init'",
+                  "Or start a new one with 'propel create'",
+              ),
+          )
+        }
+        ui.error("The dev.propelmc Gradle plugin is not applied any more")
+        current?.link?.sendStatus(CompanionWire.STATE_ERROR, message = "Build failed")
+      }
+    }
+    return null
+  }
+
+  private fun buildFailed(current: DevServer?, began: Long): PhaseEnd {
+    ui.error("Build failed", since(began))
+    current?.link?.sendStatus(CompanionWire.STATE_ERROR, message = "Build failed")
+    return PhaseEnd.Waiting
+  }
+
+  /** Brings [next] into the running server, or returns null when it takes another server. */
+  private fun patch(current: DevServer, next: Plan, began: Long): PhaseEnd? {
+    val made = base?.plan ?: return null
+    val isPatchable = next.hasCompanion && next.needsSameServerAs(made) && !current.isPluginStopped
+    if (!isPatchable) return null
+    val otherwise = if (next.isNative) "building a new snapshot" else "taking a fresh server"
+    return lane.runOrEscalate(current.link, next.metadata, baseline, began, otherwise)
+  }
+
+  /** Puts a server with [plan] in the place of [current], if there is one. */
+  private fun update(current: DevServer?, plan: Plan, began: Long): PhaseEnd {
+    val output = lane.capture(plan.metadata)
+    val next = planner.packed(plan) ?: return buildFailed(current, began)
+    val delivery = Delivery(next, output, began)
+    val made = base?.takeIf { next.canStartFromBaseOf(it.plan) }
+    return if (current != null && made != null) swap(current, made, delivery)
+    else replace(made, delivery)
+  }
+
+  /**
+   * Looks after the server between two rounds, and prints nothing. False when it is gone: then a
+   * round with [reportCrash] follows.
+   */
+  fun isServerWell(): Boolean = server?.let(::isThere) ?: true
+
+  /** The round that follows when the server was not well. */
+  fun reportCrash(): PhaseEnd {
+    ui.error("The server stopped unexpectedly")
+    drop(server)
+    ui.status("What changed in the world since the last reload is lost")
+    ui.status("The next save starts a new server, and so does ${Key.SWAP.howTo}")
+    return PhaseEnd.Waiting
+  }
+
+  /** Saves the world and ends the server. */
+  fun close() {
+    val current = server
+    server = null
+    if (current == null) {
+      host.kill(null)
+      return
+    }
+    ui.block {
+      var isStopped = false
+      try {
+        if (!states.save(current, limits.finalSaveMs)) {
+          warning("What changed in the world since the last reload is lost")
+        }
+      } finally {
+        isStopped = host.kill(current)
+      }
+      if (isStopped) success("Server stopped")
+    }
+  }
+
+  /**
+   * Runs one round. What goes wrong with Propel, the recipe or a file is said here, and the session
+   * waits for a change that puts it right.
+   */
+  private fun round(work: (began: Long) -> PhaseEnd): PhaseEnd {
+    val problems =
+        try {
+          return work(System.currentTimeMillis())
+        } catch (e: PropelTomlException) {
+          ui.error(e.headline)
+          e.problems
+        } catch (e: UnsupportedRecipeException) {
+          ui.error(e.message.orEmpty())
+          emptyList()
+        } catch (e: IOException) {
+          e.rethrowInterrupt()
+          (e as? PropelApiException)?.logTail?.forEach(ui::serverLog)
+          ui.error(e.message ?: e.javaClass.simpleName)
+          (e as? PropelApiException)?.problems.orEmpty()
+        }
+    problems.forEach(ui::status)
+    server?.let {
+      it.link.sendStatus(CompanionWire.STATE_ERROR, message = "Reload failed")
+      states.sayItStays(it)
+    }
+    return PhaseEnd.Waiting
+  }
+
+  // ── Servers ─────────────────────────────────────────────────────────
+
+  /** The server, if it is there. Forgets one that is not. */
+  private fun liveServer(): DevServer? {
+    val current = server ?: return null
+    if (isThere(current)) return current
+    drop(current)
+    return null
+  }
+
+  private fun isThere(current: DevServer) = current.seemsUp || host.recover(current)
+
+  private fun drop(current: DevServer?) {
+    server = null
+    baseline.reset()
+    host.kill(current)
+  }
+
+  /** The same snapshot again, in the place of [current]. */
+  private fun swap(current: DevServer, made: Base, delivery: Delivery): PhaseEnd {
+    if (!states.handOver(current, delivery.plan)) return PhaseEnd.Waiting
+    base = null
+    server = null
+    baseline.reset()
+    val fresh =
+        try {
+          starting { host.reset(current) }
+        } catch (e: IOException) {
+          e.rethrowInterrupt()
+          host.kill(current)
+          if (e !is PropelApiException || !e.isSnapshotUnusable) throw e
+          return replace(null, delivery)
+        }
+    return serve(fresh, Base(delivery.plan, made.snapshot), delivery)
+  }
+
+  /**
+   * A server from [made] or from another snapshot, in the place of the current one if there is one.
+   * That one stays as long as it can: until its state is needed, which natively is in the snapshot,
+   * or until Propel has no room for both.
+   */
+  private fun replace(made: Base?, delivery: Delivery): PhaseEnd {
+    val next = delivery.plan
+    if (next.isNative && !states.handOver(server, next)) return PhaseEnd.Waiting
+    var snapshot = made?.snapshot ?: prepareBeside(server, next)
+    if (!next.isNative && !states.handOver(server, next)) return PhaseEnd.Waiting
+    base = null
+    if (server != null || snapshot == null) drop(server)
+    if (snapshot == null) {
+      host.dispose()
+      snapshot = prepare(next)
+    }
+    val fresh =
+        try {
+          starting { host.spawn(snapshot, next) }
+        } catch (e: PropelApiException) {
+          if (made == null || !e.isSnapshotUnusable) throw e
+          return replace(null, delivery)
+        }
+    return serve(fresh, Base(next, snapshot), delivery)
+  }
+
+  /**
+   * The snapshot, or null when there is no room to build it as long as [current] runs, or whatever
+   * an earlier session may have left behind.
+   */
+  private fun prepareBeside(current: DevServer?, next: Plan): BaseSnapshot? =
+      try {
+        prepare(next)
+      } catch (e: PropelApiException) {
+        if (e.code != PropelApiException.CAPACITY_EXHAUSTED) throw e
+        if (current != null) {
+          ui.warning("There is no room for this beside the old server, which stops first")
+        }
+        null
+      }
+
+  private fun prepare(next: Plan): BaseSnapshot {
+    val began = System.currentTimeMillis()
+    val snapshot =
+        ui.spin("Preparing the base snapshot...") {
+          host.snapshot(next) { progress ->
+            progress.msg?.let { ui.spinSubstatus("${progress.phase}: $it") }
+          }
+        }
+    ui.success(
+        if (snapshot.snapshot.cached) "Base snapshot found" else "Base snapshot built",
+        since(began),
+    )
+    return snapshot
+  }
+
+  private fun starting(start: () -> DevServer): DevServer {
+    val began = System.currentTimeMillis()
+    val fresh = ui.spin("Starting the server...", start)
+    ui.success("Server started", since(began))
+    return fresh
+  }
+
+  /** Makes [fresh] the server, and brings it what it takes to play there. */
+  private fun serve(fresh: DevServer, made: Base, delivery: Delivery): PhaseEnd {
+    server = fresh
+    base = made
+    val plan = delivery.plan
+    if (plan.hasCompanion) {
+      if (!deploy(fresh, plan)) return PhaseEnd.Waiting
+      fresh.state = plan.state
+      lane.confirmFullSwap(baseline, delivery.output, plan.metadata)
+      fresh.companion?.sendDeployComplete()
+    }
+    val total = since(delivery.began)
+    fresh.link.sendStatus(CompanionWire.STATE_READY, duration = total)
+    ui.totalTime(total)
+    announce(fresh, plan)
+    return PhaseEnd.Watching
+  }
+
+  /** Brings the state and the plugin to [fresh]. False when the plugin does not run there. */
+  private fun deploy(fresh: DevServer, plan: Plan): Boolean {
+    val began = System.currentTimeMillis()
+    val plugin = plan.metadata.pluginName
+    val companion =
+        checkNotNull(fresh.companion) { "only a server with a companion is deployed to" }
+    val failure =
+        ui.spin("Loading $plugin...") {
+          Deployer(options.projectDir, companion, plan, limits).deploy()
+        }
+    if (failure == null) {
+      ui.success("$plugin loaded", since(began))
+      return true
+    }
+    if (Thread.interrupted()) throw InterruptedException() // Then that is why.
+    companion.sendStatus(CompanionWire.STATE_ERROR, message = failure.problem)
+    companion.sendDeployFailed()
+    ui.error(failure.problem, since(began))
+    failure.hint?.let(ui::status)
+    if (!fresh.seemsUp) drop(fresh)
+    return false
+  }
+
+  // ── What to say ─────────────────────────────────────────────────────
+
+  /** Where to play and how changes get there, whenever that is news. */
+  private fun announce(fresh: DevServer, plan: Plan) {
+    val banner = lane.bannerState(fresh.link)
+    val mode = plan.selection.mode.name.lowercase()
+    val lines =
+        listOf(
+            "Server:" to host.addressOf(fresh).toString(),
+            "Plugin:" to "${plan.metadata.pluginName} ${plan.metadata.version}",
+            "Mode:" to
+                mode +
+                    (if (banner == InstantBanner.Armed) " + instant" else "") +
+                    plan.selection.reason?.let { " ($it)" }.orEmpty(),
+        )
+    if (lines == announced) return
+    announced = lines
+    ui.nextSection()
+    for ((label, value) in lines) ui.info(label, value)
+    if (plan.hasCompanion && banner is InstantBanner.Unavailable) {
+      ui.warning("Instant is not available: ${banner.reason}. Every change takes a full reload")
+    }
+    if (!plan.hasCompanion) ui.warning("The world starts over with every change in this mode")
+  }
+
+  private fun since(began: Long) = formatDurationMs(System.currentTimeMillis() - began)
+}

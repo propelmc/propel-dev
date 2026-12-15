@@ -1,0 +1,96 @@
+package dev.propelmc.cli.session
+
+import dev.propelmc.cli.config.RecipePaths
+import dev.propelmc.cli.ipc.CompanionClient
+import dev.propelmc.cli.ipc.LoadRequest
+import dev.propelmc.cli.ipc.LoadWaitResult
+import dev.propelmc.cli.ipc.TransferResult
+import dev.propelmc.cli.ipc.WorldOpStatus
+import dev.propelmc.cli.ipc.WorldWaitResult
+import dev.propelmc.cli.ipc.loadFailureHint
+import dev.propelmc.cli.sync.StateSync
+import dev.propelmc.cli.sync.SyncPaths
+import dev.propelmc.cli.util.rethrowInterrupt
+import java.io.File
+import java.io.IOException
+
+/**
+ * Brings the project's state and a build of its plugin, as [plan] has them, into a server fresh
+ * from the base snapshot. The order matters: the world has to be loaded before the plugin, whose
+ * `onEnable` may hold on to it.
+ */
+internal class Deployer(
+    private val projectDir: File,
+    private val companion: CompanionClient,
+    private val plan: Plan,
+    private val limits: SessionLimits,
+) {
+  /** [problem] and [hint] are for the user. */
+  class Failure(val problem: String, val hint: String? = null)
+
+  private val state = plan.state
+  private val plugin = plan.metadata.pluginName
+  private val sync = StateSync(state.store, companion, limits.deployMs)
+
+  /** Returns why the plugin does not run, or null when it does. */
+  fun deploy(): Failure? {
+    // Natively all of it was in the snapshot, and the server has started with it.
+    if (plan.isNative) return loadPlugin(LoadRequest.ofServer(plugin))
+    return try {
+      val build = BuildFiles(plan.metadata)
+      push(build) ?: loadWorld() ?: loadPlugin(build.loadRequest())
+    } catch (e: IOException) {
+      e.rethrowInterrupt()
+      // A file of the state or of the build could not be read.
+      Failure(e.message ?: e.javaClass.simpleName)
+    }
+  }
+
+  private fun push(build: BuildFiles): Failure? {
+    val data = "${SyncPaths.PLUGINS}/$plugin/"
+    val declared =
+        plan.recipe.files
+            .mapNotNull { file -> RecipePaths.normalize(file.dest)?.let { it to file.src } }
+            .filter { (dest) -> dest.startsWith(data) }
+            .associate { (dest, src) -> dest to File(projectDir, src).toPath() }
+    return when (val result = sync.push(state.scope, build.files(), declared)) {
+      is TransferResult.Ok -> null
+      is TransferResult.Failed -> Failure("The server did not take the files: ${result.message}")
+      TransferResult.TimedOut -> Failure("Sending the world and the plugin took too long")
+      TransferResult.ServerExited -> GONE
+    }
+  }
+
+  private fun loadWorld(): Failure? {
+    val request = sync.refreshRequest(state.world)
+    companion.sendWorldRefresh(request)
+    return when (val result = companion.awaitWorldReport(request.requestId, limits.deployMs)) {
+      is WorldWaitResult.Answered ->
+          if (result.report.status == WorldOpStatus.OK) null
+          else
+              Failure(
+                  "The world '${state.world.name}' did not load: ${result.report.message}",
+                  "${Key.RESET_WORLD.howTo} starts it over",
+              )
+      WorldWaitResult.TimedOut -> Failure("The world '${state.world.name}' took too long to load")
+      WorldWaitResult.ServerExited -> GONE
+    }
+  }
+
+  private fun loadPlugin(request: LoadRequest): Failure? {
+    companion.sendLoadRequest(request)
+    val result = companion.awaitReport(request.requestId, limits.deployMs)
+    val problem =
+        when (result) {
+          is LoadWaitResult.Ok -> return null
+          is LoadWaitResult.Failed -> "$plugin did not load: ${result.message}"
+          LoadWaitResult.TimedOut -> "$plugin did not load in time"
+          LoadWaitResult.ServerExited -> "$plugin stopped the server as it loaded"
+        }
+    return Failure(problem, loadFailureHint(result))
+  }
+
+  private companion object {
+    val GONE = Failure("The server stopped before the plugin was on it")
+  }
+}

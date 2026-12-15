@@ -53,13 +53,18 @@ class BaselineTrackerTest {
   }
 
   @Test
-  fun `confirmPatched keeps the baseline's output layout, not the candidate's`() {
+  fun `confirmPatched keeps the baseline's output layout and libraries`() {
     // A patch is only admitted when both captures already agree on the layout, so carrying the
     // candidate's dirs would be equivalent — but the invariant is that only a confirmed *load*
     // may move the layout, and this pins it.
     val tracker = BaselineTracker()
     tracker.confirmFullSwap(
-        candidate("com.example.A" to byteArrayOf(1), sourceDirs = listOf("classes:/loaded"))
+        BuildCandidate(
+            mapOf("com.example.A" to byteArrayOf(1)),
+            emptyMap(),
+            listOf("classes:/loaded"),
+            listOf("/lib.jar 1 1"),
+        )
     )
 
     tracker.confirmPatched(
@@ -68,6 +73,7 @@ class BaselineTrackerTest {
     )
 
     assertEquals(listOf("classes:/loaded"), tracker.confirmed()!!.sourceDirs)
+    assertEquals(listOf("/lib.jar 1 1"), tracker.confirmed()!!.libraries)
   }
 
   @Test

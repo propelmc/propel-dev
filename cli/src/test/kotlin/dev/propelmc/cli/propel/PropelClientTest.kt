@@ -477,6 +477,49 @@ abstract class PropelClientContract {
   }
 
   @Test
+  fun `asks after a server by its id`() {
+    withClient({ json(fixture("instance.json")) }) { client, daemon ->
+      val instance = client.getInstance("ins_1")!!
+
+      assertEquals("GET /v1/instances/ins_1", daemon.requests.single().toString())
+      assertTrue(instance.isUp)
+      assertEquals("127.0.0.1:25621", instance.forwarded(7173).toString())
+      assertFalse(instance.copy(state = "crashed").isUp)
+    }
+  }
+
+  @Test
+  fun `a server that is gone is none, and any other refusal is an error`() {
+    withClient({ json(fixture("error-not-found.json"), status = 404) }) { client, _ ->
+      assertNull(client.getInstance("ins_x"))
+    }
+    withClient({ json(fixture("error-unknown-field.json"), status = 400) }) { client, _ ->
+      assertThrows(PropelApiException::class.java) { client.getInstance("ins_x") }
+    }
+  }
+
+  @Test
+  fun `removes a snapshot, gone or not`() {
+    withClient({ json(fixture("snapshot-removed.json")) }) { client, daemon ->
+      client.removeSnapshot("snp_1")
+      assertEquals("DELETE /v1/snapshots/snp_1", daemon.requests.single().toString())
+    }
+    withClient({ json(fixture("error-not-found.json"), status = 404) }) { client, _ ->
+      client.removeSnapshot("snp_x")
+    }
+    withClient({ json(fixture("error-unknown-field.json"), status = 400) }) { client, _ ->
+      assertThrows(PropelApiException::class.java) { client.removeSnapshot("snp_x") }
+    }
+  }
+
+  @Test
+  fun `an address is written as others read it`() {
+    for (address in listOf("127.0.0.1:25565", "[::1]:25565")) {
+      assertEquals(address, HostAddress.parse(address).toString())
+    }
+  }
+
+  @Test
   fun `decodes the real answer for a server that isn't there`() {
     withClient({ json(fixture("error-not-found.json"), status = 404) }) { client, _ ->
       val e = assertThrows(PropelApiException::class.java) { client.resetInstance("ins_x") }

@@ -2,9 +2,8 @@ package dev.propelmc.cli.ipc
 
 import dev.propelmc.cli.instant.RedefineCapability
 import dev.propelmc.cli.testing.FakeCompanionSocket
+import dev.propelmc.cli.testing.freePort
 import java.io.File
-import java.net.InetAddress
-import java.net.ServerSocket
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -74,7 +73,7 @@ class CompanionClientTest {
     FakeCompanionSocket().use { companion ->
       companion.start()
       val dials = AtomicInteger()
-      val deadPort = findDeadPort()
+      val deadPort = freePort()
       val endpoint = {
         val live = companion.endpoint
         if (dials.getAndIncrement() < 3) live?.copy(port = deadPort) else live
@@ -649,12 +648,4 @@ class CompanionClientTest {
       assertTrue(teed.contains("ready"))
     }
   }
-
-  /**
-   * Finds a port with nothing listening on loopback by binding-and-releasing an ephemeral one.
-   * Binds the loopback address explicitly: a wildcard bind can be handed a port another process
-   * already holds on 127.0.0.1 only, and the "dead" port would then answer the dial.
-   */
-  private fun findDeadPort(): Int =
-      ServerSocket(0, 0, InetAddress.getLoopbackAddress()).use { it.localPort }
 }

@@ -14,10 +14,6 @@ and **Propel Dev owns the loop** (Gradle, file watching, patching, the dev world
 terminal). Propel Dev uses nothing of Propel but its HTTP API and forwarded ports. Never add a
 server process, a Paper download or a plugin registry client here.
 
-**State:** milestone M2. Everything a session needs works and is tested against a real server, but
-no session exists yet: `propel dev` checks the project's configuration and exits 1. M3 adds the loop
-itself.
-
 ## Build & test
 
 ```bash
@@ -50,6 +46,13 @@ logic in `buildSrc/`.
   - `propel/`: the client for Propel's HTTP API, over TCP or a Unix socket. `PropelConnection` finds
     the daemon and wakes it, `PropelClient` has one function per endpoint. **Mirrors Propel's
     `docs/api-v1.md`, `client.rs` and `ctx.rs`.**
+  - `session/`: the dev loop. `PropelDevSession` collects what happens (saves, keys, a server that
+    is gone) and has `ReloadLoop` deal with it, round by round, on one thread. Each round compiles
+    once. `Planner` works out the mode and the server a build needs, `ServerHost` is Propel's side
+    (one server at a time, by a name that only this project uses), `StateKeeper` fetches the state
+    from the old server and makes it ready for the next, `Deployer` brings state and plugin into
+    that one.
+    `PortRelay` is `--port`, for which Propel has no field.
   - `server/`: `BaseSnapshotPreparer` builds the snapshot every server of a session starts from;
     `CompanionJarRewriter` gives the companion the plugin's `depend`s.
   - `sync/`: `StateSync` carries the dev world, its players, the plugin's data and the operators into
@@ -63,9 +66,34 @@ logic in `buildSrc/`.
   per server, patches method bodies, reloads the dev world, shows the build's
   state in the game. `MdsClient` reads the session's metadata, `DeployLoginLatch` holds logins until
   the deploy is complete, `WorldSyncHandler` is the server's end of `StateSync`, and `WorldLayout`
-  knows where a Paper version keeps its worlds and players.
+  knows where a Paper version keeps its worlds and players. `DevWorldRouter` sends players to the
+  dev world instead of the void one, and `OtherDimensions` swaps the nether and the end.
 - **`agent`** — a Java agent without dependencies that records the CRC32 of the bytes each class was
   defined from, which is what a patch is verified against.
+
+### How a change reaches the server
+
+1. **Patch:** only method bodies changed, so `InstantLane` replaces them in the running server.
+2. **Swap:** the state is pulled, the same snapshot restored in the old server's place (its players
+   are handed over), and state and plugin pushed into it.
+3. **Replace:** a server from another snapshot, when `propel.toml` or a file it names changed, or the
+   plugin's name or dependencies. The old one runs until the new snapshot is there, or stops first
+   when Propel has no room for both. Its players are not handed over.
+
+A change to a library on the runtime classpath, a sibling project's output included, is never patched.
+A snapshot that Propel no longer takes (expired, removed, from before an update) is made again in
+the same round.
+
+In **native** mode the plugin, the world and the plugin's data are built into every snapshot,
+since Paper cannot load them late. Such a snapshot is removed with its server. Its state is in
+`.propel/native`, apart from dynamic mode's in `.propel/dev-world`: it is the server's whole level.
+The companion does not run on Folia or Fabric: such a server gets the plugin alone, and no state is
+kept.
+
+What the level itself keeps in `data/` (scoreboards, command storage, maps, raids) starts over with a
+swap in dynamic mode. The server reads those files once, as it starts, and writes them from memory
+from then on; files put there later would be ignored and overwritten. For the same reason
+`getWorlds()[0]` is the snapshot's empty world there, not the dev world.
 
 ## Invariants
 
@@ -77,6 +105,18 @@ logic in `buildSrc/`.
 - **A patch is applied only when both sides agree on what is running.** When in doubt, escalate
   with a named reason: a needless swap is cheap, stale code is not.
 - **One load per server.** There is no unload, and there must not be one.
+- **A pull disables the plugin**, so that `onDisable` writes what it has in memory. A server that was
+  pulled from is only good for being replaced.
+- **Only a server whose deploy succeeded is ever pulled from.** One that failed halfway must not
+  overwrite the state it was given. A pull that fails keeps the old server; one that is never
+  answered does not, since the fix for a plugin that blocks its server has to get through.
+- **A world is thrown away only for one that can take its place.** The seed is checked before a server
+  stops or a file goes, and a server whose successor never came is saved from again.
+- **A session leaves nothing behind.** However it ends, its server is killed, by name when its id was
+  never learned. Two sessions in one project are refused (`SessionLock`), and so is
+  `propel dev clean` beside one.
+- **A session removes only snapshots that it had built for one server.** Any other may be the
+  developer's or serve the next session, and none is removed while a server runs from it.
 - **The modules share no code.** The message types in `cli/ipc` and in the companion, `Framing`,
   `SyncPaths`, `SyncBundle`, the port, the warmup command, the metadata's keys and the agent's path
   are mirrored; a comment at each names its counterpart. Change
@@ -126,6 +166,10 @@ written by hand are fine for edge cases only.
 - `RenderTestBase` runs a command in a temporary project, with a temporary home.
 - `FakeCompanionSocket` is a companion over real TCP; `FakeCompanionLink` is one without a socket.
 - `FakePropelDaemon` is Propel's API over TCP or a Unix socket, answering with captured responses.
+- `SessionTestBase` runs whole sessions against `FakePropelHost`, a Propel that remembers its
+  snapshots and servers, each with a `FakeCompanion` in it that takes and gives files. `events` has
+  what happened, in order. No unit test may start a session with the default `SessionServices`: they
+  reach the developer's own Propel.
 - `StateTransferLoopbackTest` runs the CLI's real client against the companion's real server. For it
   alone the companion's *tests* depend on `:cli`.
 - A test that needs a port takes `freePort()`: on macOS, binding port 0 on every address can yield

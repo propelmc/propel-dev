@@ -26,7 +26,29 @@ internal class PendingPull<T>(
 
   // ── The asking thread ───────────────────────────────────────────────
 
-  fun await(timeoutMs: Long, isAlive: () -> Boolean): TransferResult<T> {
+  /**
+   * An interrupt gives up as well, and no sooner than anything else may: a delta that has begun is
+   * received to its end before the [InterruptedException] is thrown.
+   */
+  fun await(timeoutMs: Long, isAlive: () -> Boolean): TransferResult<T> =
+      try {
+        awaitOutcome(timeoutMs, isAlive)
+      } catch (e: InterruptedException) {
+        if (!phase.compareAndSet(Phase.WAITING, Phase.ABANDONED)) awaitDone()
+        throw e
+      }
+
+  private fun awaitDone() {
+    while (true) {
+      try {
+        return done.await()
+      } catch (_: InterruptedException) {
+        // It is on its way out already.
+      }
+    }
+  }
+
+  private fun awaitOutcome(timeoutMs: Long, isAlive: () -> Boolean): TransferResult<T> {
     val deadline = System.currentTimeMillis() + timeoutMs
     while (!done.await(POLL_MS, TimeUnit.MILLISECONDS)) {
       val outcome =

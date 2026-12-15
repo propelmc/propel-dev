@@ -7,7 +7,6 @@ import dev.propelmc.cli.ipc.InstantWaitResult
 import dev.propelmc.cli.testing.BytecodeFixtures
 import dev.propelmc.cli.testing.BytecodeFixtures.MethodSpec
 import dev.propelmc.cli.testing.FakeCompanionLink
-import dev.propelmc.cli.testing.FakeGradleBridge
 import dev.propelmc.cli.ui.RecordingTerminal
 import dev.propelmc.cli.ui.TerminalUI
 import dev.propelmc.cli.ui.TerminalUI.PhaseEnd
@@ -22,9 +21,9 @@ import org.junit.jupiter.api.io.TempDir
 
 /**
  * Drives [InstantLane.attempt] with all-fake collaborators and real class files on disk: the
- * patched path (compile → classify → send → confirm, no jar build), the escalation ladder with
- * named reasons (unsafe, capability shortfall, preconditions), the no-change path, baseline
- * bookkeeping, and what [InstantLane.runOrEscalate] tells the user and the game.
+ * patched path (classify → send → confirm), the escalation ladder with named reasons (unsafe,
+ * capability shortfall, preconditions), the no-change path, baseline bookkeeping, and what
+ * [InstantLane.runOrEscalate] tells the user and the game.
  */
 class InstantLaneTest {
 
@@ -56,11 +55,16 @@ class InstantLaneTest {
   ) {
     val terminal = RecordingTerminal()
     val ui = TerminalUI(terminal)
-    val gradle = FakeGradleBridge(tempDir, ui)
     val server = FakeCompanionLink(capability)
     val baseline = BaselineTracker()
-    var fastMetadata: ProjectMetadata? = metadata
-    val lane = InstantLane(gradle, ui, enabled) { fastMetadata }
+    val lane = InstantLane(ui, enabled)
+
+    /** A full swap with what is on disk before it, and after it when [meanwhile] is through. */
+    fun swap(meanwhile: () -> Unit = {}) {
+      val sent = lane.capture(metadata)
+      meanwhile()
+      lane.confirmFullSwap(baseline, sent, metadata)
+    }
   }
 
   private fun setup(
@@ -77,7 +81,7 @@ class InstantLaneTest {
 
   /** Seeds the baseline from what's currently on disk (the moment a full swap is confirmed). */
   private fun seed(setup: Setup) {
-    setup.lane.confirmFullSwap(setup.baseline)
+    setup.swap()
     check(setup.baseline.confirmed() != null)
   }
 
@@ -109,7 +113,7 @@ class InstantLaneTest {
   // ── Patched path ────────────────────────────────────────────────────
 
   @Test
-  fun `a body-only change compiles, patches, confirms the baseline, and skips the jar build`() {
+  fun `a body-only change patches and confirms the baseline`() {
     val setup = setup()
     writeClass("com.example.Logic", bodyV(1))
     seed(setup)
@@ -129,11 +133,6 @@ class InstantLaneTest {
     assertTrue(
         setup.baseline.confirmed()!!.classes.getValue("com.example.Logic").contentEquals(bodyV(2)),
         "a confirmed patch must advance the baseline",
-    )
-    assertTrue(setup.gradle.calls.contains("compileOnly"))
-    assertFalse(
-        setup.gradle.calls.contains("build"),
-        "the patched path must never pay for a jar build",
     )
   }
 
@@ -180,21 +179,33 @@ class InstantLaneTest {
   }
 
   @Test
-  fun `confirmFullSwap without build metadata unseeds the baseline rather than keeping a stale one`() {
+  fun `a build that something else wrote to during the swap is confirmed by nobody`() {
     val setup = setup()
     writeClass("com.example.Logic", bodyV(1))
     seed(setup)
 
-    // The session reports a successful full swap, but metadata is unavailable this time — so we
-    // cannot capture what the server just loaded. Keeping the previous baseline would vouch for
-    // the build before the one now running.
-    setup.fastMetadata = null
-    setup.lane.confirmFullSwap(setup.baseline)
+    // An IDE compiles as well. Whether the server loaded its classes or Gradle's, nobody knows,
+    // and to keep the baseline from before would vouch for a build that is gone for certain.
+    setup.swap { writeClass("com.example.Logic", bodyV(2)) }
+    assertNull(setup.baseline.confirmed())
 
-    assertNull(
-        setup.baseline.confirmed(),
-        "an unconfirmable swap must drop to unseeded — the safe direction is refusing to patch",
+    setup.swap()
+    assertTrue(
+        setup.baseline.confirmed()!!.classes.getValue("com.example.Logic").contentEquals(bodyV(2))
     )
+  }
+
+  @Test
+  fun `a library that changed escalates, whatever else did`() {
+    val library = File(tempDir, "money.jar").apply { writeText("1.0") }
+    val setup = setup(metadata = metadata().copy(runtimeClasspath = listOf(library.path)))
+    writeClass("com.example.Logic", bodyV(1))
+    seed(setup)
+    writeClass("com.example.Logic", bodyV(2))
+    library.writeText("a later version")
+
+    val escalate = assertInstanceOf(InstantOutcome.Escalate::class.java, attempt(setup))
+    assertEquals("the plugin's libraries changed", escalate.reason)
   }
 
   @Test
@@ -257,7 +268,7 @@ class InstantLaneTest {
   }
 
   @Test
-  fun `instant disabled falls through silently after the compile`() {
+  fun `instant disabled falls through silently`() {
     val setup = setup(instantEnabled = false)
     writeClass("com.example.Logic", bodyV(1))
     seed(setup)
@@ -266,7 +277,6 @@ class InstantLaneTest {
 
     // Disabled, not a nameless Escalate: a switched-off lane must not nag every rebuild.
     assertInstanceOf(InstantOutcome.Disabled::class.java, outcome)
-    assertTrue(setup.gradle.calls.contains("compileOnly"))
   }
 
   @Test
@@ -402,17 +412,6 @@ class InstantLaneTest {
     assertTrue(escalate.reason.contains("server exited"), escalate.reason)
   }
 
-  @Test
-  fun `a compile failure ends the attempt as CompileFailed`() {
-    val setup = setup()
-    writeClass("com.example.Logic", bodyV(1))
-    seed(setup)
-    setup.gradle.nextBuildResult = false
-
-    assertInstanceOf(InstantOutcome.CompileFailed::class.java, attempt(setup))
-    assertTrue(setup.terminal.writes.any { it.contains("Build failed") })
-  }
-
   // ── Capability banner ───────────────────────────────────────────────
 
   @Test
@@ -433,17 +432,6 @@ class InstantLaneTest {
     )
   }
 
-  @Test
-  fun `unknown build paths escalate, naming the metadata`() {
-    val setup = setup()
-    writeClass("com.example.Logic", bodyV(1))
-    seed(setup)
-    setup.fastMetadata = null
-
-    val escalate = assertInstanceOf(InstantOutcome.Escalate::class.java, attempt(setup))
-    assertEquals("build metadata unavailable", escalate.reason)
-  }
-
   // ── runOrEscalate ───────────────────────────────────────────────────
 
   @Test
@@ -455,7 +443,7 @@ class InstantLaneTest {
 
     assertEquals(PhaseEnd.Watching, run(setup))
     assertTrue(setup.terminal.writes.any { it.contains("Patched 1 class (instant)") })
-    assertEquals(listOf("building", "ready"), setup.server.statuses)
+    assertEquals(listOf("ready"), setup.server.statuses)
   }
 
   @Test
@@ -466,16 +454,7 @@ class InstantLaneTest {
 
     assertEquals(PhaseEnd.Watching, run(setup))
     assertTrue(setup.terminal.writes.any { it.contains("No code changes") })
-    assertEquals(listOf("building", "ready"), setup.server.statuses)
-  }
-
-  @Test
-  fun `a failed compile waits for the next save and tells the game`() {
-    val setup = setup()
-    setup.gradle.nextBuildResult = false
-
-    assertEquals(PhaseEnd.Waiting, run(setup))
-    assertEquals(listOf("building", "error: Build failed"), setup.server.statuses)
+    assertEquals(listOf("ready"), setup.server.statuses)
   }
 
   @Test
@@ -486,7 +465,7 @@ class InstantLaneTest {
     assertTrue(
         setup.terminal.writes.any { it.contains("no confirmed baseline yet — swapping the server") }
     )
-    assertEquals(listOf("building"), setup.server.statuses, "the swap reports readiness itself")
+    assertEquals(emptyList<String>(), setup.server.statuses, "the swap reports readiness itself")
   }
 
   @Test

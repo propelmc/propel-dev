@@ -1,0 +1,97 @@
+package dev.propelmc.cli.session
+
+import dev.propelmc.cli.instant.CompanionLink
+import dev.propelmc.cli.instant.RedefineCapability
+import dev.propelmc.cli.ipc.CompanionClient
+import dev.propelmc.cli.ipc.InstantSwapRequest
+import dev.propelmc.cli.ipc.InstantWaitResult
+import dev.propelmc.cli.propel.HostAddress
+import dev.propelmc.cli.propel.LogStream
+import dev.propelmc.cli.propel.PropelClient
+import dev.propelmc.cli.ui.TerminalUI
+import dev.propelmc.cli.ui.formatServerLine
+import dev.propelmc.cli.ui.isAboutTheCompanion
+
+/**
+ * A running server and the session's connections to it. One ends with each structural reload, and
+ * the next one takes its place.
+ */
+internal class DevServer(
+    val id: String,
+    /** Where Propel forwards the game port. */
+    val game: HostAddress,
+    val log: ServerLog,
+    /** Null on a server that the companion does not run on. */
+    companion: CompanionClient?,
+) : AutoCloseable {
+  var companion: CompanionClient? = companion
+    private set
+
+  /**
+   * The state that this server got, once its plugin runs on it. Null until then: what a server
+   * holds whose deploy failed must never replace what it was given.
+   */
+  var state: DevState? = null
+
+  /** Saving the state stops the plugin, so that it writes what it has in memory. */
+  var isPluginStopped = false
+
+  /** For what can do without a companion. */
+  val link: CompanionLink
+    get() = companion ?: NoCompanion
+
+  /** False once a connection has ended, as each does with the server. It may have other reasons. */
+  val seemsUp: Boolean
+    get() = log.isRunning && companion?.isConnected != false
+
+  fun reconnected(companion: CompanionClient) {
+    this.companion?.close()
+    this.companion = companion
+  }
+
+  /** Lets go of the server, which goes on running. */
+  override fun close() {
+    companion?.close()
+    log.close()
+  }
+
+  private object NoCompanion : CompanionLink {
+    override val isConnected = false
+    override val capability = RedefineCapability.NONE
+
+    override fun sendStatus(state: String, duration: String?, message: String?) = false
+
+    override fun sendInstantSwap(request: InstantSwapRequest) = false
+
+    override fun awaitInstantReport(expectedRequestId: String, timeoutMs: Long) =
+        InstantWaitResult.ServerExited
+  }
+}
+
+/** Shows a server's log in the terminal, from the offset [next], or from its restore on. */
+internal class ServerLog(
+    /** The one to ask now: a session connects to Propel again when it has to. */
+    private val client: () -> PropelClient,
+    private val id: String,
+    private val ui: TerminalUI,
+    @Volatile private var next: Long? = null,
+) : AutoCloseable {
+  private var stream: LogStream = open()
+
+  val isRunning: Boolean
+    get() = stream.isRunning
+
+  /** Goes on where a lost connection left off. */
+  fun reopen() {
+    stream.close()
+    stream = open()
+  }
+
+  private fun open(): LogStream =
+      client().streamLogs(id, from = next) { line ->
+        next = line.next
+        if (!isAboutTheCompanion(line.text)) ui.serverLog(formatServerLine(line.text))
+      }
+
+  override fun close() = stream.close()
+}

@@ -1,5 +1,6 @@
 package dev.propelmc.cli.ui
 
+import java.util.concurrent.CopyOnWriteArrayList
 import org.jline.utils.NonBlockingReader
 
 /**
@@ -21,8 +22,9 @@ class RecordingTerminal(
     override val width: Int = 80,
     private val scriptedReader: NonBlockingReader = EmptyReader,
 ) : Terminal {
-  private val buffer = StringBuilder()
-  private val lineWrites = mutableListOf<String>()
+  // A session writes from several threads while the test reads.
+  private val buffer = StringBuffer()
+  private val lineWrites = CopyOnWriteArrayList<String>()
   private var rawModeEntryCount = 0
 
   /** Every line emitted via [writeLine], in order. */
@@ -53,6 +55,15 @@ class RecordingTerminal(
   override fun enterRawMode(): AutoCloseable {
     rawModeEntryCount++
     return AutoCloseable {}
+  }
+
+  /** Whether typing shows right now. */
+  var echoes = true
+    private set
+
+  override fun disableEcho(): AutoCloseable {
+    echoes = false
+    return AutoCloseable { echoes = true }
   }
 
   override fun reader(): NonBlockingReader = scriptedReader

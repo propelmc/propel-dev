@@ -5,6 +5,7 @@ import dev.propelmc.cli.gradle.MetadataResult
 import dev.propelmc.cli.gradle.ProjectMetadata
 import dev.propelmc.cli.ui.TerminalUI
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Test fake [GradleBridge] that records every invocation and returns scripted results without
@@ -17,8 +18,6 @@ import java.io.File
 class FakeGradleBridge(
     projectDir: File,
     ui: TerminalUI,
-    var nextBuildResult: Boolean = true,
-    var nextCleanResult: Boolean = true,
     var nextMetadata: ProjectMetadata? =
         ProjectMetadata(
             jarPath = "build/libs/test.jar",
@@ -40,36 +39,37 @@ class FakeGradleBridge(
   /** See [nextMetadataResult]. */
   var nextMetadataFastResult: MetadataResult? = null
 
-  /** Ordered log of every method call, e.g. `["build", "metadata", "close"]`. */
-  val calls: MutableList<String> = mutableListOf()
+  /** Ordered log of every method call, e.g. `["metadataFast", "metadata", "close"]`. */
+  val calls: MutableList<String> = CopyOnWriteArrayList()
 
-  override fun build(): Boolean {
-    calls += "build"
-    return nextBuildResult
-  }
+  /** Runs while the sources are compiled, as slow or as deaf to interrupts as a build is. */
+  var duringBuild: () -> Unit = {}
 
-  override fun compileOnly(): Boolean {
-    calls += "compileOnly"
-    return nextBuildResult
-  }
+  /** Whether the sources are right. If not, nothing gets any further than that. */
+  @Volatile var compiles = true
 
-  override fun clean(): Boolean {
-    calls += "clean"
-    return nextCleanResult
-  }
+  /** Runs while the jar is made, after the [metadata] task has compiled once more. */
+  var duringPackaging: () -> Unit = {}
 
   override fun metadata(): MetadataResult {
     calls += "metadata"
+    duringPackaging()
     return nextMetadataResult ?: deriveResult(nextMetadata)
   }
 
   override fun metadataFast(): MetadataResult {
     calls += "metadataFast"
+    duringBuild()
+    if (!compiles) return MetadataResult.TaskFailed
     return nextMetadataFastResult ?: deriveResult(nextMetadataFast)
   }
 
   private fun deriveResult(meta: ProjectMetadata?): MetadataResult =
       meta?.let { MetadataResult.Success(it) } ?: MetadataResult.PluginNotApplied
+
+  override fun cancel() {
+    calls += "cancel"
+  }
 
   override fun doClose() {
     calls += "close"

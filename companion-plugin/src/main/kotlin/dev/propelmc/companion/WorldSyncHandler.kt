@@ -33,6 +33,7 @@ class WorldSyncHandler(
     private val logger: Logger,
     private val ipc: CompanionIpc,
     private val threads: Threads,
+    private val others: OtherDimensions,
 ) {
   /** Both run a task later, on the thread they are named after. */
   class Threads(val main: (() -> Unit) -> Unit, val background: (() -> Unit) -> Unit)
@@ -43,10 +44,11 @@ class WorldSyncHandler(
     get() = WorldLayout.of(server, serverRoot)
 
   /**
-   * The roots that a push has filled. Only there does a file that is missing mean that it was
-   * deleted: in a server that never got the world, all of them are. Main thread only.
+   * The roots whose files here go on from the CLI's: a push has filled them, or a pull has already
+   * given them back. Only there does a file that is missing mean that it was deleted: in a server
+   * that never got the world, all of them are. Main thread only.
    */
-  private val pushed = mutableSetOf<String>()
+  private val shared = mutableSetOf<String>()
 
   // ── Push ────────────────────────────────────────────────────────────
 
@@ -124,6 +126,8 @@ class WorldSyncHandler(
     val allowed =
         when (root) {
           SyncPaths.WORLD,
+          SyncPaths.NETHER,
+          SyncPaths.THE_END,
           SyncPaths.BUILD -> '/' in path
           SyncPaths.PLAYERS -> path.split('/').let { it.size > 2 && it[1] in PLAYER_FILES }
           SyncPaths.PLUGINS -> path.startsWith("${SyncPaths.PLUGINS}/$pluginName/")
@@ -137,6 +141,8 @@ class WorldSyncHandler(
     val roots = unpacked.files.keys.mapTo(sortedSetOf()) { rootOf(it, request.pluginName) }
     // Everything that can refuse comes first, so that a refusal has changed nothing.
     val world = if (SyncPaths.WORLD in roots) placeForWorld(request.worldName, unpacked) else null
+    val dimensions = OtherDimensions.ROOTS.keys.filter { it in roots }
+    if (!layout.isModern) dimensions.forEach { requireLegacy(it, unpacked) }
     val players = if (SyncPaths.PLAYERS in roots) layout.players else emptyMap()
     if (SyncPaths.OPS in roots) {
       operators.replaceWith(File(unpacked.directory, SyncPaths.OPS).readText())
@@ -145,6 +151,7 @@ class WorldSyncHandler(
       layout.candidates(request.worldName).forEach(::delete)
       move(File(unpacked.directory, SyncPaths.WORLD), world)
     }
+    dimensions.forEach { placeDimension(it, File(unpacked.directory, it)) }
     for ((name, place) in players) {
       move(File(unpacked.directory, "${SyncPaths.PLAYERS}/$name"), place)
     }
@@ -155,7 +162,7 @@ class WorldSyncHandler(
     if (SyncPaths.BUILD in roots) {
       move(File(unpacked.directory, SyncPaths.BUILD), File(state, SyncPaths.BUILD))
     }
-    pushed += roots
+    shared += roots
   }
 
   private fun placeForWorld(name: String, unpacked: Unpacked): File {
@@ -178,6 +185,29 @@ class WorldSyncHandler(
     return target
   }
 
+  private fun requireLegacy(dimension: String, unpacked: Unpacked) {
+    if ("$dimension/${WorldLayout.LEVEL_DAT}" in unpacked.files) return
+    throw IOException(
+        "the nether and the end were last played on Minecraft 26 or later, and this server cannot " +
+            "read them"
+    )
+  }
+
+  private fun placeDimension(root: String, files: File) {
+    if (others.find(root) == null) {
+      logger.warning("This server runs without '$root'. Its files stay with the CLI")
+      return
+    }
+    if (layout.isModern && File(files, WorldLayout.LEVEL_DAT).isFile) {
+      // From a server up to 1.21. Where worlds were then, this one finds it and converts it.
+      others.replace(root) { place ->
+        delete(place)
+        layout.candidates(others.nameOf(root)).forEach(::delete)
+        move(files, File(serverRoot, others.nameOf(root)))
+      }
+    } else others.replace(root) { move(files, it) }
+  }
+
   /** [from] takes the place of [to]; without it, [to] is gone. */
   private fun move(from: File, to: File) {
     delete(to)
@@ -192,7 +222,13 @@ class WorldSyncHandler(
 
   // ── Pull ────────────────────────────────────────────────────────────
 
-  /** Saves and compares on the main thread, then sends the delta on another one. */
+  /**
+   * Saves and compares on the main thread, then sends the delta on another one. The developer's
+   * plugin is disabled by then and stays so, as this server is about to go.
+   *
+   * When the world asked for is the server's default one, the CLI runs it in native mode. There the
+   * files came with the snapshot and not in a push, and the whole level is the world.
+   */
   fun handlePull(request: HostPullDeltaRequest) {
     val start = System.currentTimeMillis()
     val spool = File(state, "outgoing-${System.nanoTime()}.bundle")
@@ -227,22 +263,13 @@ class WorldSyncHandler(
 
   private fun collect(request: HostPullDeltaRequest, spool: File, start: Long): HostFilesDelta {
     SyncPaths.requireSafe(request.pluginName)
-    server.savePlayers()
-    val world = server.getWorld(request.worldName)
-    // Paper's plain save() returns before the region files are written.
-    world?.save(true)
-
-    val directories = buildMap {
-      world?.let { put(SyncPaths.WORLD, it.worldFolder) }
-      layout.players.forEach { (name, place) -> put("${SyncPaths.PLAYERS}/$name", place) }
-      val data = "${SyncPaths.PLUGINS}/${request.pluginName}"
-      put(data, File(serverRoot, data))
-    }
+    val native = server.worlds.first().name == request.worldName
+    val directories = if (native) saveLevel(request) else saveDevWorld(request)
     Files.createDirectories(state.toPath())
     return spool.outputStream().buffered().use { out ->
       val delta = Delta(request.manifest, BundleWriter(out))
       val roots = (directories.keys.map { it.substringBefore('/') } + SyncPaths.OPS).toSet()
-      val covered = roots.filter { isOurs(it, request.manifest) }
+      val covered = roots.filter { native || isOurs(it, request.manifest) }
       for ((path, directory) in directories) {
         if (path.substringBefore('/') in covered) delta.addTree(path, directory)
       }
@@ -252,6 +279,7 @@ class WorldSyncHandler(
       val deleted = request.manifest.keys.filter { it.substringBefore('/') in covered } - delta.seen
       deleted.forEach(delta.bundle::deleted)
       delta.bundle.finish()
+      shared += covered
       HostFilesDelta(
           requestId = request.requestId,
           status = HostTransferStatus.OK,
@@ -263,12 +291,77 @@ class WorldSyncHandler(
     }
   }
 
+  /** Saves the one world that the session is played in, and says where everything is. */
+  private fun saveDevWorld(request: HostPullDeltaRequest): Map<String, File> {
+    // Found out first, as the plugin may unload its world when it is disabled.
+    val directory = server.getWorld(request.worldName)?.worldFolder
+    stopPlugin(request.pluginName)
+    server.savePlayers()
+    val visited = others.visited()
+    // Paper's plain save() returns before the region files are written.
+    (listOfNotNull(server.getWorld(request.worldName)) + visited.values).forEach { it.save(true) }
+    return buildMap {
+      if (directory?.isDirectory == true) put(SyncPaths.WORLD, directory)
+      visited.forEach { (root, dimension) -> put(root, dimension.worldFolder) }
+      layout.players.forEach { (name, place) -> put("${SyncPaths.PLAYERS}/$name", place) }
+      putPluginData(request.pluginName)
+    }
+  }
+
+  /** The same for a server that is all the project's: its whole level, with the players in it. */
+  private fun saveLevel(request: HostPullDeltaRequest): Map<String, File> {
+    stopPlugin(request.pluginName)
+    server.savePlayers()
+    // The scoreboard, the maps and what commands store belong to no world, and only this saves
+    // them. By its full name, as a plugin may have a command of that name too.
+    server.dispatchCommand(server.consoleSender, "minecraft:save-all flush")
+    server.worlds.forEach { it.save(true) }
+    return buildMap {
+      put(SyncPaths.WORLD, layout.level)
+      // Up to 1.21 the nether and the end are beside the level. In it, under the names they have
+      // without Bukkit, Paper finds them as it starts, and moves them back.
+      if (!layout.isModern) {
+        for ((root, name) in LEGACY_DIMENSIONS) {
+          val directory = others.find(root)?.let { File(it.worldFolder, name) } ?: continue
+          val isTaken = File(layout.level, name).exists()
+          if (!isTaken) put("${SyncPaths.WORLD}/$name", directory)
+        }
+      }
+      putPluginData(request.pluginName)
+    }
+  }
+
+  private fun MutableMap<String, File>.putPluginData(plugin: String) {
+    val data = "${SyncPaths.PLUGINS}/$plugin"
+    put(data, File(serverRoot, data))
+  }
+
+  /**
+   * Disables the developer's plugin, so that its `onDisable` saves what it only has in memory. The
+   * CLI asks for the files when this server is about to go, and it goes without a shutdown: Propel
+   * just stops the VM.
+   */
+  private fun stopPlugin(name: String) {
+    val plugin = server.pluginManager.getPlugin(name) ?: return
+    if (!plugin.isEnabled) return
+    server.pluginManager.disablePlugin(plugin)
+    // What it saves on other threads is not stopped with it, and would be cut short.
+    val deadline = System.currentTimeMillis() + LAST_TASKS_MS
+    while (server.scheduler.activeWorkers.any { it.owner == plugin }) {
+      if (System.currentTimeMillis() >= deadline) {
+        logger.warning("$name still runs tasks. What they save from here on is lost")
+        return
+      }
+      Thread.sleep(LAST_TASKS_POLL_MS)
+    }
+  }
+
   /**
    * Whether this server's files of [root] go on from the CLI's: it got them from there, or the CLI
    * has none. Otherwise a push went wrong, and what is here must not replace what is there.
    */
   private fun isOurs(root: String, known: Map<String, FileStamp>): Boolean =
-      root in pushed || known.keys.none { it.substringBefore('/') == root }
+      root in shared || known.keys.none { it.substringBefore('/') == root }
 
   private fun Delta.addTree(path: String, directory: File) {
     val children =
@@ -331,6 +424,13 @@ class WorldSyncHandler(
 
     /** Says which process has the world open, and nothing about the world. */
     val IGNORED = setOf("session.lock")
+
+    /** The chunks of the other dimensions, in the level or in a world of their own. */
+    val LEGACY_DIMENSIONS = mapOf(SyncPaths.NETHER to "DIM-1", SyncPaths.THE_END to "DIM1")
+
+    /** Less than the CLI waits for the whole answer. The server stands still meanwhile. */
+    const val LAST_TASKS_MS = 5_000L
+    const val LAST_TASKS_POLL_MS = 20L
   }
 }
 
