@@ -1,0 +1,183 @@
+package dev.propelmc.cli.config
+
+import dev.propelmc.cli.gradle.ProjectMetadata
+
+/**
+ * Turns the project's recipe into the one a dev session builds its base snapshot from. Pure: the
+ * project's `propel.toml` is never touched, and everything in it that the session does not need to
+ * change is carried over as it is.
+ *
+ * What changes:
+ * - the project's own plugin is taken out, wherever the recipe names it, because the companion
+ *   loads it later ([ReloadMode.DYNAMIC]), or replaced by its current jar ([ReloadMode.NATIVE]);
+ * - the companion, the agent and the companion's port are added, where the server can run them;
+ * - in [ReloadMode.DYNAMIC] the server's default world becomes an empty one nobody visits, since
+ *   the default world is the one world Paper cannot unload. The world the recipe describes becomes
+ *   the [DevWorld], which the companion loads beside it.
+ */
+class RecipeSynthesizer(private val jars: LocalJars) {
+
+  fun synthesize(
+      recipe: PropelToml,
+      metadata: ProjectMetadata,
+      selection: ModeSelection,
+  ): SynthesizedRecipe {
+    val dynamic = selection.mode == ReloadMode.DYNAMIC
+    val (withPlugin, strippedOwn) = placePlugin(recipe, metadata, bake = !dynamic)
+    val withCompanion = if (selection.instant) addCompanion(withPlugin, metadata) else withPlugin
+    val synthesized =
+        if (dynamic) useVoidWorld(withCompanion, strippedOwn = strippedOwn) else withCompanion
+
+    val problems = PropelTomlRules.problems(synthesized)
+    if (problems.isNotEmpty()) throw PropelTomlException(PropelToml.FILE_NAME, problems)
+    return SynthesizedRecipe(synthesized, if (dynamic) devWorld(recipe) else null)
+  }
+
+  // ── The project's own plugin ────────────────────────────────────────
+
+  private fun placePlugin(
+      recipe: PropelToml,
+      metadata: ProjectMetadata,
+      bake: Boolean,
+  ): Pair<PropelToml, Boolean> {
+    val own = if (bake) listOf(PluginSource.Path(metadata.jarPath)) else emptyList()
+    // Unnamed, so that a dev snapshot never takes the name the project's own builds go by.
+    val unnamed = recipe.copy(name = null)
+    return if (recipe.server.software == ServerSpec.FABRIC) {
+      val (kept, stripped) = others(recipe.mods, metadata)
+      unnamed.copy(mods = kept + own) to (!bake && stripped)
+    } else {
+      val (kept, stripped) = others(recipe.plugins, metadata)
+      unnamed.copy(plugins = kept + own) to (!bake && stripped)
+    }
+  }
+
+  /**
+   * [sources] without the project's own plugin, plus whether anything was removed. A directory that
+   * holds it is replaced by the other jars in it: naming the directory would bring the plugin back.
+   */
+  private fun others(
+      sources: List<PluginSource>,
+      metadata: ProjectMetadata,
+  ): Pair<List<PluginSource>, Boolean> {
+    var stripped = false
+    val kept = sources.flatMap { source ->
+      if (source !is PluginSource.Path) return@flatMap listOf(source)
+      val inDirectory = jars.inDirectory(source.path)
+      val candidates = inDirectory ?: listOf(source.path)
+      val others = candidates.filterNot { isOwn(it, metadata) }
+      when {
+        others.size == candidates.size -> listOf(source)
+        else -> {
+          stripped = true
+          others.map(PluginSource::Path)
+        }
+      }
+    }
+    return kept to stripped
+  }
+
+  /** By path, or by name: an earlier version's jar is the same plugin under another path. */
+  private fun isOwn(jar: String, metadata: ProjectMetadata): Boolean =
+      RecipePaths.normalize(jar) == RecipePaths.normalize(metadata.jarPath) ||
+          jars.pluginName(jar) == metadata.pluginName
+
+  // ── Companion and agent ─────────────────────────────────────────────
+
+  private fun addCompanion(recipe: PropelToml, metadata: ProjectMetadata): PropelToml {
+    if (COMPANION_PORT in recipe.network.ports) {
+      throw PropelTomlException(
+          PropelToml.FILE_NAME,
+          listOf(
+              "network.ports: $COMPANION_PORT is reserved for the Propel Dev companion; " +
+                  "pick another port"
+          ),
+      )
+    }
+    val packages = metadata.recordedPackages.joinToString(",")
+    val agentArg =
+        "-javaagent:$GUEST_SERVER_DIR/$AGENT_DEST" + (if (packages.isEmpty()) "" else "=$packages")
+    return recipe.copy(
+        plugins = recipe.plugins + PluginSource.Path(COMPANION_JAR),
+        files = recipe.files + FileCopy(AGENT_JAR, AGENT_DEST),
+        java = recipe.java.copy(args = recipe.java.args + agentArg),
+        network = recipe.network.copy(ports = recipe.network.ports + COMPANION_PORT),
+    )
+  }
+
+  // ── Worlds ──────────────────────────────────────────────────────────
+
+  private fun useVoidWorld(recipe: PropelToml, strippedOwn: Boolean): PropelToml {
+    val warmup =
+        Warmup(WARMUP_COMMAND, expect = WARMUP_EXPECT, timeout = HumanDuration(WARMUP_TIMEOUT_MS))
+    // When a shared CI recipe's own plugin was stripped for dynamic loading, its ready log line and
+    // warmup expects may wait on output from that plugin that will never appear during base boot.
+    val existingWarmup =
+        if (strippedOwn) recipe.snapshot.warmup.map { it.copy(expect = null) }
+        else recipe.snapshot.warmup
+    val ready = if (strippedOwn) null else recipe.snapshot.ready
+    return recipe.copy(
+        server = recipe.server.copy(properties = recipe.server.properties + VOID_WORLD_PROPERTIES),
+        world = null,
+        snapshot = recipe.snapshot.copy(ready = ready, warmup = existingWarmup + warmup),
+    )
+  }
+
+  private fun devWorld(recipe: PropelToml): DevWorld =
+      DevWorld(
+          name = recipe.levelName,
+          seedPath = recipe.world,
+          generation = recipe.server.properties.filterKeys { it in GENERATION_KEYS },
+      )
+
+  companion object {
+    /** The port the companion listens on in the guest. Mirror of its `DEFAULT_PORT`. */
+    const val COMPANION_PORT = 7173L
+
+    /**
+     * Where the recipe says the companion and the agent are. Nothing is written there: both are
+     * uploaded as blobs, and the request maps these paths to their digests.
+     */
+    const val COMPANION_JAR = ".propel/session/propel-dev-companion.jar"
+    const val AGENT_JAR = ".propel/session/propel-dev-agent.jar"
+
+    /** In the server directory. `.propel-dev`, as Propel keeps `.propel` for itself. */
+    const val AGENT_DEST = ".propel-dev/propel-dev-agent.jar"
+    private const val GUEST_SERVER_DIR = "/srv/server"
+
+    const val VOID_WORLD = "_propel_void"
+
+    /** Nothing to generate, light or save: the default world costs as little as Paper allows. */
+    private val VOID_WORLD_PROPERTIES: Map<String, Any> =
+        mapOf(
+            PropelToml.LEVEL_NAME to VOID_WORLD,
+            "level-type" to "minecraft:flat",
+            "generator-settings" to """{"layers":[],"biome":"minecraft:the_void"}""",
+            "generate-structures" to false,
+        )
+
+    /** What decides how a new world is generated, and so belongs to the dev world. */
+    private val GENERATION_KEYS =
+        setOf("level-seed", "level-type", "generator-settings", "generate-structures")
+
+    /**
+     * Compiles the world-loading path before the snapshot. The companion prints one of the two
+     * lines, and a failed warmup only means a slower first reload, so either is enough.
+     */
+    const val WARMUP_COMMAND = "propeldev warmup-world"
+    const val WARMUP_EXPECT = "World warmup (done|failed)"
+    private const val WARMUP_TIMEOUT_MS = 30_000L
+  }
+}
+
+/** [recipe] builds the base snapshot. [devWorld] is null when the server has its own world. */
+data class SynthesizedRecipe(val recipe: PropelToml, val devWorld: DevWorld?)
+
+/** The world the developer plays in, which the session keeps in `.propel/dev-world/`. */
+data class DevWorld(
+    val name: String,
+    /** `[world] path`: what a new dev world starts as, or null to generate one. */
+    val seedPath: String?,
+    /** The recipe's own `server.properties` about world generation. */
+    val generation: Map<String, Any>,
+)

@@ -1,0 +1,40 @@
+[versions]
+kotlin = "2.3.20"
+clikt = "5.1.0"
+shadow = "9.4.1"
+junit = "6.0.3"
+junit-platform = "6.0.3"
+paper-api = "1.21.11-R0.1-SNAPSHOT"
+gradle-tooling = "9.4.1"
+gson = "2.13.2"
+asm = "9.9.1"
+mockbukkit = "4.108.0"
+ktfmt = "0.26.0"
+detekt = "2.0.0-alpha.2"
+jline = "3.30.4"
+tomlj = "1.1.1"
+checker-qual = "3.21.2"
+snakeyaml = "2.5"
+
+[libraries]
+clikt = { module = "com.github.ajalt.clikt:clikt", version.ref = "clikt" }
+gradle-tooling-api = { module = "org.gradle:gradle-tooling-api", version.ref = "gradle-tooling" }
+paper-api = { module = "io.papermc.paper:paper-api", version.ref = "paper-api" }
+gson = { module = "com.google.code.gson:gson", version.ref = "gson" }
+asm = { module = "org.ow2.asm:asm", version.ref = "asm" }
+asm-util = { module = "org.ow2.asm:asm-util", version.ref = "asm" }
+junit-jupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "junit" }
+junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher", version.ref = "junit-platform" }
+mockbukkit = { module = "org.mockbukkit.mockbukkit:mockbukkit-v1.21", version.ref = "mockbukkit" }
+slf4j-nop = { module = "org.slf4j:slf4j-nop", version = "2.0.17" }
+jline-terminal = { module = "org.jline:jline-terminal", version.ref = "jline" }
+jline-terminal-jni = { module = "org.jline:jline-terminal-jni", version.ref = "jline" }
+tomlj = { module = "org.tomlj:tomlj", version.ref = "tomlj" }
+checker-qual = { module = "org.checkerframework:checker-qual", version.ref = "checker-qual" }
+snakeyaml = { module = "org.yaml:snakeyaml", version.ref = "snakeyaml" }
+
+[plugins]
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+shadow = { id = "com.gradleup.shadow", version.ref = "shadow" }
+ktfmt = { id = "com.ncorti.ktfmt.gradle", version.ref = "ktfmt" }
+detekt = { id = "dev.detekt", version.ref = "detekt" }

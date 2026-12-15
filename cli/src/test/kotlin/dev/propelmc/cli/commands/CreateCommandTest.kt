@@ -1,0 +1,221 @@
+package dev.propelmc.cli.commands
+
+import dev.propelmc.cli.config.PropelTomlReader
+import dev.propelmc.cli.testing.RenderTestBase
+import dev.propelmc.cli.ui.EXIT_CANCELLED
+import dev.propelmc.cli.ui.RecordingTerminal
+import dev.propelmc.cli.ui.assertEmittedInOrder
+import dev.propelmc.cli.ui.assertViewClosed
+import java.io.IOException
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+
+class CreateCommandTest : RenderTestBase() {
+
+  private val userName = System.getProperty("user.name")
+
+  @BeforeEach
+  fun nameTheUser() {
+    System.setProperty("user.name", "Alex")
+  }
+
+  @AfterEach
+  fun restoreUserName() {
+    System.setProperty("user.name", userName)
+  }
+
+  private fun newCommand(
+      keys: String = "",
+      isTty: Boolean = true,
+      scaffolder: ProjectScaffolder = ProjectScaffolder(),
+  ): Pair<CreateCommand, RecordingTerminal> {
+    val (ui, terminal) = newUi(keys, isTty)
+    return CreateCommand(ui, newPrompts(terminal), scaffolder) to terminal
+  }
+
+  private fun recipe(project: String) = PropelTomlReader.readProject(file(project))!!
+
+  // ── With a directory: no questions ──────────────────────────────────
+
+  @Test
+  fun `a directory alone is enough`() {
+    val (cmd, t) = newCommand()
+
+    assertEquals(0, cmd.exitCode("my-plugin"))
+
+    assertTrue(file("my-plugin/src/main/java/me/alex/myplugin/MyPlugin.java").isFile)
+    assertTrue(file("my-plugin/gradlew").canExecute())
+    assertEquals("paper@1.21.11", recipe("my-plugin").server.type)
+    assertEquals(false, recipe("my-plugin").server.eula, "never accepted on the user's behalf")
+    t.assertEmittedInOrder("My Plugin is ready", "my-plugin", "propel", "eula = true")
+    t.assertViewClosed()
+  }
+
+  @Test
+  fun `every option reaches the project`() {
+    val (cmd, t) = newCommand()
+
+    assertEquals(
+        0,
+        cmd.exitCode(
+            "plugins/Shop",
+            "--name",
+            "The Shop",
+            "--paper",
+            "26.3",
+            "--author",
+            "J. Doe",
+            "--kotlin",
+            "--eula",
+        ),
+    )
+
+    val main = file("plugins/Shop/src/main/kotlin/me/jdoe/shop/Shop.kt").readText()
+    assertTrue(main.contains("\"The Shop enabled!\""), main)
+    val build = file("plugins/Shop/build.gradle.kts").readText()
+    assertTrue(build.contains("listOf(\"J. Doe\")"), build)
+    assertTrue(build.contains("paper-api:26.3.build.+"), build)
+    assertEquals("paper@26.3", recipe("plugins/Shop").server.type)
+    assertEquals(true, recipe("plugins/Shop").server.eula)
+    assertFalse(t.writes.any { it.contains("EULA") }, "nothing is left to accept")
+  }
+
+  @Test
+  fun `names that cannot be used are refused before anything is written`() {
+    write("taken/file", "x")
+    for ((name, message) in
+        listOf(
+            "taken" to "taken already exists",
+            "123" to "start with a letter",
+            "---" to "start with a letter",
+        )) {
+      val (cmd, t) = newCommand()
+      assertEquals(1, cmd.exitCode("--eula", "--", name), name)
+      assertTrue(t.writes.any { it.contains(message) }, "$name: ${t.writes}")
+    }
+    assertEquals(listOf("taken"), canonicalTempDir.list()!!.toList())
+  }
+
+  @Test
+  fun `a malformed Paper version is a usage error`() {
+    assertEquals(1, newCommand().first.exitCode("x", "--paper", "latest"))
+    assertEquals(1, newCommand().first.exitCode("x", "--paper", "1.21.4\" evil"))
+    assertFalse(file("x").exists())
+  }
+
+  @Test
+  fun `a package never contains a reserved word and always has an owner`() {
+    assertEquals(0, newCommand().first.exitCode("new", "--author", "Class"))
+    assertTrue(file("new/src/main/java/me/class_/new_/New.java").isFile)
+
+    assertEquals(0, newCommand().first.exitCode("other", "--author", "42"))
+    assertTrue(file("other/src/main/java/me/author/other/Other.java").isFile)
+  }
+
+  @Test
+  fun `a failure while writing is reported and leaves nothing behind`() {
+    val (cmd, t) =
+        newCommand(
+            scaffolder = ProjectScaffolder(installWrapper = { throw IOException("disk full") })
+        )
+
+    assertEquals(1, cmd.exitCode("doomed"))
+
+    assertFalse(file("doomed").exists())
+    assertTrue(t.writes.any { it.contains("Could not create") && it.contains("disk full") })
+  }
+
+  // ── Without one: the wizard ─────────────────────────────────────────
+
+  @Test
+  fun `accepting every default makes a Java plugin`() {
+    val (cmd, t) = newCommand(keys = ENTER.repeat(6))
+
+    assertEquals(0, cmd.exitCode())
+
+    assertTrue(file("my-plugin/src/main/java/me/alex/myplugin/MyPlugin.java").isFile)
+    assertEquals("paper@1.21.11", recipe("my-plugin").server.type)
+    assertEquals(false, recipe("my-plugin").server.eula)
+    assertTrue(t.writes.any { it.contains("My Plugin is ready") })
+  }
+
+  @Test
+  fun `every answer is used`() {
+    val keys =
+        "Shop Two$ENTER" +
+            "Sam$ENTER" +
+            "com.acme.shop$ENTER" +
+            "$DOWN$ENTER" +
+            "$DOWN$ENTER" +
+            "$DOWN$ENTER"
+
+    assertEquals(0, newCommand(keys).first.exitCode())
+
+    assertTrue(file("shop-two/src/main/kotlin/com/acme/shop/ShopTwo.kt").isFile)
+    assertTrue(file("shop-two/build.gradle.kts").readText().contains("listOf(\"Sam\")"))
+    assertEquals(true, recipe("shop-two").server.eula)
+    assertEquals(
+        setOf("paper@1.21.11", "paper@26.3") - recipe("shop-two").server.type,
+        setOf("paper@1.21.11", "paper@26.3") -
+            "paper@${recipe("shop-two").server.type.substringAfter('@')}",
+    )
+  }
+
+  @Test
+  fun `options answer their questions`() {
+    val keys = ENTER.repeat(3)
+
+    assertEquals(
+        0,
+        newCommand(keys)
+            .first
+            .exitCode("--name", "Given", "--paper", "1.21.4", "--kotlin", "--eula"),
+    )
+
+    assertEquals("paper@1.21.4", recipe("given").server.type)
+    assertTrue(file("given/src/main/kotlin").isDirectory)
+  }
+
+  @Test
+  fun `an unusable answer is asked for again`() {
+    write("taken/file", "x")
+    val keys =
+        "taken$ENTER" +
+            "free$ENTER" +
+            ENTER +
+            "Not A Package$ENTER" +
+            "com.int.x$ENTER" +
+            ENTER.repeat(4)
+    val (cmd, t) = newCommand(keys)
+
+    assertEquals(0, cmd.exitCode())
+
+    assertTrue(file("free/src/main/java/me/alex/free/Free.java").isFile)
+    t.assertEmittedInOrder("taken already exists", "Not a package name", "Not a package name")
+  }
+
+  @Test
+  fun `cancelling writes nothing`() {
+    val (cmd, t) = newCommand(keys = ENTER + CTRL_C)
+
+    assertEquals(EXIT_CANCELLED, cmd.exitCode())
+
+    assertEquals(emptyList<String>(), canonicalTempDir.list()!!.toList())
+    t.assertViewClosed()
+  }
+
+  @Test
+  fun `without a terminal an unusable default ends the command`() {
+    write("my-plugin/file", "x")
+    stubStdin("")
+    val (cmd, t) = newCommand(isTty = false)
+
+    assertEquals(1, cmd.exitCode())
+
+    assertTrue(t.writes.any { it.contains("my-plugin already exists") })
+  }
+}

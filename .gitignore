@@ -1,0 +1,18 @@
+# Build
+build/
+.gradle/
+.kotlin/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.settings/
+.claude/
+bin/
+
+# OS
+.DS_Store
+
+# propel-dev's per-project state, when a plugin project is run from inside this checkout
+.propel/

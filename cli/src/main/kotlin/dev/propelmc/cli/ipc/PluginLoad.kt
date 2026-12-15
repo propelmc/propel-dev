@@ -1,0 +1,74 @@
+package dev.propelmc.cli.ipc
+
+import com.google.gson.annotations.SerializedName
+import java.util.UUID
+
+/** A fresh id for one request: the companion echoes it, and the waiters drop any other. */
+internal fun newRequestId(): String = UUID.randomUUID().toString()
+
+/**
+ * Asks the companion to load the plugin (`load`). A server loads one build in its life: the next
+ * one goes into a fresh server. Every path is a path inside the guest.
+ *
+ * With [classesDirs] the build directories are loaded, otherwise the jar. Mirror of the companion's
+ * `HostLoadRequest`; the modules share no code, so a change lands on both sides and bumps
+ * [CompanionWire.PROTOCOL_VERSION].
+ */
+internal data class LoadRequest(
+    val requestId: String,
+    val jarPath: String,
+    val pluginName: String,
+    val classesDirs: List<String> = emptyList(),
+    val resourcesDir: String = "",
+    val runtimeClasspath: List<String> = emptyList(),
+)
+
+/** Terminal load outcome. A value this CLI does not know decodes to null, which is a failure. */
+internal enum class LoadStatus {
+  @SerializedName("ok") OK,
+  @SerializedName("failed") FAILED,
+}
+
+/**
+ * The companion's answer to a [LoadRequest] (`report`). Every field has a default, so a document of
+ * another shape decodes instead of throwing.
+ */
+internal data class LoadReport(
+    val requestId: String = "",
+    val status: LoadStatus? = null,
+    val durationMs: Long = 0,
+    val pluginName: String = "",
+    val message: String? = null,
+)
+
+/** Outcome of waiting for a [LoadReport]. */
+internal sealed interface LoadWaitResult {
+  data class Ok(val report: LoadReport) : LoadWaitResult
+
+  /** [message] is meant for the user. */
+  data class Failed(val message: String, val report: LoadReport) : LoadWaitResult
+
+  object TimedOut : LoadWaitResult
+
+  /** The server died or the connection dropped: no answer can arrive any more. */
+  object ServerExited : LoadWaitResult
+}
+
+/** One short line on what to look at after a failed load, or null when it did not fail. */
+internal fun loadFailureHint(result: LoadWaitResult): String? =
+    when (result) {
+      is LoadWaitResult.Ok -> null
+      is LoadWaitResult.Failed ->
+          if (GENERATED_YML.containsMatchIn(result.message))
+              "plugin.yml is generated from the propel { } block in build.gradle.kts: check that " +
+                  "block and rebuild."
+          else "See the server log above for the plugin's load error."
+      LoadWaitResult.TimedOut ->
+          "The plugin never reported back: check the server log above for errors during the load."
+      LoadWaitResult.ServerExited ->
+          "The server crashed while loading, likely in the plugin's static initializer or " +
+              "onEnable. See the log above."
+    }
+
+/** `plugin.yml`, but not `paper-plugin.yml`, whose message already says what to do. */
+private val GENERATED_YML = Regex("""(?<!paper-)plugin\.yml""", RegexOption.IGNORE_CASE)

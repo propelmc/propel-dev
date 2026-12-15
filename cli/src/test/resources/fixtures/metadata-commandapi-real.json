@@ -1,0 +1,21 @@
+{
+  "jarPath": "build/libs/modeseltest-1.0.0.jar",
+  "paperApiVersion": "1.21",
+  "mainClass": "me.dev.modeseltest.Modeseltest",
+  "pluginName": "Modeseltest",
+  "projectDir": "/home/u/modeseltest",
+  "version": "1.0.0",
+  "classesDir": "/home/u/modeseltest/build/classes/java/main",
+  "classesDirs": [
+    "/home/u/modeseltest/build/classes/java/main"
+  ],
+  "resourcesDir": "/home/u/modeseltest/build/resources/main",
+  "runtimeClasspath": [
+    "/home/u/.gradle/caches/modules-2/files-2.1/dev.jorel/commandapi-bukkit-shade/10.1.2/132e19eaa0cf25d338cec7a0c3f2217866d5b3a1/commandapi-bukkit-shade-10.1.2.jar"
+  ],
+  "depend": [],
+  "softdepend": [],
+  "loadbefore": [],
+  "load": "POSTWORLD",
+  "apiVersion": "1.21"
+}

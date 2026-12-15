@@ -1,0 +1,16 @@
+name: PropelDev
+main: dev.propelmc.companion.PropelDevCompanionPlugin
+version: '${version}'
+# Far below what the companion needs, so that no server refuses it as too new.
+api-version: '1.18'
+description: Propel Dev companion. Loads the plugin under development, patches it and syncs its world.
+load: POSTWORLD
+commands:
+  propeldev:
+    description: Propel Dev companion commands, run by the propel-dev CLI
+    usage: /<command> warmup-world
+    permission: propeldev.command
+permissions:
+  propeldev.command:
+    description: Run the Propel Dev companion's commands
+    default: op

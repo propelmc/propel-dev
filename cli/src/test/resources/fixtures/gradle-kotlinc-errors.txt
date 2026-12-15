@@ -1,0 +1,17 @@
+e: file:///private/tmp/kc/src/main/kotlin/com/example/Main.kt:4:13 Unresolved reference 'foo'.
+e: file:///private/tmp/kc/src/main/kotlin/com/example/Main.kt:6:14 Initializer type mismatch: expected 'Int', actual 'String'.
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':compileKotlin'.
+> A failure occurred while executing org.jetbrains.kotlin.compilerRunner.btapi.BuildToolsApiCompilationWork
+   > Compilation error. See log for more details
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1s

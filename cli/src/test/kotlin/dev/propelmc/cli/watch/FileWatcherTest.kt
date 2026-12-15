@@ -1,0 +1,161 @@
+package dev.propelmc.cli.watch
+
+import java.io.File
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+
+/** Runs the real poll loop: [FileWatcher.start] has read the files when it returns. */
+class FileWatcherTest {
+
+  @TempDir lateinit var dir: File
+
+  private val reports = LinkedBlockingQueue<List<String>>()
+  private var watcher: FileWatcher? = null
+
+  @AfterEach
+  fun stop() {
+    watcher?.stop()
+  }
+
+  private fun file(path: String) = File(dir, path)
+
+  private fun write(path: String, text: String): File =
+      file(path).apply {
+        parentFile.mkdirs()
+        writeText(text)
+      }
+
+  private fun watch(
+      roots: () -> List<File> = { listOf(file("src")) },
+      debounceMs: Long = 200,
+      onChange: (List<String>) -> Unit = {},
+  ) {
+    watcher =
+        FileWatcher(roots, debounceMs) {
+              reports += it
+              onChange(it)
+            }
+            .also { it.start() }
+  }
+
+  /** The next report, as paths in the project. */
+  private fun nextReport(): Set<String> {
+    val report = checkNotNull(reports.poll(5, TimeUnit.SECONDS)) { "no change was reported" }
+    val root = FileWatcher.normalizePath(dir.absolutePath)
+    return report.map { it.removePrefix(root).drop(1).replace('\\', '/') }.toSet()
+  }
+
+  private fun paths(vararg paths: String) = paths.map(FileWatcher::normalizePath).toSet()
+
+  @Test
+  fun `a file is reported when it is created, changed and deleted`() {
+    write("src/Existing.kt", "one")
+    watch()
+
+    write("src/New.kt", "new")
+    assertEquals(paths("src/New.kt"), nextReport())
+
+    write("src/Existing.kt", "one more")
+    assertEquals(paths("src/Existing.kt"), nextReport())
+
+    file("src/Existing.kt").delete()
+    assertEquals(paths("src/Existing.kt"), nextReport())
+  }
+
+  @Test
+  fun `a save that keeps the size is seen by its time`() {
+    val file = write("src/A.kt", "one")
+    watch()
+
+    file.writeText("two")
+    file.setLastModified(file.lastModified() + 5_000)
+
+    assertEquals(paths("src/A.kt"), nextReport())
+  }
+
+  @Test
+  fun `build output is ignored, below any root`() {
+    write("src/A.kt", "a")
+    watch()
+
+    for (path in listOf("src/A.class", "src/lib.jar", "src/.DS_Store", "src/build/B.kt")) {
+      write(path, "output")
+    }
+    write("src/C.kt", "source")
+
+    assertEquals(paths("src/C.kt"), nextReport())
+  }
+
+  @Test
+  fun `a root is watched whatever it is called`() {
+    write("libs/Other.jar", "v1")
+    watch({ listOf(file("libs/Other.jar"), file("build")) })
+
+    write("libs/Other.jar", "version 2")
+    assertEquals(paths("libs/Other.jar"), nextReport())
+
+    write("build/generated/config.yml", "x")
+    assertEquals(paths("build/generated/config.yml"), nextReport())
+  }
+
+  @Test
+  fun `a root that appears later is a change`() {
+    watch({ listOf(file("propel.toml")) })
+
+    write("propel.toml", "[server]")
+
+    assertEquals(paths("propel.toml"), nextReport())
+  }
+
+  @Test
+  fun `the roots may change while it runs`() {
+    write("config/a.yml", "a")
+    var roots = listOf(file("src"))
+    watch({ roots })
+
+    roots = roots + file("config")
+    assertEquals(paths("config/a.yml"), nextReport(), "a file new to the watch is a change")
+    write("config/a.yml", "changed")
+    assertEquals(paths("config/a.yml"), nextReport())
+  }
+
+  @Test
+  fun `saves in quick succession are one report`() {
+    watch(debounceMs = 1_000)
+
+    write("src/A.kt", "a")
+    Thread.sleep(300)
+    write("src/B.kt", "b")
+
+    assertEquals(paths("src/A.kt", "src/B.kt"), nextReport())
+    assertNull(reports.poll(300, TimeUnit.MILLISECONDS))
+  }
+
+  @Test
+  fun `a save during a rebuild starts the next one`() {
+    var rebuilds = 0
+    watch { if (rebuilds++ == 0) write("src/SavedMeanwhile.kt", "edit") }
+
+    write("src/First.kt", "edit")
+
+    assertEquals(paths("src/First.kt"), nextReport())
+    assertEquals(paths("src/SavedMeanwhile.kt"), nextReport())
+  }
+
+  @Test
+  fun `nothing is reported once it stopped`() {
+    watch(debounceMs = 0)
+    checkNotNull(watcher).stop()
+
+    write("src/A.kt", "a")
+
+    assertNull(reports.poll(500, TimeUnit.MILLISECONDS))
+    assertTrue(reports.isEmpty())
+  }
+}

@@ -1,0 +1,414 @@
+package dev.propelmc.companion
+
+import com.google.gson.Gson
+import com.google.gson.JsonObject
+import com.google.gson.JsonParseException
+import com.google.gson.JsonPrimitive
+import dev.propelmc.companion.host.HostLoadReport
+import dev.propelmc.companion.host.HostLoadRequest
+import java.io.BufferedReader
+import java.io.BufferedWriter
+import java.io.IOException
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.security.MessageDigest
+import java.util.logging.Logger
+
+/**
+ * What the companion sends to the CLI over the socket. [CompanionSocketServer] implements it; the
+ * message handler depends on this interface so tests can record sends without a live socket.
+ */
+interface CompanionIpc {
+  /** Terminal answer to a `load` request. */
+  fun sendReport(report: HostLoadReport)
+
+  /** Terminal answer to an `instantSwap` request. */
+  fun sendInstantReport(report: HostInstantSwapReport)
+
+  /** The world save requested by a `saving` status finished. */
+  fun sendSaveComplete()
+
+  /** Streamed load stage for [requestId] (`loading` today). */
+  fun sendLoadProgress(requestId: String, stage: String)
+
+  /** Terminal answer to a `worldRefresh` or `worldWarmup` request. */
+  fun sendWorldReport(report: HostWorldReport)
+}
+
+/**
+ * What the CLI asks of the companion, one callback per message type. They fire on the connection's
+ * reader thread.
+ */
+class CompanionMessages(
+    val onStatus: (CompanionSocketServer.StatusUpdate) -> Unit = {},
+    val onLoad: (HostLoadRequest) -> Unit = {},
+    val onInstantSwap: (HostInstantSwapRequest) -> Unit = {},
+    val onWorldRefresh: (HostWorldRefreshRequest) -> Unit = {},
+    val onWorldWarmup: (HostWorldWarmupRequest) -> Unit = {},
+)
+
+/**
+ * The companion's side of the CLI↔companion socket: a TCP server on a fixed guest port, which
+ * Propel forwards to a port on the developer's loopback. NDJSON wire format — one JSON object per
+ * line, UTF-8, discriminated by `type`. Mirror of the CLI's `CompanionWire`; the modules share no
+ * code, so shape changes must land on both sides (and bump [PROTOCOL_VERSION]).
+ *
+ * It binds every interface because the forward arrives on the guest's network address, not its
+ * loopback.
+ *
+ * A connection authenticates with the session's token, read through [tokenProvider] on every
+ * handshake. The server is already listening inside the base snapshot, which holds no token: until
+ * the provider has one, every connection is dropped. One client at a time: a newly authenticated
+ * connection replaces the previous one, which is how the CLI re-dials.
+ *
+ * Threading: [messages] fire on the connection's reader thread — the caller is responsible for
+ * hopping to the server main thread. Sends are serialized on an internal lock and may come from any
+ * thread. The server-readiness latch ([markServerReady]) is streamed as an explicit `ready` event
+ * AND snapshotted into the welcome reply, because the CLI may connect before or after
+ * `ServerLoadEvent` fires.
+ */
+class CompanionSocketServer(
+    private val logger: Logger,
+    /** The token this session's CLI presents, or null while there is none. Any thread. */
+    private val tokenProvider: () -> String?,
+    private val messages: CompanionMessages,
+    /**
+     * The JVM's redefine capability, stamped into every welcome so the CLI knows the instant tier's
+     * ceiling for this server. Detected once — capability is a process property.
+     */
+    private val capability: HostRedefineCapability = RedefineCapabilities.detect(),
+    private val port: Int = DEFAULT_PORT,
+) : CompanionIpc, AutoCloseable {
+  companion object {
+    /** Mirror of the CLI's `CompanionWire.PROTOCOL_VERSION`. */
+    const val PROTOCOL_VERSION = 6
+
+    /** Mirror of the CLI's `RecipeSynthesizer.COMPANION_PORT`. */
+    const val DEFAULT_PORT = 7173
+
+    // Wire message `type` discriminators. Mirror of the CLI's CompanionWire tags; the modules share
+    // no code, so a tag introduced on one side must be added on the other.
+    private const val TYPE_HELLO = "hello"
+    private const val TYPE_WELCOME = "welcome"
+    private const val TYPE_READY = "ready"
+    private const val TYPE_STATUS = "status"
+    private const val TYPE_LOAD = "load"
+    private const val TYPE_INSTANT_SWAP = "instantSwap"
+    private const val TYPE_WORLD_REFRESH = "worldRefresh"
+    private const val TYPE_WORLD_WARMUP = "worldWarmup"
+    private const val TYPE_REPORT = "report"
+    private const val TYPE_INSTANT_REPORT = "instantReport"
+    private const val TYPE_WORLD_REPORT = "worldReport"
+    private const val TYPE_SAVE_COMPLETE = "saveComplete"
+    private const val TYPE_LOAD_PROGRESS = "loadProgress"
+
+    private const val HANDSHAKE_TIMEOUT_MS = 5_000
+  }
+
+  /** A decoded CLI `status` message: build state plus its optional display extras. */
+  data class StatusUpdate(val state: String, val duration: String?, val message: String?)
+
+  private val gson = Gson()
+  private val writeLock = Any()
+
+  private var serverSocket: ServerSocket? = null
+
+  // The single authenticated connection, guarded by writeLock. Replaced when a new client
+  // authenticates; cleared when its reader hits EOF.
+  private var client: Socket? = null
+  private var clientWriter: BufferedWriter? = null
+
+  @Volatile private var serverReady = false
+  @Volatile private var closed = false
+
+  /** Binds the socket and starts accepting. Returns the bound port; throws if it is taken. */
+  fun start(): Int {
+    val ss = ServerSocket()
+    serverSocket = ss
+    ss.reuseAddress = true
+    ss.bind(InetSocketAddress(port))
+    Thread(::acceptLoop, "propel-dev-ipc-accept").apply {
+      isDaemon = true
+      start()
+    }
+    return ss.localPort
+  }
+
+  /**
+   * Latches server readiness (idempotent) and streams the explicit `ready` event. Called from the
+   * `ServerLoadEvent` listener. The flag set and the send are held under `writeLock`, the same lock
+   * [handshake] installs the client under, so a connection that races this event either observes
+   * the latched flag in its welcome snapshot or receives the streamed `ready` — the signal is never
+   * lost in the gap between the two.
+   */
+  fun markServerReady() {
+    synchronized(writeLock) {
+      serverReady = true
+      sendLineLocked(JsonObject().apply { addProperty("type", TYPE_READY) }.toString())
+    }
+  }
+
+  override fun sendReport(report: HostLoadReport) = sendTagged(report, TYPE_REPORT)
+
+  override fun sendInstantReport(report: HostInstantSwapReport) =
+      sendTagged(report, TYPE_INSTANT_REPORT)
+
+  override fun sendWorldReport(report: HostWorldReport) = sendTagged(report, TYPE_WORLD_REPORT)
+
+  /** Sends a report object as its plain JSON shape plus the wire's `type` discriminator. */
+  private fun sendTagged(payload: Any, type: String) {
+    sendLine(gson.toJsonTree(payload).asJsonObject.apply { addProperty("type", type) }.toString())
+  }
+
+  override fun sendSaveComplete() {
+    sendLine(JsonObject().apply { addProperty("type", TYPE_SAVE_COMPLETE) }.toString())
+  }
+
+  override fun sendLoadProgress(requestId: String, stage: String) {
+    sendLine(
+        JsonObject()
+            .apply {
+              addProperty("type", TYPE_LOAD_PROGRESS)
+              addProperty("requestId", requestId)
+              addProperty("stage", stage)
+            }
+            .toString()
+    )
+  }
+
+  private fun acceptLoop() {
+    val ss = serverSocket ?: return
+    while (!closed) {
+      val candidate =
+          try {
+            ss.accept()
+          } catch (_: IOException) {
+            return // Socket closed — companion shutting down.
+          }
+      try {
+        handshake(candidate)
+      } catch (
+          @Suppress("TooGenericExceptionCaught") // A malformed hello — bad JSON, a non-numeric
+          // protocolVersion (Gson's asInt throws NumberFormatException), a truncated line — must
+          // drop only this connection. Letting it escape would kill the accept loop and leave the
+          // companion permanently undialable, which is exactly the CLI-can't-brick-us invariant.
+          e: Exception) {
+        logger.fine("Companion socket handshake failed: ${e.message}")
+        try {
+          candidate.close()
+        } catch (_: IOException) {}
+      }
+    }
+  }
+
+  /**
+   * Authenticates one connection: the first line must be a `hello` carrying the session's token and
+   * a matching protocol version. Success replies with a `welcome` (including the server-readiness
+   * snapshot), installs the connection as the active client — closing any previous one — and starts
+   * its reader thread.
+   *
+   * When the token authenticates but the client speaks a different protocol version, we still reply
+   * with a `welcome` carrying our own [PROTOCOL_VERSION] before closing without installing the
+   * client, so the CLI can report an immediate protocol mismatch instead of timing out.
+   */
+  private fun handshake(candidate: Socket) {
+    candidate.soTimeout = HANDSHAKE_TIMEOUT_MS
+    val reader = BufferedReader(InputStreamReader(candidate.getInputStream(), Charsets.UTF_8))
+    val writer = BufferedWriter(OutputStreamWriter(candidate.getOutputStream(), Charsets.UTF_8))
+    val line = reader.readLine() ?: throw IOException("closed before hello")
+    val rejection =
+        when (val verdict = validateHello(line)) {
+          is HelloVerdict.Rejected -> verdict.reason
+          is HelloVerdict.VersionMismatch -> {
+            writeWelcome(writer)
+            "protocol version ${verdict.version} != $PROTOCOL_VERSION"
+          }
+          HelloVerdict.Accepted -> null
+        }
+    if (rejection != null) throw IOException(rejection)
+
+    val previous: Socket?
+    synchronized(writeLock) {
+      // Snapshot readiness, write the welcome, and install the writer atomically. markServerReady()
+      // takes the same lock, so it either lands in this snapshot (welcome carries serverReady=true)
+      // or streams `ready` to the writer installed below — and because the welcome is written
+      // before
+      // the writer is published, a concurrent `ready` can never jump ahead of the welcome on the
+      // wire (which would make the CLI read `ready` as its handshake reply and reject it).
+      writeWelcome(writer)
+      previous = client
+      client = candidate
+      clientWriter = writer
+    }
+    candidate.soTimeout = 0
+
+    try {
+      previous?.close()
+    } catch (_: IOException) {}
+    Thread({ readLoop(candidate, reader) }, "propel-dev-ipc-reader").apply {
+      isDaemon = true
+      start()
+    }
+  }
+
+  private fun writeWelcome(writer: BufferedWriter) {
+    val welcome =
+        JsonObject().apply {
+          addProperty("type", TYPE_WELCOME)
+          addProperty("protocolVersion", PROTOCOL_VERSION)
+          addProperty("serverReady", serverReady)
+          add("capability", gson.toJsonTree(capability))
+        }
+    writer.write(welcome.toString())
+    writer.write("\n")
+    writer.flush()
+  }
+
+  private sealed interface HelloVerdict {
+    data object Accepted : HelloVerdict
+
+    data class VersionMismatch(val version: Int) : HelloVerdict
+
+    data class Rejected(val reason: String) : HelloVerdict
+  }
+
+  /** Classifies a client's opening `hello` line. */
+  private fun validateHello(line: String): HelloVerdict {
+    val hello =
+        try {
+          gson.fromJson(line, JsonObject::class.java)
+        } catch (e: JsonParseException) {
+          return HelloVerdict.Rejected("malformed hello: ${e.message}")
+        } ?: return HelloVerdict.Rejected("empty hello")
+    // Guard the numeric read explicitly: a non-numeric primitive (a string/boolean protocolVersion
+    // from a buggy or skewed CLI) would otherwise make Gson's asInt throw NumberFormatException.
+    val version = (hello.get("protocolVersion") as? JsonPrimitive)?.takeIf { it.isNumber }?.asInt
+    return when {
+      hello.string("type") != TYPE_HELLO -> HelloVerdict.Rejected("first message was not hello")
+      !tokenMatches(hello.string("token").orEmpty()) ->
+          HelloVerdict.Rejected("token mismatch, or no session token yet")
+      version == null -> HelloVerdict.Rejected("missing or non-numeric protocolVersion")
+      version != PROTOCOL_VERSION -> HelloVerdict.VersionMismatch(version)
+      else -> HelloVerdict.Accepted
+    }
+  }
+
+  private fun tokenMatches(presented: String): Boolean {
+    val expected = tokenProvider()?.takeIf { it.isNotBlank() } ?: return false
+    return MessageDigest.isEqual(presented.toByteArray(), expected.toByteArray())
+  }
+
+  private fun JsonObject.string(key: String): String? =
+      get(key)?.takeIf { it.isJsonPrimitive }?.asString
+
+  /**
+   * Reads and dispatches CLI messages until the connection drops. Unknown or malformed lines are
+   * logged and skipped — a newer CLI must not be able to kill the companion's endpoint.
+   */
+  private fun readLoop(connection: Socket, reader: BufferedReader) {
+    try {
+      while (true) {
+        val line = reader.readLine() ?: break
+        dispatch(line)
+      }
+    } catch (_: IOException) {
+      // Dropped connection — fall through to cleanup.
+    } finally {
+      // In a finally: the cleanup must run even if a dispatch escapes despite the guard below,
+      // or this connection stays installed as the active client and every later send writes into
+      // a socket nobody is reading.
+      synchronized(writeLock) {
+        if (client === connection) {
+          client = null
+          clientWriter = null
+        }
+      }
+      try {
+        connection.close()
+      } catch (_: IOException) {}
+    }
+  }
+
+  /**
+   * Decodes one CLI message and hands it to its callback. Malformed JSON is logged and skipped;
+   * anything the *callback* throws is logged and skipped too. The callbacks hop onto the server
+   * main thread via `scheduler.runTask`, which throws `IllegalPluginAccessException` once the
+   * plugin is disabled — a Ctrl-C mid-rebuild does exactly that — and letting it escape would kill
+   * the reader thread. Same invariant as the accept loop: a CLI message can never brick the
+   * endpoint.
+   */
+  private fun dispatch(line: String) {
+    try {
+      dispatchDecoded(line)
+    } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+      logger.fine("Companion socket dispatch failed: ${e.javaClass.simpleName}: ${e.message}")
+    }
+  }
+
+  private fun dispatchDecoded(line: String) {
+    try {
+      val obj = gson.fromJson(line, JsonObject::class.java) ?: return
+      when (val type = obj.string("type")) {
+        TYPE_STATUS -> decodeStatus(obj)?.let(messages.onStatus)
+        TYPE_LOAD -> messages.onLoad(gson.fromJson(obj, HostLoadRequest::class.java))
+        TYPE_INSTANT_SWAP ->
+            messages.onInstantSwap(gson.fromJson(obj, HostInstantSwapRequest::class.java))
+        TYPE_WORLD_REFRESH ->
+            messages.onWorldRefresh(gson.fromJson(obj, HostWorldRefreshRequest::class.java))
+        TYPE_WORLD_WARMUP ->
+            messages.onWorldWarmup(gson.fromJson(obj, HostWorldWarmupRequest::class.java))
+        else -> logger.fine("Unknown companion socket message type: $type")
+      }
+    } catch (e: JsonParseException) {
+      logger.warning("Invalid companion socket message: ${e.message}")
+    }
+  }
+
+  private fun decodeStatus(obj: JsonObject): StatusUpdate? =
+      obj.string("state")?.let {
+        StatusUpdate(state = it, duration = obj.string("duration"), message = obj.string("message"))
+      }
+
+  /**
+   * Writes one line to the active client, best-effort: no client or a failed write drops the
+   * message (and the connection on failure) — the CLI's awaits resolve via their own timeouts.
+   */
+  private fun sendLine(line: String) {
+    synchronized(writeLock) { sendLineLocked(line) }
+  }
+
+  /** [sendLine]'s body, for callers that already hold [writeLock] (e.g. [markServerReady]). */
+  private fun sendLineLocked(line: String) {
+    val writer = clientWriter ?: return
+    try {
+      writer.write(line)
+      writer.write("\n")
+      writer.flush()
+    } catch (e: IOException) {
+      logger.fine("Companion socket send failed: ${e.message}")
+      try {
+        client?.close()
+      } catch (_: IOException) {}
+      client = null
+      clientWriter = null
+    }
+  }
+
+  /** Stops accepting and drops the client. Idempotent. */
+  override fun close() {
+    closed = true
+    try {
+      serverSocket?.close()
+    } catch (_: IOException) {}
+    synchronized(writeLock) {
+      try {
+        client?.close()
+      } catch (_: IOException) {}
+      client = null
+      clientWriter = null
+    }
+  }
+}

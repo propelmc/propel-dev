@@ -1,0 +1,43 @@
+package dev.propelmc.companion.host
+
+import com.google.gson.annotations.SerializedName
+
+/**
+ * Mirror of the CLI's `LoadRequest`: same JSON shape, no cross-module dependency. Every path is a
+ * path inside the guest, where the CLI put the build before asking for the load.
+ */
+data class HostLoadRequest(
+    val requestId: String = "",
+    val jarPath: String = "",
+    val pluginName: String = "",
+    val classesDirs: List<String> = emptyList(),
+    val resourcesDir: String = "",
+    val runtimeClasspath: List<String> = emptyList(),
+)
+
+/** Terminal load outcome. Mirror of the CLI's `LoadStatus`; serialized as the lowercase value. */
+enum class HostLoadStatus {
+  @SerializedName("ok") OK,
+  @SerializedName("failed") FAILED,
+}
+
+/**
+ * The host's answer to one load request, sent as a `report` message. Mirror of the CLI's
+ * `LoadReport`. [requestId] echoes the request so the CLI can discard stale answers.
+ */
+data class HostLoadReport(
+    val requestId: String,
+    val status: HostLoadStatus,
+    val durationMs: Long,
+    val pluginName: String,
+    val message: String? = null,
+)
+
+/** What [InnerPluginHost.handleRequest] came to. */
+sealed class HostLoadResult {
+  abstract val durationMs: Long
+
+  data class Ok(val pluginName: String, override val durationMs: Long) : HostLoadResult()
+
+  data class Failed(val message: String, override val durationMs: Long) : HostLoadResult()
+}

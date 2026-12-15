@@ -1,0 +1,124 @@
+package dev.propelmc.cli.commands
+
+import dev.propelmc.cli.testing.RenderTestBase
+import dev.propelmc.cli.ui.RecordingTerminal
+import dev.propelmc.cli.ui.assertEmittedInOrder
+import dev.propelmc.cli.ui.assertViewClosed
+import java.io.File
+import java.nio.file.Files
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.Test
+
+class CleanCommandTest : RenderTestBase() {
+
+  private fun newCommand(): Pair<CleanCommand, RecordingTerminal> {
+    val (ui, terminal) = newUi()
+    return CleanCommand(ui, newPrompts(terminal)) to terminal
+  }
+
+  private fun worldAndLogs() {
+    write(".propel/dev-world/region/r.0.0.mca", "x".repeat(2048))
+    write(".propel/seed-world.sha256", "abc")
+    write(".propel/ops.json", "[]")
+    write(".propel/logs/latest.log", "log")
+    write("propel.toml", "committed")
+  }
+
+  @Test
+  fun `a project without local state has nothing to clean`() {
+    val (cmd, t) = newCommand()
+    assertEquals(0, cmd.exitCode())
+    assertTrue(t.writes.any { it.contains("Nothing to clean") })
+    t.assertViewClosed()
+  }
+
+  @Test
+  fun `the default deletes the dev world and its seed digest, and says what it kept`() {
+    worldAndLogs()
+    val (cmd, t) = newCommand()
+
+    assertEquals(0, cmd.exitCode("--force"))
+
+    assertEquals(listOf("logs", "ops.json"), file(".propel").list()!!.sorted())
+    assertTrue(file("propel.toml").isFile)
+    t.assertEmittedInOrder(
+        "This will delete:",
+        "dev-world/  2.0 KB",
+        "seed-world.sha256  3 B",
+        "Kept: logs/, ops.json. Use --all",
+        "Deleted dev-world/",
+        "Deleted seed-world.sha256",
+        "Clean.",
+    )
+  }
+
+  @Test
+  fun `--all deletes everything below the state directory and nothing beside it`() {
+    worldAndLogs()
+    val (cmd, t) = newCommand()
+
+    assertEquals(0, cmd.exitCode("--all", "-f"))
+
+    assertEquals(emptyList<String>(), file(".propel").list()!!.toList())
+    assertTrue(file("propel.toml").isFile)
+    assertFalse(t.writes.any { it.contains("Kept:") })
+  }
+
+  @Test
+  fun `with only other state, the default deletes nothing and points at --all`() {
+    write(".propel/ops.json", "[]")
+    val (cmd, t) = newCommand()
+
+    assertEquals(0, cmd.exitCode())
+
+    assertTrue(file(".propel/ops.json").isFile)
+    t.assertEmittedInOrder("Nothing to clean", "Kept: ops.json. Use --all")
+  }
+
+  @Test
+  fun `yes deletes and no keeps`() {
+    worldAndLogs()
+    stubStdin("n\n")
+    val (declined, t) = newCommand()
+    assertEquals(0, declined.exitCode())
+    assertTrue(file(".propel/dev-world").isDirectory)
+    assertTrue(t.writes.any { it.contains("Cancelled") })
+
+    stubStdin("y\n")
+    assertEquals(0, newCommand().first.exitCode())
+    assertFalse(file(".propel/dev-world").exists())
+  }
+
+  @Test
+  fun `a linked world is unlinked, and what it links to survives`() {
+    val shared = File(home, "shared-world").apply { mkdirs() }
+    File(shared, "level.dat").writeText("precious")
+    file(".propel").mkdirs()
+    Files.createSymbolicLink(file(".propel/dev-world").toPath(), shared.toPath())
+
+    assertEquals(0, newCommand().first.exitCode("--force"))
+
+    assertEquals(emptyList<String>(), file(".propel").list()!!.toList())
+    assertEquals("precious", File(shared, "level.dat").readText())
+  }
+
+  @Test
+  fun `what cannot be deleted is named and fails the command`() {
+    val world = write(".propel/dev-world/level.dat", "x").parentFile
+    assumeTrue(
+        world.setWritable(false) &&
+            !File(world, "probe").runCatching { createNewFile() }.getOrDefault(false)
+    )
+    try {
+      val (cmd, t) = newCommand()
+      assertEquals(1, cmd.exitCode("--force"))
+      assertTrue(t.writes.any { it.contains("Could not delete dev-world/") })
+      assertFalse(t.writes.any { it.contains("Clean.") })
+    } finally {
+      world.setWritable(true)
+    }
+  }
+}

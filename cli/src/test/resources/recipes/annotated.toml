@@ -1,0 +1,56 @@
+schema = 1                      # must be 1 (the default)
+name   = "lp-demo"              # default snapshot name; optional
+
+[server]
+type    = "paper@26.3#273"      # <software>@<version>[#<build>]; "paper@26.3": newest stable
+sha256  = "2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364"  # optional pin
+eula    = true                  # required; never implied
+
+[server.properties]             # merged over online-mode=false, white-list=false, enable-rcon=false
+"view-distance" = 6
+"level-name"    = "world"       # the default; the [world] is extracted here
+
+[[plugins]]                     # a Modrinth version
+source  = "modrinth"
+project = "luckperms"
+version = "5.5.71"
+
+[[plugins]]                     # a URL with its sha256
+source = "url"
+url    = "https://example.org/Foo-1.2.jar"
+sha256 = "abababababababababababababababababababababababababababababababab"
+
+[[plugins]]                     # a local .jar, or a directory of *.jar
+source = "path"
+path   = "build/libs/my-plugin.jar"
+
+[[files]]                       # copied into the server directory before the bake
+src  = "test/LuckPerms/config.yml"
+dest = "plugins/LuckPerms/config.yml"
+
+[world]                         # optional
+path = "fixtures/world"         # a directory, packed and extracted as <level-name>/
+
+[vm]
+memory_mib = 2048
+vcpus      = 2
+run_mib    = 768                # guest /run tmpfs cap (overlay upper layer + Paper log)
+tmp_mib    = 256                # guest /tmp tmpfs cap
+
+[java]
+heap = "1G"                     # default: memory_mib / 2; sets -Xms and -Xmx
+args = []                       # extra JVM flags, validated
+
+[network]
+ports  = [8123]                 # extra guest ports exposed (at most 19)
+egress = "none"                 # "none" | "nat"
+dns    = ["1.1.1.1"]            # used only when egress = "nat"
+
+[snapshot]
+ready      = "slp"              # "slp" | "log:<regex>"
+warmup     = [ { line = "lp creategroup base", expect = "successfully created", timeout = "10s" } ]
+settle     = "3s"
+warmup_join = true              # default: on unless online-mode or white-list is on
+prep       = true
+max_age    = "7d"
+debug_exec = true

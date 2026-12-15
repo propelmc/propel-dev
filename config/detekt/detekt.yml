@@ -1,0 +1,13 @@
+# Overrides on top of detekt's default rules (see `buildUponDefaultConfig` in buildSrc).
+
+complexity:
+  # A facade over one piece of state (TerminalUI's pinned footer), a strict reader with a function
+  # per table, or a set of templates is many small cohesive functions. Splitting one up would only
+  # spread its state over more types.
+  TooManyFunctions:
+    allowedFunctionsPerClass: 32
+    allowedFunctionsPerObject: 32
+
+style:
+  ReturnCount:
+    max: 4

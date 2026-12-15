@@ -1,0 +1,78 @@
+package dev.propelmc.cli.testing
+
+import dev.propelmc.cli.gradle.GradleBridge
+import dev.propelmc.cli.gradle.MetadataResult
+import dev.propelmc.cli.gradle.ProjectMetadata
+import dev.propelmc.cli.ui.TerminalUI
+import java.io.File
+
+/**
+ * Test fake [GradleBridge] that records every invocation and returns scripted results without
+ * spawning a Gradle daemon. Construct one in tests, set the `next*` fields to script the outcome,
+ * then assert on [calls] for the sequence of method invocations.
+ *
+ * Methods that aren't overridden delegate to the real implementation, but tests should set scripted
+ * values for everything they exercise so no real subprocess fires.
+ */
+class FakeGradleBridge(
+    projectDir: File,
+    ui: TerminalUI,
+    var nextBuildResult: Boolean = true,
+    var nextCleanResult: Boolean = true,
+    var nextMetadata: ProjectMetadata? =
+        ProjectMetadata(
+            jarPath = "build/libs/test.jar",
+            paperApiVersion = "1.21.4",
+            mainClass = "com.example.TestPlugin",
+            pluginName = "TestPlugin",
+            projectDir = "/fake/project",
+            version = "1.0.0",
+        ),
+    var nextMetadataFast: ProjectMetadata? = nextMetadata,
+) : GradleBridge(projectDir, ui) {
+
+  /**
+   * Explicit override for [metadata]. When null, falls back to [nextMetadata] (non-null → Success,
+   * null → PluginNotApplied). Set this directly to script [MetadataResult.TaskFailed].
+   */
+  var nextMetadataResult: MetadataResult? = null
+
+  /** See [nextMetadataResult]. */
+  var nextMetadataFastResult: MetadataResult? = null
+
+  /** Ordered log of every method call, e.g. `["build", "metadata", "close"]`. */
+  val calls: MutableList<String> = mutableListOf()
+
+  override fun build(): Boolean {
+    calls += "build"
+    return nextBuildResult
+  }
+
+  override fun compileOnly(): Boolean {
+    calls += "compileOnly"
+    return nextBuildResult
+  }
+
+  override fun clean(): Boolean {
+    calls += "clean"
+    return nextCleanResult
+  }
+
+  override fun metadata(): MetadataResult {
+    calls += "metadata"
+    return nextMetadataResult ?: deriveResult(nextMetadata)
+  }
+
+  override fun metadataFast(): MetadataResult {
+    calls += "metadataFast"
+    return nextMetadataFastResult ?: deriveResult(nextMetadataFast)
+  }
+
+  private fun deriveResult(meta: ProjectMetadata?): MetadataResult =
+      meta?.let { MetadataResult.Success(it) } ?: MetadataResult.PluginNotApplied
+
+  override fun doClose() {
+    calls += "close"
+    // no-op — never opened a real connection
+  }
+}
