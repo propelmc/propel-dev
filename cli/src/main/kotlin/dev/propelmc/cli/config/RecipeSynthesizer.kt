@@ -65,7 +65,7 @@ class RecipeSynthesizer(private val jars: LocalJars) {
       if (source !is PluginSource.Path) return@flatMap listOf(source)
       val inDirectory = jars.inDirectory(source.path)
       val candidates = inDirectory ?: listOf(source.path)
-      val others = candidates.filterNot { isOwn(it, metadata) }
+      val others = candidates.filterNot { jars.isOwnPlugin(it, metadata) }
       when {
         others.size == candidates.size -> listOf(source)
         else -> {
@@ -76,11 +76,6 @@ class RecipeSynthesizer(private val jars: LocalJars) {
     }
     return kept to stripped
   }
-
-  /** By path, or by name: an earlier version's jar is the same plugin under another path. */
-  private fun isOwn(jar: String, metadata: ProjectMetadata): Boolean =
-      RecipePaths.normalize(jar) == RecipePaths.normalize(metadata.jarPath) ||
-          jars.pluginName(jar) == metadata.pluginName
 
   // ── Companion and agent ─────────────────────────────────────────────
 
@@ -117,20 +112,24 @@ class RecipeSynthesizer(private val jars: LocalJars) {
         else recipe.snapshot.warmup
     val ready = if (strippedOwn) null else recipe.snapshot.ready
     return recipe.copy(
-        server = recipe.server.copy(properties = recipe.server.properties + VOID_WORLD_PROPERTIES),
+        server =
+            recipe.server.copy(
+                properties = OTHER_DIMENSIONS + recipe.server.properties + VOID_WORLD_PROPERTIES
+            ),
         world = null,
         snapshot = recipe.snapshot.copy(ready = ready, warmup = existingWarmup + warmup),
     )
   }
 
-  private fun devWorld(recipe: PropelToml): DevWorld =
-      DevWorld(
-          name = recipe.levelName,
-          seedPath = recipe.world,
-          generation = recipe.server.properties.filterKeys { it in GENERATION_KEYS },
-      )
-
   companion object {
+    /** The world that [recipe] describes, as the session keeps it between servers. */
+    fun devWorld(recipe: PropelToml): DevWorld =
+        DevWorld(
+            name = recipe.levelName,
+            seedPath = recipe.world,
+            generation = recipe.server.properties.filterKeys { it in GENERATION_KEYS },
+        )
+
     /** The port the companion listens on in the guest. Mirror of its `DEFAULT_PORT`. */
     const val COMPANION_PORT = 7173L
 
@@ -149,13 +148,21 @@ class RecipeSynthesizer(private val jars: LocalJars) {
 
     const val VOID_WORLD = "_propel_void"
 
+    /**
+     * The default world's nether and end are the dev world's as well. A random seed would be
+     * another one in every base snapshot, and the chunks of one server would not fit those of the
+     * next.
+     */
+    private val OTHER_DIMENSIONS: Map<String, Any> = mapOf("level-seed" to "propel-dev")
+
     /** Nothing to generate, light or save: the default world costs as little as Paper allows. */
     private val VOID_WORLD_PROPERTIES: Map<String, Any> =
         mapOf(
             PropelToml.LEVEL_NAME to VOID_WORLD,
             "level-type" to "minecraft:flat",
-            "generator-settings" to """{"layers":[],"biome":"minecraft:the_void"}""",
-            "generate-structures" to false,
+            // Not by way of generate-structures, which the nether and the end go by too.
+            "generator-settings" to
+                """{"layers":[],"biome":"minecraft:the_void","structure_overrides":[]}""",
         )
 
     /** What decides how a new world is generated, and so belongs to the dev world. */

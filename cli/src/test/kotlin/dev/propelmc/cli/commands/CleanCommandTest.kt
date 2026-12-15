@@ -56,6 +56,17 @@ class CleanCommandTest : RenderTestBase() {
   }
 
   @Test
+  fun `the world of native mode is a dev world too`() {
+    write(".propel/native/dev-world/world/level.dat", "level")
+    write(".propel/eula", "accepted")
+    val (cmd, _) = newCommand()
+
+    assertEquals(0, cmd.exitCode("--force"))
+
+    assertEquals(listOf("eula"), file(".propel").list()!!.toList())
+  }
+
+  @Test
   fun `--all deletes everything below the state directory and nothing beside it`() {
     worldAndLogs()
     val (cmd, t) = newCommand()

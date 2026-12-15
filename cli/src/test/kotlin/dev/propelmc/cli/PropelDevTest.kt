@@ -2,6 +2,8 @@ package dev.propelmc.cli
 
 import com.github.ajalt.clikt.core.parse
 import com.github.ajalt.clikt.testing.test
+import dev.propelmc.cli.commands.DevCommand
+import dev.propelmc.cli.commands.DevOptions
 import dev.propelmc.cli.testing.RenderTestBase
 import dev.propelmc.cli.ui.assertEmittedInOrder
 import dev.propelmc.cli.ui.assertViewClosed
@@ -16,7 +18,11 @@ class PropelDevTest : RenderTestBase() {
   // Lazy: the commands take the working directory when they are made.
   private val ui by lazy { newUi() }
   private val terminal by lazy { ui.second }
-  private val program by lazy { PropelDev(ui.first, newPrompts(terminal)) }
+  private val sessions = mutableListOf<DevOptions>()
+  private val program by lazy {
+    val prompts = newPrompts(terminal)
+    PropelDev(ui.first, prompts, DevCommand(ui.first, prompts) { sessions += it })
+  }
 
   @Test
   fun `without arguments it lists the commands`() {
@@ -55,9 +61,9 @@ class PropelDevTest : RenderTestBase() {
   fun `dev runs the session, with and without flags`() {
     write("propel.toml", "[server]\ntype = \"paper@1.21.11\"\neula = true\n")
 
-    assertEquals(1, program.exitCode("dev"), "the session itself is milestone M3")
-    assertEquals(1, program.exitCode("dev", "--fresh-world", "--port", "25570"))
-    assertTrue(terminal.writes.any { it.contains("pending milestone M3") })
+    assertEquals(0, program.exitCode("dev"))
+    assertEquals(0, program.exitCode("dev", "--fresh-world", "--port", "25570"))
+    assertEquals(listOf(null, 25570), sessions.map { it.port })
   }
 
   @Test
@@ -65,7 +71,7 @@ class PropelDevTest : RenderTestBase() {
     assertEquals(1, program.exitCode("dev", "init"))
 
     assertTrue(terminal.writes.any { it.contains("No build.gradle.kts") })
-    assertFalse(terminal.writes.any { it.contains("M3") })
+    assertTrue(sessions.isEmpty())
   }
 
   @Test
@@ -73,7 +79,7 @@ class PropelDevTest : RenderTestBase() {
     assertEquals(0, program.exitCode("dev", "clean", "--all", "--force"))
 
     assertTrue(terminal.writes.any { it.contains("Nothing to clean") })
-    assertFalse(terminal.writes.any { it.contains("M3") })
+    assertTrue(sessions.isEmpty())
     assertFalse(terminal.writes.any { it.contains("propel dev --help") }, "nor the overview")
   }
 

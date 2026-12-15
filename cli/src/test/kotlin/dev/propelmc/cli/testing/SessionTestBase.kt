@@ -1,0 +1,237 @@
+package dev.propelmc.cli.testing
+
+import dev.propelmc.cli.commands.DevOptions
+import dev.propelmc.cli.config.PropelTomlReader
+import dev.propelmc.cli.config.RequestedMode
+import dev.propelmc.cli.gradle.ProjectMetadata
+import dev.propelmc.cli.propel.PropelClient
+import dev.propelmc.cli.server.EmbeddedJars
+import dev.propelmc.cli.session.PropelDevSession
+import dev.propelmc.cli.session.SessionLimits
+import dev.propelmc.cli.session.SessionServices
+import dev.propelmc.cli.ui.InteractivePrompts
+import dev.propelmc.cli.ui.RecordingTerminal
+import dev.propelmc.cli.ui.TerminalUI
+import java.io.File
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import org.jline.utils.NonBlockingReader
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.io.TempDir
+
+/**
+ * Runs whole sessions in a project of their own, against a [FakePropelHost] and a Gradle that has
+ * compiled whatever the test says. Everything in between is the real thing: the files, the watcher,
+ * the connections.
+ */
+internal abstract class SessionTestBase {
+
+  @TempDir lateinit var temp: File
+  protected val project: File by lazy { temp.canonicalFile }
+  protected val host = FakePropelHost()
+
+  /** Has every line that was drawn, also the ones that others took the place of. */
+  protected val screen = RecordingTerminal()
+  protected val ui = TerminalUI(screen)
+  protected lateinit var gradle: FakeGradleBridge
+  protected val shop by lazy {
+    ProjectMetadata(
+        jarPath = "build/libs/shop-1.0.jar",
+        paperApiVersion = "26.3",
+        mainClass = "com.example.shop.Shop",
+        pluginName = "Shop",
+        projectDir = project.path,
+        version = "1.0",
+        classesDirs = listOf(file("build/classes/java/main").path),
+    )
+  }
+  private val typed = LinkedBlockingQueue<Int>()
+  private val sessions = mutableListOf<Running>()
+
+  protected open val limits =
+      SessionLimits(
+          connectMs = 2_000,
+          readyMs = 2_000,
+          capacityMs = 0,
+          deployMs = 2_000,
+          saveMs = 2_000,
+          finalSaveMs = 1_000,
+          shutdownMs = 10_000,
+          watchMs = 50,
+      )
+
+  /** A session on its thread. */
+  protected class Running(val session: PropelDevSession) {
+    @Volatile
+    var failure: Throwable? = null
+      private set
+
+    val thread =
+        Thread(
+                {
+                  try {
+                    session.run()
+                  } catch (@Suppress("TooGenericExceptionCaught") e: Throwable) {
+                    failure = e
+                  }
+                },
+                "session-under-test",
+            )
+            .apply { start() }
+
+    fun stop() {
+      session.stop()
+      thread.join(5_000)
+      assertFalse(thread.isAlive, "the session ends")
+    }
+  }
+
+  @BeforeEach
+  fun setUpProject() {
+    write("propel.toml", RECIPE)
+    compile(body = 1)
+    write("src/main/java/Shop.java", "1")
+    gradle = FakeGradleBridge(project, ui, nextMetadata = shop)
+  }
+
+  @AfterEach
+  fun endSessions() {
+    host.buildGate.countDown()
+    sessions.forEach { it.stop() }
+    host.close()
+  }
+
+  // ── The project ─────────────────────────────────────────────────────
+
+  protected fun file(path: String) = File(project, path)
+
+  protected fun write(path: String, text: String): File =
+      file(path).apply {
+        parentFile.mkdirs()
+        writeText(text)
+      }
+
+  /** What a save does: Gradle has new output, and the watcher a changed file. */
+  protected fun save(body: Int, vararg methods: String) {
+    compile(body, *methods)
+    write("src/main/java/Shop.java", "$body ${methods.toList()}")
+  }
+
+  /** Makes Gradle's next output. Another [body] can be patched, another set of methods cannot. */
+  protected fun compile(body: Int, vararg methods: String) {
+    val all = listOf("tick") + methods
+    BytecodeFixtures.writeClassFile(
+        file("build/classes/java/main"),
+        shop.mainClass,
+        BytecodeFixtures.generateClass(
+            name = shop.mainClass.replace('.', '/'),
+            methods =
+                all.map {
+                  BytecodeFixtures.MethodSpec(it, body = BytecodeFixtures.bodyReturning(body))
+                },
+        ),
+    )
+  }
+
+  // ── The server ──────────────────────────────────────────────────────
+
+  /** Does something on the server that runs now, as somebody in the game or the plugin would. */
+  protected fun serverWith(path: String, text: String) =
+      checkNotNull(host.live?.companion).change(path, text)
+
+  protected fun serverHas(): Map<String, String> = checkNotNull(host.live?.companion).contents()
+
+  // ── The session ─────────────────────────────────────────────────────
+
+  protected fun begin(
+      mode: RequestedMode = RequestedMode.AUTO,
+      freshWorld: Boolean = false,
+      instant: Boolean = true,
+      port: Int? = null,
+      propel: () -> PropelClient = host::client,
+  ): Running {
+    val options =
+        DevOptions(
+            projectDir = project,
+            recipe = PropelTomlReader.readProject(project),
+            mode = mode,
+            freshWorld = freshWorld,
+            instant = instant,
+            port = port,
+            debounceMs = 0,
+        )
+    val jars = EmbeddedJars(EmbeddedJars.load().companion, ByteArray(1))
+    val services = SessionServices(gradle, { propel() }, jars, limits)
+    val prompts = InteractivePrompts(RecordingTerminal(scriptedReader = Keyboard()))
+    return Running(PropelDevSession(options, ui, prompts, services)).also { sessions += it }
+  }
+
+  /** Starts a session and waits until it watches. */
+  protected fun beginAndWatch(
+      mode: RequestedMode = RequestedMode.AUTO,
+      freshWorld: Boolean = false,
+      instant: Boolean = true,
+      port: Int? = null,
+  ): Running = round(WATCHING) { begin(mode, freshWorld, instant, port) }
+
+  protected fun press(key: Char) {
+    typed += key.code
+    typed += '\n'.code
+  }
+
+  /** Does something and waits until the session is done with it, and [ends] as it should. */
+  protected fun <T> round(ends: String, act: () -> T): T {
+    val before = screen.writes.size
+    val result = act()
+    awaiting("a round that ends with \"$ends\"") {
+      screen.writes.drop(before).any { WATCHING in it || WAITING in it }
+    }
+    val last = screen.writes.drop(before).first { WATCHING in it || WAITING in it }
+    assertTrue(ends in last, "ended with \"$last\":\n${screen.raw}")
+    return result
+  }
+
+  /** Forgets the events so far, does something, and returns the events of the round it starts. */
+  protected fun eventsOf(ends: String = WATCHING, act: () -> Unit): List<String> {
+    host.events.clear()
+    round(ends, act)
+    return host.events.toList()
+  }
+
+  protected fun awaiting(what: String, condition: () -> Boolean) {
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+    while (!condition()) {
+      check(System.nanoTime() < deadline) { "no $what:\n${host.events}\n${screen.raw}" }
+      Thread.sleep(5)
+    }
+  }
+
+  protected fun assertSaid(text: String) =
+      assertTrue(screen.writes.any { text in it }, "\"$text\" is not in:\n${screen.raw}")
+
+  protected fun assertNotSaid(text: String) =
+      assertFalse(screen.writes.any { text in it }, "\"$text\" is in:\n${screen.raw}")
+
+  /** Blocks as a terminal does, and never ends. */
+  private inner class Keyboard : NonBlockingReader() {
+    override fun read(timeout: Long, isPeek: Boolean): Int =
+        typed.poll(timeout, TimeUnit.MILLISECONDS) ?: READ_EXPIRED
+
+    override fun readBuffered(b: CharArray?, off: Int, len: Int, timeout: Long): Int =
+        throw UnsupportedOperationException("a session reads one key at a time")
+
+    override fun close() {
+      // Nothing to let go of.
+    }
+  }
+
+  protected companion object {
+    const val WATCHING = "Watching for changes"
+    const val WAITING = "Waiting for changes"
+
+    const val RECIPE = "[server]\ntype = \"paper@26.3\"\neula = true\n"
+  }
+}

@@ -157,6 +157,8 @@ class PropelPlugin : Plugin<Project> {
             // Lenient: a dependency that does not resolve is the compile's error to report.
             .map { classpath -> classpath.incoming.artifactView { it.lenient(true) }.files }
     )
+    // The session sends these files to the server, so a sibling project's jar has to be there.
+    task.dependsOn(task.runtimeClasspath)
   }
 
   /**

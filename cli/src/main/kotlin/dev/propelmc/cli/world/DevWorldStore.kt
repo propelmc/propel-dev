@@ -26,17 +26,19 @@ internal data class SyncScope(val world: String, val plugin: String)
 internal data class AppliedDelta(val changed: Int, val deleted: Int, val bytes: Long)
 
 /**
- * A project's persistent state, between its servers: `.propel/dev-world/` with the world, its
- * players and the plugin's data, and `.propel/ops.json`.
+ * A project's persistent state, between its servers: `.propel/dev-world/` with the world, the
+ * nether and the end that go with it, its players and the plugin's data, and `.propel/ops.json`.
  *
  * ```
  * .propel/ops.json
  * .propel/dev-world/<world>/
+ * .propel/dev-world/@nether/
+ * .propel/dev-world/@the_end/
  * .propel/dev-world/@players/{data,stats,advancements}/
  * .propel/dev-world/@plugins/<plugin>/
  * ```
  *
- * No world can be called `@players`: Minecraft allows no `@` in a world's key.
+ * No world can be called `@players` or the like: Minecraft allows no `@` in a world's key.
  *
  * A delta is applied as a whole or not at all. It is unpacked and checked beside the state, and a
  * marker written last says that it is complete. Whoever opens the store next finishes one that has
@@ -100,6 +102,8 @@ internal class DevWorldStore(private val stateDir: Path) {
   private fun directories(scope: SyncScope): Map<String, Path> =
       mapOf(
           SyncPaths.WORLD to worldDir(scope.world),
+          SyncPaths.NETHER to root.resolve("@nether"),
+          SyncPaths.THE_END to root.resolve("@the_end"),
           SyncPaths.PLAYERS to root.resolve("@players"),
           "${SyncPaths.PLUGINS}/${scope.plugin}" to root.resolve("@plugins").resolve(scope.plugin),
       )

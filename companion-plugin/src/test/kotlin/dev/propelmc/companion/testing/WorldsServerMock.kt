@@ -28,11 +28,22 @@ internal class WorldsServerMock(val root: File, private val modern: Boolean = fa
     return FolderWorld(WorldCreator(name), folder).also(::addWorld)
   }
 
+  /** Adds the nether and the end of the default world, as a server that allows them starts with. */
+  fun addOtherDimensions() {
+    for (creator in
+        listOf(
+            WorldCreator("${VOID}_nether").environment(World.Environment.NETHER),
+            WorldCreator("${VOID}_the_end").environment(World.Environment.THE_END),
+        )) checkNotNull(createWorld(creator))
+  }
+
   override fun createWorld(creator: WorldCreator): World? {
     if (refusesWorlds) return null
     val legacy = File(root, creator.name())
+    // The default world's own two go by the names that Minecraft has for them.
+    val key = creator.name().lowercase().replace("${VOID}_nether", "the_nether")
     val folder =
-        if (modern) File(root, "$VOID/dimensions/minecraft/${creator.name().lowercase()}")
+        if (modern) File(root, "$VOID/dimensions/minecraft/${key.removePrefix("${VOID}_")}")
         else legacy
     if (modern && File(legacy, "level.dat").isFile) {
       folder.parentFile.mkdirs()

@@ -1,6 +1,7 @@
 package dev.propelmc.cli.watch
 
 import dev.propelmc.cli.config.FileCopy
+import dev.propelmc.cli.config.PluginSource
 import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.ServerSource
 import dev.propelmc.cli.config.ServerSpec
@@ -8,6 +9,7 @@ import java.io.File
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 
 class WatchRootsTest {
 
@@ -39,6 +41,36 @@ class WatchRootsTest {
                 ),
         )
     assertEquals(listOf("server/config.yml", "server/data"), roots(recipe) - roots(null).toSet())
+  }
+
+  @Test
+  fun `the jars are watched, and those in a directory by name`(@TempDir directory: File) {
+    for (path in listOf("plugins/A.jar", "plugins/B.jar", "plugins/notes.txt")) {
+      File(directory, path).apply { parentFile.mkdirs() }.writeText("x")
+    }
+    val recipe =
+        PropelToml(
+            server.copy(source = ServerSource.Jar("server/paper.jar")),
+            plugins =
+                listOf(
+                    PluginSource.Path("plugins"),
+                    PluginSource.Path("libs/C.jar"),
+                    PluginSource.Modrinth("luckperms", "5.5.71"),
+                ),
+        )
+    assertEquals(
+        setOf(
+            "propel.toml",
+            "propel.lock",
+            "plugins/A.jar",
+            "plugins/B.jar",
+            "libs/C.jar",
+            "server/paper.jar",
+        ),
+        WatchRoots.ofServer(directory, recipe)
+            .map { it.relativeTo(directory).invariantSeparatorsPath }
+            .toSet(),
+    )
   }
 
   @Test

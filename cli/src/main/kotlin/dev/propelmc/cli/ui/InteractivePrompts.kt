@@ -99,6 +99,18 @@ class InteractivePrompts(private val terminal: Terminal) {
     }
   }
 
+  /**
+   * Stops the terminal from showing what is typed, until the result is closed. Lines still end with
+   * Enter, and Ctrl-C still ends the program.
+   */
+  fun hideTyping(): AutoCloseable = terminal.disableEcho()
+
+  /**
+   * The next character typed outside of any prompt, [NonBlockingReader.READ_EXPIRED] when none came
+   * within [timeoutMs], or [NonBlockingReader.EOF].
+   */
+  fun readTyped(timeoutMs: Long): Int = terminal.reader().read(timeoutMs)
+
   /** Throws [PromptCancelledException]. Collapses the per-keystroke cancellation sites. */
   private fun cancelPrompt(): Nothing = throw PromptCancelledException()
 

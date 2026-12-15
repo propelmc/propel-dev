@@ -20,8 +20,11 @@ import dev.propelmc.cli.ui.TerminalUI
  * The `propel-dev` program. Users reach it through `propel`, which passes `propel dev …` and
  * `propel create …` on to it, so that is how its output names the commands.
  */
-internal class PropelDev(private val ui: TerminalUI, prompts: InteractivePrompts) :
-    CliktCommand(name = "propel-dev") {
+internal class PropelDev(
+    private val ui: TerminalUI,
+    prompts: InteractivePrompts,
+    dev: DevCommand = DevCommand(ui, prompts),
+) : CliktCommand(name = "propel-dev") {
   override val invokeWithoutSubcommand = true
 
   init {
@@ -42,7 +45,7 @@ internal class PropelDev(private val ui: TerminalUI, prompts: InteractivePrompts
     }
     versionOption(Versions.propelDev(), message = { "propel-dev $it" })
     completionOption()
-    subcommands(DevCommand(ui, prompts), CreateCommand(ui, prompts))
+    subcommands(dev, CreateCommand(ui, prompts))
   }
 
   override fun help(context: Context) = "Live development of Minecraft plugins, on Propel"

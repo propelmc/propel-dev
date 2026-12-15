@@ -151,10 +151,26 @@ internal class PropelClient(
     }
   }
 
+  /** A server that lives, or null when there is none of that id any more. */
+  fun getInstance(id: String): Instance? =
+      exchange(request("GET", instance(id))) { response ->
+        when {
+          response.status == HTTP_NOT_FOUND -> null
+          response.isSuccess -> read<Instance>(response.body.readBytes().decodeToString())
+          else -> throw errorFrom(response)
+        }
+      }
+
   /** Stops a server. One that is gone already is fine. */
   fun killInstance(id: String) {
     call("DELETE", "${instance(id)}?ignore_missing=true")
   }
+
+  /** Removes a snapshot that no server runs from any more. One that is gone already is fine. */
+  fun removeSnapshot(id: String) =
+      exchange(request("DELETE", "/v1/snapshots/${encode(id)}")) { response ->
+        if (!response.isSuccess && response.status != HTTP_NOT_FOUND) throw errorFrom(response)
+      }
 
   /** Replaces what the server's metadata service answers. Returns the new version. */
   fun setMetadata(id: String, metadata: JsonElement): Long {

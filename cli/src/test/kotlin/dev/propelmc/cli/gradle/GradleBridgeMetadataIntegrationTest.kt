@@ -3,6 +3,8 @@ package dev.propelmc.cli.gradle
 import dev.propelmc.cli.ui.RecordingTerminal
 import dev.propelmc.cli.ui.TerminalUI
 import java.io.File
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
@@ -135,5 +137,38 @@ class GradleBridgeMetadataIntegrationTest {
     } finally {
       bridge.close()
     }
+  }
+
+  /** As Ctrl-C does it: without a cancel, the session would wait for the build to finish. */
+  @Test
+  fun `a build that is cancelled ends, and is no error`() {
+    File(tempDir, "settings.gradle.kts").writeText("rootProject.name = \"scratch\"\n")
+    File(tempDir, "build.gradle.kts")
+        .writeText(
+            """
+            plugins { java }
+            tasks.register("propelMetadata") {
+              doLast {
+                file("started").writeText("")
+                Thread.sleep(120_000)
+              }
+            }
+            """
+                .trimIndent()
+        )
+    val terminal = RecordingTerminal()
+    GradleBridge(tempDir, TerminalUI(terminal)).use { bridge ->
+      bridge.cancel() // Without a build it does nothing.
+      val result = CompletableFuture.supplyAsync { bridge.metadata() }
+      while (!File(tempDir, "started").exists()) {
+        check(!result.isDone) { "${result.get()}: ${terminal.raw}" }
+        Thread.sleep(50)
+      }
+
+      bridge.cancel()
+
+      assertEquals(MetadataResult.TaskFailed, result.get(60, TimeUnit.SECONDS))
+    }
+    assertEquals(emptyList<String>(), terminal.writes)
   }
 }

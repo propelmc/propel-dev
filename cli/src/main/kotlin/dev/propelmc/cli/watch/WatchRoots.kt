@@ -1,6 +1,10 @@
 package dev.propelmc.cli.watch
 
+import dev.propelmc.cli.config.PluginSource
+import dev.propelmc.cli.config.ProjectJars
 import dev.propelmc.cli.config.PropelToml
+import dev.propelmc.cli.config.ServerSource
+import dev.propelmc.cli.server.BaseSnapshotPreparer
 import java.io.File
 
 /** What a dev session watches in a project: everything a save can change the server through. */
@@ -17,16 +21,33 @@ internal object WatchRoots {
       )
 
   /**
-   * The sources, the build files, `propel.toml`, and the files [recipe] copies into the server.
-   * Files that do not exist are listed too: creating one is a change.
+   * The sources, the build files, and what the server is made from ([ofServer]). Files that do not
+   * exist are listed too: creating one is a change.
    */
-  fun of(projectDir: File, recipe: PropelToml?): List<File> {
+  fun of(projectDir: File, recipe: PropelToml?): List<File> =
+      ((listOf("src") + BUILD_FILES).map { File(projectDir, it).normalize() } +
+              ofServer(projectDir, recipe))
+          .distinct()
+
+  /**
+   * What a change needs a new base snapshot for: `propel.toml`, `propel.lock`, and every file that
+   * [recipe] brings into the server. A directory of plugins is listed with the jars in it, since
+   * [FileWatcher] passes over any jar that it is not given by name.
+   */
+  fun ofServer(projectDir: File, recipe: PropelToml?): List<File> {
+    val jars = ProjectJars(projectDir)
+    val plugins =
+        (recipe?.plugins.orEmpty() + recipe?.mods.orEmpty())
+            .filterIsInstance<PluginSource.Path>()
+            .flatMap { jars.inDirectory(it.path) ?: listOf(it.path) }
     val paths =
-        listOf("src") +
-            BUILD_FILES +
-            PropelToml.FILE_NAME +
+        listOf(PropelToml.FILE_NAME, BaseSnapshotPreparer.LOCK_FILE) +
             recipe?.files.orEmpty().map { it.src } +
-            listOfNotNull(recipe?.server?.forwardingSecretFile)
+            plugins +
+            listOfNotNull(
+                (recipe?.server?.source as? ServerSource.Jar)?.path,
+                recipe?.server?.forwardingSecretFile,
+            )
     return paths.map { File(projectDir, it).normalize() }.distinct()
   }
 }

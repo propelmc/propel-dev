@@ -86,6 +86,23 @@ class DevWorldStoreTest {
   }
 
   @Test
+  fun `the nether and the end go with the world`() {
+    apply(mapOf("nether/region/r.0.0.mca" to "a portal", "the_end/region/r.0.0.mca" to "a city"))
+
+    assertEquals(
+        mapOf(
+            "dev-world/@nether/region/r.0.0.mca" to "a portal",
+            "dev-world/@the_end/region/r.0.0.mca" to "a city",
+        ),
+        tree(),
+    )
+    assertEquals(
+        setOf("nether/region/r.0.0.mca", "the_end/region/r.0.0.mca"),
+        store().files(scope).keys,
+    )
+  }
+
+  @Test
   fun `a project without state has none`() {
     assertTrue(store().files(scope).isEmpty())
     assertTrue(tree().isEmpty(), "reading creates nothing")

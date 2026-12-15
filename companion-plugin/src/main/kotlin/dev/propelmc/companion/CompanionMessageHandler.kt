@@ -166,6 +166,7 @@ class CompanionMessageHandler(
 
   fun handleLoadRequest(request: HostLoadRequest) {
     ipc.sendLoadProgress(request.requestId, STAGE_LOADING)
+    if (request.isOfServer) return answer(request, whatBecameOf(request.pluginName))
     val host = resolveHost(request) ?: return
 
     if (!agentWarningLogged && AgentAccess.instrumentation() == null) {
@@ -175,7 +176,25 @@ class CompanionMessageHandler(
     }
     agentWarningLogged = true
 
-    val result = host.handleRequest(request)
+    answer(request, host.handleRequest(request))
+  }
+
+  /** The server has tried to load this one itself, and only its log says when that failed. */
+  private fun whatBecameOf(pluginName: String): HostLoadResult {
+    val loaded = plugin.server.pluginManager.getPlugin(pluginName)
+    return when {
+      loaded == null ->
+          HostLoadResult.Failed("the server did not load '$pluginName'; see its log", 0)
+      !loaded.isEnabled ->
+          HostLoadResult.Failed(
+              "'$pluginName' did not enable; see the server log for its exception",
+              0,
+          )
+      else -> HostLoadResult.Ok(pluginName, 0)
+    }
+  }
+
+  private fun answer(request: HostLoadRequest, result: HostLoadResult) {
     ipc.sendReport(reportFor(request, result))
     when (result) {
       is HostLoadResult.Ok ->
@@ -333,11 +352,11 @@ class CompanionMessageHandler(
    * The live plugin named [pluginName]: the one the host loaded, or in native mode the one Paper
    * loaded itself.
    *
-   * Null whenever that plugin isn't running here: a request naming someone else, or a native plugin
-   * that is loaded but disabled (its classes may be resident, but patching a plugin the server has
-   * shut down is never what the CLI vouched for). Answering with the wrong loader would push the
-   * honest "not loaded" refusal down into the swapper, which can only report it as the misleading
-   * "no load record".
+   * Null whenever that plugin isn't running here: a request naming someone else, or a plugin that
+   * is loaded but disabled (its classes may be resident, but patching a plugin the server has shut
+   * down is never what the CLI vouched for). Answering with the wrong loader would push the honest
+   * "not loaded" refusal down into the swapper, which can only report it as the misleading "no load
+   * record".
    *
    * The host applies no define-time rewrite of its own, so a hosted plugin may always use the
    * source-bytes fallback. A native plugin may only when it declares an `api-version`: without one
@@ -346,7 +365,7 @@ class CompanionMessageHandler(
   private fun resolveInstantTarget(pluginName: String): InstantTarget? {
     val hosted = host?.current()
     if (hosted != null) {
-      return if (hosted.name == pluginName) {
+      return if (hosted.name == pluginName && hosted.isEnabled) {
         InstantTarget(hosted.javaClass.classLoader, sourceFallbackAllowed = true)
       } else null
     }

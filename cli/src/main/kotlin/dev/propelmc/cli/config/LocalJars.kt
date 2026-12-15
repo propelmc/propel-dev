@@ -1,5 +1,6 @@
 package dev.propelmc.cli.config
 
+import dev.propelmc.cli.gradle.ProjectMetadata
 import java.io.File
 import java.io.IOException
 import java.util.zip.ZipFile
@@ -12,6 +13,14 @@ interface LocalJars {
   /** The plugin's name in the `plugin.yml` or `paper-plugin.yml` of the jar [path], if any. */
   fun pluginName(path: String): String?
 }
+
+/**
+ * Whether [jar] is the project's own plugin: by path, or by name, as an earlier version's jar is
+ * the same plugin under another path.
+ */
+internal fun LocalJars.isOwnPlugin(jar: String, metadata: ProjectMetadata): Boolean =
+    RecipePaths.normalize(jar) == RecipePaths.normalize(metadata.jarPath) ||
+        pluginName(jar) == metadata.pluginName
 
 /** [LocalJars] over the project's own files. */
 class ProjectJars(private val projectDir: File) : LocalJars {

@@ -34,6 +34,21 @@ class InteractivePromptsTest {
 
   // FakeReader lives in its own file (FakeReader.kt) — shared with InteractivePromptsRenderTest.
 
+  // ── Outside of any prompt ───────────────────────────────────────────
+
+  @Test
+  fun `typing is hidden until the handle is closed, and can be read`() {
+    val terminal = RecordingTerminal(scriptedReader = FakeReader(listOf('s'.code)))
+    val session = InteractivePrompts(terminal)
+
+    session.hideTyping().use {
+      assertEquals(false, terminal.echoes)
+      assertEquals('s'.code, session.readTyped(10))
+    }
+
+    assertEquals(true, terminal.echoes)
+  }
+
   // ── Plain ASCII input + Enter ──────────────────────────────────────
 
   @Test

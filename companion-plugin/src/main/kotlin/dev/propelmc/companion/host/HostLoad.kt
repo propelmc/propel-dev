@@ -13,7 +13,11 @@ data class HostLoadRequest(
     val classesDirs: List<String> = emptyList(),
     val resourcesDir: String = "",
     val runtimeClasspath: List<String> = emptyList(),
-)
+) {
+  /** Nothing is to be loaded: the plugin is one that the server loads itself, as it starts. */
+  val isOfServer: Boolean
+    get() = jarPath.isEmpty()
+}
 
 /** Terminal load outcome. Mirror of the CLI's `LoadStatus`; serialized as the lowercase value. */
 enum class HostLoadStatus {

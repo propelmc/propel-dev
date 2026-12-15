@@ -10,9 +10,10 @@ internal fun newRequestId(): String = UUID.randomUUID().toString()
  * Asks the companion to load the plugin (`load`). A server loads one build in its life: the next
  * one goes into a fresh server. Every path is a path inside the guest.
  *
- * With [classesDirs] the build directories are loaded, otherwise the jar. Mirror of the companion's
- * `HostLoadRequest`; the modules share no code, so a change lands on both sides and bumps
- * [CompanionWire.PROTOCOL_VERSION].
+ * With [classesDirs] the build directories are loaded, otherwise the jar. Without a [jarPath]
+ * nothing is: the server has the plugin already ([ofServer]), and the answer is whether it runs.
+ * Mirror of the companion's `HostLoadRequest`; the modules share no code, so a change lands on both
+ * sides and bumps [CompanionWire.PROTOCOL_VERSION].
  */
 internal data class LoadRequest(
     val requestId: String,
@@ -21,7 +22,13 @@ internal data class LoadRequest(
     val classesDirs: List<String> = emptyList(),
     val resourcesDir: String = "",
     val runtimeClasspath: List<String> = emptyList(),
-)
+) {
+  companion object {
+    /** Asks after a plugin that the server loads itself, as it starts. */
+    fun ofServer(pluginName: String) =
+        LoadRequest(requestId = newRequestId(), jarPath = "", pluginName = pluginName)
+  }
+}
 
 /** Terminal load outcome. A value this CLI does not know decodes to null, which is a failure. */
 internal enum class LoadStatus {

@@ -5,6 +5,7 @@ import dev.propelmc.cli.gradle.MetadataResult
 import dev.propelmc.cli.gradle.ProjectMetadata
 import dev.propelmc.cli.ui.TerminalUI
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Test fake [GradleBridge] that records every invocation and returns scripted results without
@@ -41,15 +42,20 @@ class FakeGradleBridge(
   var nextMetadataFastResult: MetadataResult? = null
 
   /** Ordered log of every method call, e.g. `["build", "metadata", "close"]`. */
-  val calls: MutableList<String> = mutableListOf()
+  val calls: MutableList<String> = CopyOnWriteArrayList()
+
+  /** Runs before every answer, as slow or as deaf to interrupts as a build is. */
+  var duringBuild: () -> Unit = {}
 
   override fun build(): Boolean {
     calls += "build"
+    duringBuild()
     return nextBuildResult
   }
 
   override fun compileOnly(): Boolean {
     calls += "compileOnly"
+    duringBuild()
     return nextBuildResult
   }
 
@@ -70,6 +76,10 @@ class FakeGradleBridge(
 
   private fun deriveResult(meta: ProjectMetadata?): MetadataResult =
       meta?.let { MetadataResult.Success(it) } ?: MetadataResult.PluginNotApplied
+
+  override fun cancel() {
+    calls += "cancel"
+  }
 
   override fun doClose() {
     calls += "close"

@@ -32,6 +32,10 @@ internal class FakeCompanionSocket(
     private val serverReadyOnWelcome: Boolean = false,
     /** The redefine capability the welcome advertises; null omits the field entirely. */
     private val capability: String? = "body-only",
+    /** Hears every message after the hello, on the connection's thread. */
+    private val onMessage: FakeCompanionSocket.(line: String, payload: ByteArray) -> Unit =
+        { _, _ ->
+        },
 ) : AutoCloseable {
   private val gson = Gson()
   private val serverSocket = ServerSocket()
@@ -103,6 +107,7 @@ internal class FakeCompanionSocket(
       val frame = reader.read() ?: break
       if (frame.payload.isNotEmpty()) payloads += frame.payload
       received += frame.line
+      onMessage(frame.line, frame.payload)
     }
   }
 

@@ -95,6 +95,21 @@ class StateSyncTest {
   }
 
   @Test
+  fun `what the recipe copies takes the place of what the last server left`() {
+    write("dev-world/@plugins/Shop/config.yml", "from the last server")
+    write("dev-world/@plugins/Shop/data.yml", "data")
+    val config = "plugins/Shop/config.yml"
+    val declared = mapOf(config to write("dev/config.yml", "from the project"))
+
+    answering({ sync.push(scope, declared = declared) }, pushOk, after = 3)
+
+    assertEquals(
+        mapOf(config to "from the project", "plugins/Shop/data.yml" to "data"),
+        pushed(),
+    )
+  }
+
+  @Test
   fun `a push can be for the build alone`() {
     write("dev-world/dev/level.dat", "level")
     val jar = write("build/shop.jar", "jar")

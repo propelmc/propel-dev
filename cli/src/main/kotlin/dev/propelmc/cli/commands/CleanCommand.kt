@@ -5,6 +5,7 @@ import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
+import dev.propelmc.cli.session.DevState
 import dev.propelmc.cli.ui.InteractivePrompts
 import dev.propelmc.cli.ui.TerminalUI
 import dev.propelmc.cli.util.Platform
@@ -105,7 +106,7 @@ internal class CleanCommand(
     /** A project's local, uncommitted state. */
     const val STATE_DIR = ".propel"
 
-    /** The dev world, and the digest of the seed it started from. */
-    private val WORLD_STATE = setOf("dev-world", "seed-world.sha256")
+    /** The dev worlds of both modes, and the digest of the seed each started from. */
+    private val WORLD_STATE = setOf("dev-world", "seed-world.sha256", DevState.NATIVE_DIR)
   }
 }

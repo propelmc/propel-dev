@@ -1,0 +1,174 @@
+package dev.propelmc.cli.testing
+
+import com.google.gson.Gson
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import dev.propelmc.cli.ipc.Chunks
+import dev.propelmc.cli.ipc.CompanionWire
+import dev.propelmc.cli.ipc.PullDeltaRequest
+import dev.propelmc.cli.sync.BundleReader
+import dev.propelmc.cli.sync.BundleWriter
+import dev.propelmc.cli.sync.stampOf
+import java.io.ByteArrayOutputStream
+import java.io.OutputStream
+import java.util.TreeMap
+
+/**
+ * A server's inside, as far as a session can tell: it takes files, loads the world and the plugin,
+ * patches classes and gives its files back. [files] is everything it holds, by logical path.
+ */
+internal class FakeCompanion(
+    token: String,
+    private val events: MutableList<String>,
+    private val behavior: Behavior,
+) : AutoCloseable {
+
+  /** A problem is what the companion answers with. */
+  class Behavior(
+      val loadProblem: String? = null,
+      val worldProblem: String? = null,
+      val swapProblem: String? = null,
+      val pushProblem: String? = null,
+      val pullProblem: String? = null,
+      /** The message type that ends the server, or that it leaves without an answer. */
+      val diesOn: String? = null,
+      val ignores: String? = null,
+      val capability: String? = "body-only",
+      val protocolVersion: Int = CompanionWire.PROTOCOL_VERSION,
+      val neverReady: Boolean = false,
+      val answersHello: Boolean = true,
+      val skipped: List<String> = emptyList(),
+      val hidesGamePort: Boolean = false,
+      val hidesCompanionPort: Boolean = false,
+  )
+
+  val files = TreeMap<String, String>()
+  private val gson = Gson()
+  private val pushedRoots = mutableSetOf<String>()
+  private var incoming = ByteArrayOutputStream()
+
+  private val socket =
+      FakeCompanionSocket(
+              token,
+              behavior.protocolVersion,
+              answerHello = behavior.answersHello,
+              serverReadyOnWelcome = !behavior.neverReady,
+              capability = behavior.capability,
+              onMessage = ::answer,
+          )
+          .start()
+
+  val port: Int? = socket.endpoint?.port?.takeUnless { behavior.hidesCompanionPort }
+
+  /** What somebody does in the game, or the plugin with its files. */
+  fun change(path: String, text: String) {
+    synchronized(files) { files[path] = text }
+  }
+
+  fun contents(): Map<String, String> = synchronized(files) { TreeMap(files) }
+
+  fun dropConnection() = socket.dropConnection()
+
+  override fun close() = socket.close()
+
+  private fun answer(out: FakeCompanionSocket, line: String, payload: ByteArray) {
+    val message = JsonParser.parseString(line).asJsonObject
+    val type = message.get("type").asString
+    if (type == Chunks.TYPE) return receive(out, message, payload)
+    events += describe(type, message)
+    when (type) {
+      behavior.diesOn -> return close()
+      behavior.ignores -> return
+    }
+    val id = message.get("requestId")?.asString.orEmpty()
+    when (type) {
+      "worldRefresh" -> {
+        if (behavior.worldProblem == null && contents().none { it.key.startsWith("world/") }) {
+          change("world/level.dat", "generated")
+        }
+        out.reply("worldReport", id, behavior.worldProblem)
+      }
+      "load" -> {
+        if (behavior.loadProblem == null) {
+          val config = "plugins/${message.get("pluginName").asString}/config.yml"
+          synchronized(files) { files.putIfAbsent(config, "default") }
+        }
+        out.reply("report", id, behavior.loadProblem)
+      }
+      "instantSwap" -> swap(out, message, id)
+      "pullDelta" -> give(out, gson.fromJson(message, PullDeltaRequest::class.java))
+    }
+  }
+
+  private fun describe(type: String, message: JsonObject): String =
+      when (type) {
+        "status" -> "status ${message.get("state").asString}"
+        "load" -> if (message.get("jarPath").asString.isEmpty()) "check" else "load"
+        "worldRefresh" -> if (message.has("generation")) "generate" else "refresh"
+        else -> type
+      }
+
+  private fun FakeCompanionSocket.reply(
+      type: String,
+      id: String,
+      problem: String?,
+      more: JsonObject.() -> Unit = {},
+  ) {
+    val reply = JsonObject()
+    reply.addProperty("type", type)
+    reply.addProperty("requestId", id)
+    reply.addProperty("status", if (problem == null) "ok" else "failed")
+    problem?.let { reply.addProperty("message", it) }
+    reply.more()
+    send(reply.toString())
+  }
+
+  private fun swap(out: FakeCompanionSocket, message: JsonObject, id: String) {
+    val classes = message.getAsJsonArray("classes").map { it.asJsonObject.get("name") }
+    out.reply("instantReport", id, behavior.swapProblem) {
+      behavior.swapProblem?.let { addProperty("reason", it) }
+      addProperty("patched", classes.size)
+      add("appliedClasses", gson.toJsonTree(classes))
+    }
+  }
+
+  private fun receive(out: FakeCompanionSocket, chunk: JsonObject, payload: ByteArray) {
+    incoming.write(payload)
+    if (chunk.get("last")?.asBoolean != true) return
+    val received = TreeMap<String, ByteArrayOutputStream>()
+    val target =
+        object : BundleReader.Target {
+          override fun open(path: String): OutputStream =
+              ByteArrayOutputStream().also { received[path] = it }
+
+          override fun deleted(path: String) = error("a push deletes nothing")
+        }
+    BundleReader(incoming.toByteArray().inputStream()).read(target)
+    incoming = ByteArrayOutputStream()
+    for ((path, content) in received) change(path, content.toString())
+    pushedRoots += received.keys.map { it.substringBefore('/') }
+    if (behavior.ignores != "pushFiles") {
+      out.reply("filesPushed", chunk.get("requestId").asString, behavior.pushProblem)
+    }
+  }
+
+  /** As the real one: only what it got can be missing, and the build is not given back. */
+  private fun give(out: FakeCompanionSocket, request: PullDeltaRequest) {
+    out.reply("filesDelta", request.requestId, behavior.pullProblem) {
+      add("skipped", gson.toJsonTree(behavior.skipped))
+    }
+    if (behavior.pullProblem != null) return
+    val mine = contents().filterKeys { !it.startsWith("build/") }
+    val bytes = ByteArrayOutputStream()
+    val bundle = BundleWriter(bytes)
+    for ((path, text) in mine) {
+      if (stampOf(text.byteInputStream()) == request.manifest[path]) continue
+      bundle.file(path, text.byteInputStream())
+    }
+    for (path in request.manifest.keys - mine.keys) {
+      if (path.substringBefore('/') in pushedRoots) bundle.deleted(path)
+    }
+    bundle.finish()
+    out.send(Chunks.encode(request.requestId, bytes.size(), last = true), bytes.toByteArray())
+  }
+}

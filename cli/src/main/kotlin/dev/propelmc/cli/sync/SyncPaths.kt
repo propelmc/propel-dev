@@ -15,6 +15,10 @@ internal object SyncPaths {
   /** The dev world's directory. */
   const val WORLD = "world"
 
+  /** The server's nether and end, which its portals lead to. Only once somebody has been there. */
+  const val NETHER = "nether"
+  const val THE_END = "the_end"
+
   /** `data`, `stats` and `advancements`: one file each per player. */
   const val PLAYERS = "players"
 

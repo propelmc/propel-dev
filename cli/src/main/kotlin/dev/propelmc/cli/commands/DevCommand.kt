@@ -16,8 +16,15 @@ import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.PropelTomlException
 import dev.propelmc.cli.config.PropelTomlReader
 import dev.propelmc.cli.config.RequestedMode
+import dev.propelmc.cli.gradle.GradleBridge
 import dev.propelmc.cli.gradle.PaperVersionDetector
+import dev.propelmc.cli.session.EulaRecord
+import dev.propelmc.cli.session.PropelDevSession
+import dev.propelmc.cli.session.SessionFailedException
+import dev.propelmc.cli.session.SessionServices
+import dev.propelmc.cli.ui.EXIT_CANCELLED
 import dev.propelmc.cli.ui.InteractivePrompts
+import dev.propelmc.cli.ui.PromptCancelledException
 import dev.propelmc.cli.ui.TerminalUI
 import dev.propelmc.cli.watch.FileWatcher
 import java.io.File
@@ -36,12 +43,12 @@ internal data class DevOptions(
 
 /**
  * `propel dev`: the dev session, and the parent of `dev init` and `dev clean`. Reads and checks
- * everything the session needs, then hands over to [startSession].
+ * everything the session needs, then hands over to [startSession], which returns when it is over.
  */
 internal class DevCommand(
     private val ui: TerminalUI,
-    prompts: InteractivePrompts,
-    private val startSession: (DevOptions) -> Unit = { sessionPending(ui) },
+    private val prompts: InteractivePrompts,
+    private val startSession: (DevOptions) -> Unit = { runSession(it, ui, prompts) },
 ) : CliktCommand(name = "dev") {
   override val invokeWithoutSubcommand = true
 
@@ -75,10 +82,12 @@ internal class DevCommand(
     try {
       ui.header(Versions.propelDev())
       val projectDir = File(System.getProperty("user.dir"))
+      val recipe = readRecipe(projectDir)
+      if (recipe == null) requireEula(projectDir)
       val options =
           DevOptions(
               projectDir = projectDir,
-              recipe = readRecipe(projectDir),
+              recipe = recipe,
               mode = mode,
               freshWorld = freshWorld,
               instant = !noInstant,
@@ -113,6 +122,27 @@ internal class DevCommand(
     return recipe
   }
 
+  /** Without a `propel.toml` to say so, this asks once and remembers the answer if it is yes. */
+  private fun requireEula(projectDir: File) {
+    if (EulaRecord.isAccepted(projectDir)) return
+    val accepted =
+        try {
+          prompts.askForEula()
+        } catch (_: PromptCancelledException) {
+          ui.cancelled()
+          throw ProgramResult(EXIT_CANCELLED)
+        }
+    if (!accepted) {
+      ui.block {
+        error("The Minecraft EULA is not accepted")
+        status("No server starts without it. To accept it, run this again in a terminal, or run")
+        status("'propel dev init' and set eula = true in propel.toml ($EULA_URL)")
+      }
+      throw ProgramResult(1)
+    }
+    EulaRecord.accept(projectDir)
+  }
+
   private fun describe(options: DevOptions) {
     ui.block {
       val recipe = options.recipe
@@ -129,14 +159,25 @@ internal class DevCommand(
   private companion object {
     const val MAX_PORT = 65_535
     const val MAX_DEBOUNCE_MS = 60_000L
+  }
+}
 
-    fun sessionPending(ui: TerminalUI): Nothing {
-      ui.block {
-        error("This build of propel-dev cannot run a dev session yet (pending milestone M3)")
-        status("The project's configuration was read without problems")
-        status("'propel create', 'propel dev init' and 'propel dev clean' work")
-      }
-      throw ProgramResult(1)
+/** Runs a session until Ctrl-C ends the program, which is when it saves the world. */
+internal fun runSession(
+    options: DevOptions,
+    ui: TerminalUI,
+    prompts: InteractivePrompts,
+    services: SessionServices = SessionServices(GradleBridge(options.projectDir, ui)),
+) {
+  val session = PropelDevSession(options, ui, prompts, services)
+  Runtime.getRuntime().addShutdownHook(Thread(session::stop, "session-stop"))
+  try {
+    session.run()
+  } catch (e: SessionFailedException) {
+    ui.block {
+      error(e.message.orEmpty())
+      e.hints.forEach { status(it) }
     }
+    throw ProgramResult(1)
   }
 }

@@ -33,6 +33,7 @@ class WorldSyncHandler(
     private val logger: Logger,
     private val ipc: CompanionIpc,
     private val threads: Threads,
+    private val others: OtherDimensions,
 ) {
   /** Both run a task later, on the thread they are named after. */
   class Threads(val main: (() -> Unit) -> Unit, val background: (() -> Unit) -> Unit)
@@ -124,6 +125,8 @@ class WorldSyncHandler(
     val allowed =
         when (root) {
           SyncPaths.WORLD,
+          SyncPaths.NETHER,
+          SyncPaths.THE_END,
           SyncPaths.BUILD -> '/' in path
           SyncPaths.PLAYERS -> path.split('/').let { it.size > 2 && it[1] in PLAYER_FILES }
           SyncPaths.PLUGINS -> path.startsWith("${SyncPaths.PLUGINS}/$pluginName/")
@@ -137,6 +140,8 @@ class WorldSyncHandler(
     val roots = unpacked.files.keys.mapTo(sortedSetOf()) { rootOf(it, request.pluginName) }
     // Everything that can refuse comes first, so that a refusal has changed nothing.
     val world = if (SyncPaths.WORLD in roots) placeForWorld(request.worldName, unpacked) else null
+    val dimensions = OtherDimensions.ROOTS.keys.filter { it in roots }
+    if (!layout.isModern) dimensions.forEach { requireLegacy(it, unpacked) }
     val players = if (SyncPaths.PLAYERS in roots) layout.players else emptyMap()
     if (SyncPaths.OPS in roots) {
       operators.replaceWith(File(unpacked.directory, SyncPaths.OPS).readText())
@@ -145,6 +150,7 @@ class WorldSyncHandler(
       layout.candidates(request.worldName).forEach(::delete)
       move(File(unpacked.directory, SyncPaths.WORLD), world)
     }
+    dimensions.forEach { placeDimension(it, File(unpacked.directory, it)) }
     for ((name, place) in players) {
       move(File(unpacked.directory, "${SyncPaths.PLAYERS}/$name"), place)
     }
@@ -178,6 +184,23 @@ class WorldSyncHandler(
     return target
   }
 
+  private fun requireLegacy(dimension: String, unpacked: Unpacked) {
+    if ("$dimension/${WorldLayout.LEVEL_DAT}" in unpacked.files) return
+    throw IOException(
+        "the nether and the end were last played on Minecraft 26 or later, and this server cannot " +
+            "read them"
+    )
+  }
+
+  private fun placeDimension(root: String, files: File) {
+    if (others.find(root) == null) {
+      logger.warning("This server runs without '$root'. Its files stay with the CLI")
+      return
+    }
+    if (layout.isModern) OtherDimensions.modernize(files)
+    others.replace(root) { move(files, it) }
+  }
+
   /** [from] takes the place of [to]; without it, [to] is gone. */
   private fun move(from: File, to: File) {
     delete(to)
@@ -192,7 +215,12 @@ class WorldSyncHandler(
 
   // ── Pull ────────────────────────────────────────────────────────────
 
-  /** Saves and compares on the main thread, then sends the delta on another one. */
+  /**
+   * Saves and compares on the main thread, then sends the delta on another one.
+   *
+   * When the world asked for is the server's default one, the CLI runs it in native mode. There the
+   * files came with the snapshot and not in a push, and the whole level is the world.
+   */
   fun handlePull(request: HostPullDeltaRequest) {
     val start = System.currentTimeMillis()
     val spool = File(state, "outgoing-${System.nanoTime()}.bundle")
@@ -227,14 +255,22 @@ class WorldSyncHandler(
 
   private fun collect(request: HostPullDeltaRequest, spool: File, start: Long): HostFilesDelta {
     SyncPaths.requireSafe(request.pluginName)
+    stopPlugin(request.pluginName)
     server.savePlayers()
     val world = server.getWorld(request.worldName)
+    val native = world != null && world == server.worlds.first()
+    val visited = others.visited()
     // Paper's plain save() returns before the region files are written.
-    world?.save(true)
+    if (native) server.worlds.forEach { it.save(true) }
+    else (listOfNotNull(world) + visited.values).forEach { it.save(true) }
 
     val directories = buildMap {
-      world?.let { put(SyncPaths.WORLD, it.worldFolder) }
-      layout.players.forEach { (name, place) -> put("${SyncPaths.PLAYERS}/$name", place) }
+      if (native) put(SyncPaths.WORLD, layout.level) // With the players in it.
+      else {
+        world?.let { put(SyncPaths.WORLD, it.worldFolder) }
+        visited.forEach { (root, dimension) -> put(root, dimension.worldFolder) }
+        layout.players.forEach { (name, place) -> put("${SyncPaths.PLAYERS}/$name", place) }
+      }
       val data = "${SyncPaths.PLUGINS}/${request.pluginName}"
       put(data, File(serverRoot, data))
     }
@@ -242,7 +278,7 @@ class WorldSyncHandler(
     return spool.outputStream().buffered().use { out ->
       val delta = Delta(request.manifest, BundleWriter(out))
       val roots = (directories.keys.map { it.substringBefore('/') } + SyncPaths.OPS).toSet()
-      val covered = roots.filter { isOurs(it, request.manifest) }
+      val covered = roots.filter { native || isOurs(it, request.manifest) }
       for ((path, directory) in directories) {
         if (path.substringBefore('/') in covered) delta.addTree(path, directory)
       }
@@ -261,6 +297,16 @@ class WorldSyncHandler(
           skipped = delta.skipped,
       )
     }
+  }
+
+  /**
+   * Disables the developer's plugin, so that its `onDisable` saves what it only has in memory. The
+   * CLI asks for the files when this server is about to go, and it goes without a shutdown: Propel
+   * just stops the VM.
+   */
+  private fun stopPlugin(name: String) {
+    val plugin = server.pluginManager.getPlugin(name) ?: return
+    if (plugin.isEnabled) server.pluginManager.disablePlugin(plugin)
   }
 
   /**

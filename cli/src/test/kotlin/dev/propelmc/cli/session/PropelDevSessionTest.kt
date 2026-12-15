@@ -1,0 +1,357 @@
+package dev.propelmc.cli.session
+
+import dev.propelmc.cli.gradle.MetadataResult
+import dev.propelmc.cli.propel.PropelUnreachableException
+import dev.propelmc.cli.testing.FakeCompanion
+import dev.propelmc.cli.testing.FakePropelHost
+import dev.propelmc.cli.testing.FakePropelHost.Problem
+import dev.propelmc.cli.testing.SessionTestBase
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.CountDownLatch
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+/** Whole sessions, from the first build to the last save. */
+internal class PropelDevSessionTest : SessionTestBase() {
+
+  // ── Start ───────────────────────────────────────────────────────────
+
+  @Test
+  fun `a cold start builds the base, loads the plugin and says where to play`() {
+    val running = beginAndWatch()
+    assertEquals(
+        listOf(
+            "built snp_1",
+            "spawn snp_1",
+            "pushFiles",
+            "generate",
+            "load",
+            "deployComplete",
+            "status ready",
+        ),
+        host.events.toList(),
+    )
+    assertEquals(listOf("metadataFast"), gradle.calls.toList())
+    val server = host.live!!
+    assertEquals("world", server.metadata!!.get("dev_world").asString)
+    assertTrue(server.metadata.get("deploy_pending").asBoolean)
+    assertTrue(serverHas().keys.any { it.startsWith("build/classes/0/com/example/shop/Shop") })
+    for (text in
+        listOf(
+            "Base snapshot built",
+            "Shop loaded",
+            "127.0.0.1:${server.gamePort.localPort}",
+            "dynamic + instant",
+            "s + Enter",
+        )) assertSaid(text)
+    assertTrue(file("propel.lock").exists().not() || file("propel.lock").length() > 0)
+    running.stop()
+    assertNull(running.failure)
+  }
+
+  @Test
+  fun `the session token is in no recipe, file or line of output`() {
+    beginAndWatch()
+    val token = host.live!!.token!!
+    assertTrue(token.length >= 64)
+    assertTrue(host.recipes.none { token in it })
+    assertNotSaid(token)
+    assertTrue(project.walk().filter { it.isFile }.none { token in it.readText() })
+  }
+
+  @Test
+  fun `a project without a recipe gets the one its Paper API asks for`() {
+    file("propel.toml").delete()
+    EulaRecord.accept(project)
+    beginAndWatch()
+    assertTrue("paper@26.3" in host.recipes.single(), host.recipes.single())
+    assertFalse(file("propel.toml").exists(), "the session writes no recipe of its own")
+  }
+
+  @Test
+  fun `the second session finds the snapshot, and the world the first one left`() {
+    val first = beginAndWatch()
+    serverWith("world/region/r.0.0.mca", "a house")
+    serverWith("plugins/Shop/config.yml", "edited in the game")
+    first.stop()
+    host.events.clear()
+
+    beginAndWatch()
+    assertEquals("found snp_1", host.events.first())
+    assertSaid("Base snapshot found")
+    assertTrue("refresh" in host.events, host.events.toString())
+    assertEquals("a house", serverHas()["world/region/r.0.0.mca"])
+    assertEquals("edited in the game", serverHas()["plugins/Shop/config.yml"])
+  }
+
+  @Test
+  fun `--fresh-world starts over, once`() {
+    beginAndWatch().also { serverWith("world/region/r.0.0.mca", "a house") }.stop()
+    beginAndWatch(freshWorld = true)
+    assertEquals("generated", serverHas()["world/level.dat"])
+    assertFalse("world/region/r.0.0.mca" in serverHas())
+    serverWith("world/region/r.0.0.mca", "another house")
+    round(WATCHING) { save(1, "added") }
+    assertEquals("another house", serverHas()["world/region/r.0.0.mca"])
+  }
+
+  @Test
+  fun `a seed world is copied, and the developer hears when it has changed since`() {
+    write("propel.toml", RECIPE + "[world]\npath = \"seed\"\n")
+    write("seed/level.dat", "a seed")
+    beginAndWatch().stop()
+    assertSaid("copied from")
+    assertEquals("a seed", file(".propel").walk().first { it.name == "level.dat" }.readText())
+    write("other/level.dat", "another seed")
+    write("propel.toml", RECIPE + "[world]\npath = \"other\"\n")
+    beginAndWatch()
+    assertSaid("Seed world in propel.toml changed")
+    assertEquals("a seed", serverHas()["world/level.dat"])
+    round(WATCHING) { press('r') }
+    assertEquals("another seed", serverHas()["world/level.dat"])
+  }
+
+  @Test
+  fun `--port is where players join, whichever server is behind it`() {
+    val port = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
+    beginAndWatch(port = port)
+    assertSaid("127.0.0.1:$port")
+    round(WATCHING) { save(1, "added") }
+    Socket("127.0.0.1", port).use { player ->
+      host.live!!.gamePort.accept().use { server ->
+        server.getOutputStream().write(7)
+        assertEquals(7, player.getInputStream().read())
+      }
+    }
+  }
+
+  // ── What cannot begin ───────────────────────────────────────────────
+
+  private fun failureOf(begin: () -> Running): SessionFailedException {
+    val running = begin()
+    running.thread.join(5_000)
+    assertEquals(null, host.live, "no server stays behind")
+    return running.failure as? SessionFailedException ?: throw AssertionError(running.failure)
+  }
+
+  @Test
+  fun `a project without the Gradle plugin is told how to get it`() {
+    gradle.nextMetadataFastResult = MetadataResult.PluginNotApplied
+    val failure = failureOf { begin() }
+    assertTrue("dev.propelmc" in failure.message!!)
+    assertTrue(failure.hints.any { "propel dev init" in it })
+    assertEquals("close", gradle.calls.last())
+  }
+
+  @Test
+  fun `an unreachable Propel ends the session with Propel's own words`() {
+    val failure = failureOf { begin { throw PropelUnreachableException("Propel is not set up") } }
+    assertEquals("Propel is not set up", failure.message)
+    assertTrue(failure.hints.any { "doctor" in it })
+  }
+
+  @Test
+  fun `a project has one session at a time`() {
+    beginAndWatch()
+    val second = begin()
+    second.thread.join(5_000)
+    assertTrue("Another 'propel dev'" in second.failure!!.message!!)
+    assertTrue(host.live!!.isUp, "the first one goes on")
+  }
+
+  @Test
+  fun `a port that is taken ends the session before anything starts`() {
+    ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { taken ->
+      val failure = failureOf { begin(port = taken.localPort) }
+      assertTrue("Port ${taken.localPort}" in failure.message!!)
+    }
+    assertTrue(host.events.isEmpty())
+  }
+
+  // ── Crashes ─────────────────────────────────────────────────────────
+
+  @Test
+  fun `a server that crashes is reported, and s starts another`() {
+    beginAndWatch()
+    serverWith("world/region/r.0.0.mca", "a house")
+    round(WATCHING) { save(1, "added") }
+    round(WAITING) { host.live!!.end() }
+    assertSaid("The server stopped unexpectedly")
+    val events = eventsOf { press('s') }
+    assertTrue("spawn snp_1" in events && "found snp_1" !in events, events.toString())
+    assertEquals("a house", serverHas()["world/region/r.0.0.mca"])
+  }
+
+  @Test
+  fun `after a crash, a save starts another server as well`() {
+    beginAndWatch()
+    round(WAITING) { host.live!!.end() }
+    round(WATCHING) { save(body = 2) }
+    assertTrue(host.live!!.isUp)
+  }
+
+  @Test
+  fun `lost connections are made again, to the same server`() {
+    beginAndWatch()
+    val server = host.live!!
+    host.dropConnections()
+    server.companion!!.dropConnection()
+    awaiting("log of the same server") {
+      server.log("[12:00:00 INFO]: still here")
+      Thread.sleep(20)
+      screen.writes.any { "still here" in it }
+    }
+    Thread.sleep(100) // Until the log no longer moves the footer.
+    assertTrue("instantSwap" in eventsOf { save(body = 2) })
+    assertEquals(server, host.live)
+    assertNotSaid("unexpectedly")
+  }
+
+  @Test
+  fun `the log of the server is shown, without what the companion says there`() {
+    beginAndWatch()
+    host.live!!.log("[12:00:00 WARN]: A manual (plugin-induced) save has been detected")
+    host.live!!.log("[12:00:00 INFO]: [Shop] 3 shops are open")
+    awaiting("line of the log") { screen.writes.any { "3 shops are open" in it } }
+    assertNotSaid("plugin-induced")
+  }
+
+  @Test
+  fun `a Propel that was replaced since is connected to again`() {
+    val old = FakePropelHost()
+    val clients = ArrayDeque(listOf(old.client(), host.client()))
+    old.close()
+    round(WATCHING) { begin { clients.removeFirst() } }
+    assertTrue(clients.isEmpty())
+    assertTrue(host.live!!.isUp)
+  }
+
+  @Test
+  fun `a Propel that ends takes the server with it, and the session can still be stopped`() {
+    val running = beginAndWatch()
+    round(WAITING) { host.close() }
+    assertSaid("The server stopped unexpectedly")
+    round(WAITING) { press('s') }
+    running.stop()
+    assertNull(running.failure)
+  }
+
+  // ── A server that does not come up ──────────────────────────────────
+
+  private fun assertNotStarted(behavior: FakeCompanion.Behavior, why: String) {
+    host.behavior = behavior
+    round(WAITING) { begin() }
+    assertSaid(why)
+    host.behavior = FakeCompanion.Behavior()
+    round(WATCHING) { save(1, "added") }
+  }
+
+  @Test
+  fun `a companion of another version is refused`() =
+      assertNotStarted(FakeCompanion.Behavior(protocolVersion = 1), "protocol")
+
+  @Test
+  fun `a companion that does not answer is reported`() =
+      assertNotStarted(FakeCompanion.Behavior(answersHello = false), "companion does not answer")
+
+  @Test
+  fun `a server that does not finish is reported`() =
+      assertNotStarted(FakeCompanion.Behavior(neverReady = true), "did not finish starting")
+
+  @Test
+  fun `a server without its ports is of no use`() {
+    assertNotStarted(
+        FakeCompanion.Behavior(hidesGamePort = true),
+        "Propel does not forward the game port",
+    )
+  }
+
+  @Test
+  fun `neither is one without the companion's`() {
+    assertNotStarted(
+        FakeCompanion.Behavior(hidesCompanionPort = true),
+        "Propel does not forward the companion's port",
+    )
+  }
+
+  @Test
+  fun `a spawn that Propel refuses is reported`() {
+    host.spawnProblem = Problem("capacity_exhausted", "no free slot")
+    round(WAITING) { begin() }
+    assertSaid("no free slot")
+  }
+
+  // ── The end ─────────────────────────────────────────────────────────
+
+  @Test
+  fun `the end saves the world, ends the server and lets go of Gradle`() {
+    val running = beginAndWatch()
+    serverWith("world/region/r.0.0.mca", "a house")
+    host.events.clear()
+    running.stop()
+    assertEquals(listOf("status saving", "pullDelta", "kill"), host.events.toList())
+    assertEquals(listOf("cancel", "close"), gradle.calls.takeLast(2))
+    assertTrue(project.walk().any { it.name == "r.0.0.mca" && it.readText() == "a house" })
+    assertNull(host.live)
+    assertNull(running.failure)
+    running.session.stop()
+    assertEquals(1, host.events.count { it == "kill" }, "a second stop changes nothing")
+  }
+
+  @Test
+  fun `the end does not wait for a server that does not answer`() {
+    host.behavior = FakeCompanion.Behavior(ignores = "pullDelta")
+    val running = beginAndWatch()
+    running.stop()
+    assertEquals("kill", host.events.last())
+    assertSaid("The server did not save its world")
+  }
+
+  @Test
+  fun `a server that cannot be stopped is a warning`() {
+    val running = beginAndWatch()
+    host.killProblem = Problem("internal", "it will not go")
+    running.stop()
+    assertSaid("Could not stop the server: it will not go")
+  }
+
+  @Test
+  fun `a session that is stopped while it builds leaves nothing behind`() {
+    host.buildGate = CountDownLatch(1)
+    val running = begin()
+    awaiting("build") { host.recipes.isNotEmpty() }
+    running.stop()
+    assertNull(running.failure)
+    assertNull(host.live)
+    assertNotSaid("✗")
+  }
+
+  @Test
+  fun `a session that is stopped before it runs does nothing`() {
+    val running = beginAndWatch()
+    running.stop()
+    val calls = gradle.calls.size
+    running.session.run()
+    assertEquals(calls, gradle.calls.size)
+  }
+
+  @Test
+  fun `a stop during Gradle's build cancels it`() {
+    val building = CountDownLatch(1)
+    beginAndWatch().let { running ->
+      gradle.duringBuild = {
+        building.countDown()
+        awaiting("cancel") { "cancel" in gradle.calls }
+      }
+      save(body = 2)
+      building.await()
+      running.stop()
+    }
+    assertNull(host.live)
+  }
+}

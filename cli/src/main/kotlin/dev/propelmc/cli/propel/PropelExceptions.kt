@@ -22,18 +22,27 @@ internal class PropelApiException(
 
   /** `recipe_invalid` lists each problem; other errors have none. */
   val problems: List<String>
-    get() =
-        details
-            ?.get("problems")
-            ?.takeIf { it.isJsonArray }
-            ?.asJsonArray
-            ?.filter { it.isJsonPrimitive }
-            ?.map { it.asString }
-            .orEmpty()
+    get() = lines("problems")
+
+  /** The last that a server said which did not start or did not live. */
+  val logTail: List<String>
+    get() = lines("log_tail")
+
+  private fun lines(name: String): List<String> =
+      details
+          ?.get(name)
+          ?.takeIf { it.isJsonArray }
+          ?.asJsonArray
+          ?.filter { it.isJsonPrimitive }
+          ?.map { it.asString }
+          .orEmpty()
 
   companion object {
     const val UNAUTHORIZED = "unauthorized"
     const val NOT_FOUND = "not_found"
+
+    /** The host has no room left, which it has again once another server is gone. */
+    const val CAPACITY_EXHAUSTED = "capacity_exhausted"
 
     /** For an error answer that isn't in Propel's shape. */
     const val UNKNOWN = "unknown"
