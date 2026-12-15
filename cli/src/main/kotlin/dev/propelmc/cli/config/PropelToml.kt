@@ -153,4 +153,7 @@ data class Warmup(
 
 /** A `propel.toml` that Propel would refuse. Holds every problem, so one run shows them all. */
 class PropelTomlException(val origin: String, val problems: List<String>) :
-    Exception("$origin: ${problems.joinToString("; ")}")
+    Exception("$origin: ${problems.joinToString("; ")}") {
+  /** The line to print above the [problems]. */
+  val headline = "$origin has ${if (problems.size == 1) "a problem" else "problems"}"
+}

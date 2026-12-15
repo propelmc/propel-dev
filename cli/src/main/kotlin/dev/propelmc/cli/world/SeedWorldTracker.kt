@@ -31,12 +31,17 @@ internal class SeedWorldTracker(
     /** The dev world goes on from the last session, and its seed is still the same. */
     KEPT,
 
-    /** As [KEPT], but the recipe has another seed now. [DRIFT_MESSAGE] is for the user. */
+    /** As [KEPT], but the recipe has another seed now. */
     DRIFTED,
   }
 
   private val store = DevWorldStore(stateDir)
   private val digests = stateDir.resolve(DIGEST_FILE)
+
+  /** Throws a [WorldException] when the seed of [world] cannot be used, and changes nothing. */
+  fun requireSeed(world: DevWorld) {
+    world.seedPath?.let(::seedDirectory)
+  }
 
   /** Makes the dev world ready for a session, and says where it came from. */
   fun prepare(world: DevWorld): State {
@@ -58,9 +63,13 @@ internal class SeedWorldTracker(
     return State.SEEDED
   }
 
-  /** Throws the dev world away, with its players and the plugin's data, and starts it again. */
+  /**
+   * Throws the dev world away, with its players and the plugin's data, and starts it again. Not
+   * when there is no seed to start it from.
+   */
   @OptIn(ExperimentalPathApi::class)
   fun reset(world: DevWorld): State {
+    requireSeed(world)
     if (Files.exists(store.root)) {
       val trash = stateDir.resolve(".${DevWorldStore.DIRECTORY}-deleting-${System.nanoTime()}")
       Files.move(store.root, trash, ATOMIC_MOVE)
@@ -112,10 +121,6 @@ internal class SeedWorldTracker(
 
   companion object {
     const val DIGEST_FILE = "seed-world.sha256"
-
-    const val DRIFT_MESSAGE =
-        "Seed world in propel.toml changed — press 'r' or run 'propel dev clean' to reset your " +
-            "dev world"
 
     /** What a server or a desktop leaves in a world that says nothing about it. */
     val IGNORED = setOf("session.lock", ".DS_Store")

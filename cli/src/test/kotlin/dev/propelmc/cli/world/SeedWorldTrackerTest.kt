@@ -203,4 +203,16 @@ class SeedWorldTrackerTest {
     assertFalse(Files.exists(state.resolve("dev-world/@seed")))
     assertEquals("blocks", read(".propel/dev-world/dev/region/r.0.0.mca"))
   }
+
+  @Test
+  fun `a reset without the seed it needs throws nothing away`() {
+    prepare()
+    write(".propel/dev-world/dev/region/r.5.5.mca", "explored")
+    val gone = seeded.copy(seedPath = "nowhere")
+
+    assertThrows(WorldException::class.java) { SeedWorldTracker(project).reset(gone) }
+
+    assertEquals("explored", read(".propel/dev-world/dev/region/r.5.5.mca"))
+    assertEquals(State.KEPT, prepare())
+  }
 }

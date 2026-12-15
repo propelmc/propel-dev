@@ -146,6 +146,19 @@ class DevCommandTest : RenderTestBase() {
   }
 
   @Test
+  fun `an answer that cannot be written down is said so, and starts nothing`() {
+    writePaperProject()
+    write(".propel", "a file where the directory goes")
+    val (cmd, t) = newCommand(DOWN + ENTER)
+
+    assertEquals(1, cmd.exitCode())
+
+    assertTrue(sessions.isEmpty())
+    t.assertEmittedInOrder("Could not remember that the EULA is accepted")
+    t.assertViewClosed()
+  }
+
+  @Test
   fun `where nobody can answer, nothing is accepted`() {
     writePaperProject()
 

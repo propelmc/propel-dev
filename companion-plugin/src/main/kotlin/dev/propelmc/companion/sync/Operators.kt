@@ -10,9 +10,9 @@ import java.util.UUID
 import org.bukkit.Server
 
 /**
- * The server's operators as `.propel/ops.json` keeps them between servers: each one's `uuid` and
- * `name`, as in the server's own `ops.json`. The server reads that file only when it starts, long
- * before a push, so this goes through its API. Main thread only.
+ * The server's operators as `.propel/ops.json` keeps them between servers, in the form of the
+ * server's own `ops.json`. Only each one's `uuid` and `name` are read back. The server reads that
+ * file only when it starts, long before a push, so this goes through its API. Main thread only.
  */
 class Operators(private val server: Server) {
   private val gson = GsonBuilder().setPrettyPrinting().create()
@@ -38,6 +38,10 @@ class Operators(private val server: Server) {
           JsonObject().apply {
             addProperty("uuid", player.uniqueId.toString())
             addProperty("name", name)
+            // For the server's own ops.json, which this becomes in native mode: without a level,
+            // the server makes somebody an operator who may do nothing.
+            addProperty("level", LEVEL)
+            addProperty("bypassesPlayerLimit", false)
           }
       )
     }
@@ -65,4 +69,9 @@ class Operators(private val server: Server) {
 
   private fun JsonElement.text(name: String): String? =
       (this as? JsonObject)?.get(name)?.takeIf { it.isJsonPrimitive }?.asString
+
+  private companion object {
+    /** What the server gives a new operator, unless told otherwise. */
+    const val LEVEL = 4
+  }
 }

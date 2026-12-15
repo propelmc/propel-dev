@@ -140,15 +140,10 @@ open class GradleBridge(private val projectDir: File, private val ui: TerminalUI
     return connection!!
   }
 
-  open fun build(): Boolean = runTask("jar")
-
-  open fun clean(): Boolean = runTask("clean")
-
-  open fun compileOnly(): Boolean = runTask("classes")
-
   /**
    * Stops the build that another thread waits for, if there is one. It ends without an error
-   * message: whoever cancels it knows. Without this, [close] would wait for the build to finish.
+   * message: whoever cancels it knows. Without this, [close] would wait for the build to finish. An
+   * interrupt of the waiting thread does the same, and is passed on.
    */
   open fun cancel() {
     cancellation?.cancel()
@@ -165,26 +160,23 @@ open class GradleBridge(private val projectDir: File, private val ui: TerminalUI
           .setStandardOutput(stdout)
           .setStandardError(stderr)
           .run()
+    } catch (
+        @Suppress("TooGenericExceptionCaught") // The Tooling API wraps an interrupt, or passes it
+        // on although it declares none, and goes on building either way.
+        e: Exception) {
+      if (
+          !Thread.interrupted() && generateSequence<Throwable>(e) { it.cause }.none(::isInterrupt)
+      ) {
+        throw e
+      }
+      source.cancel()
+      throw InterruptedException().initCause(e)
     } finally {
       cancellation = null
     }
   }
 
-  private fun runTask(taskName: String): Boolean {
-    val stdout = ByteArrayOutputStream()
-    val stderr = ByteArrayOutputStream()
-    return try {
-      run(taskName, stdout, stderr)
-      true
-    } catch (_: BuildCancelledException) {
-      false
-    } catch (e: GradleConnectionException) {
-      ui.status("Build failed: ${rootCauseMessage(e)}")
-      val output = stderr.toString() + stdout.toString()
-      showBuildErrors(output)
-      false
-    }
-  }
+  private fun isInterrupt(cause: Throwable) = cause is InterruptedException
 
   /**
    * Walks [e]'s cause chain to find the deepest non-null message. The Tooling API wraps every
@@ -200,8 +192,10 @@ open class GradleBridge(private val projectDir: File, private val ui: TerminalUI
     return root.message?.lines()?.firstOrNull { it.isNotBlank() } ?: e.message ?: "unknown error"
   }
 
+  /** Compiles, makes the deployable jar, and says where everything is. */
   open fun metadata(): MetadataResult = runMetadataTask("propelMetadata")
 
+  /** The same without the plugin's own jar. The jars of sibling projects it needs are made. */
   open fun metadataFast(): MetadataResult = runMetadataTask("propelMetadataFast")
 
   private fun runMetadataTask(taskName: String): MetadataResult {

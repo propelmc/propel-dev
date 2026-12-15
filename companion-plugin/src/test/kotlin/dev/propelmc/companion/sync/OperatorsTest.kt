@@ -62,6 +62,17 @@ class OperatorsTest {
   }
 
   @Test
+  fun `what it gives back makes them operators on a server that starts with it`() {
+    operators.replaceWith("[${entry(bob, "Bob")}]")
+
+    val bob = JsonParser.parseString(operators.export()).asJsonArray.single().asJsonObject
+
+    // A server that reads a list without a level makes its players operators who may do nothing.
+    assertEquals(4, bob.get("level").asInt)
+    assertEquals(false, bob.get("bypassesPlayerLimit").asBoolean)
+  }
+
+  @Test
   fun `an empty list is one too`() {
     server.getOfflinePlayer(bob).isOp = true
 

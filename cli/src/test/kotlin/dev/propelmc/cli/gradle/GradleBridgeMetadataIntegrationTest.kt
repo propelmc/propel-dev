@@ -4,8 +4,11 @@ import dev.propelmc.cli.ui.RecordingTerminal
 import dev.propelmc.cli.ui.TerminalUI
 import java.io.File
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -86,15 +89,14 @@ class GradleBridgeMetadataIntegrationTest {
   /**
    * Reproduces the stale build script: the Tooling API caches build-script evaluation on the live
    * [org.gradle.tooling.ProjectConnection], so an in-session edit to `build.gradle.kts` is not
-   * observed by a follow-up `compileOnly()` against the same connection — manifesting as
-   * `plugin.yml` (or here, a marker file written from the script) holding the pre-edit value.
+   * observed by a follow-up build over the same connection — manifesting as `plugin.yml` (or here,
+   * a marker file written from the script) holding the pre-edit value.
    *
-   * `close()` drops the connection so the next `compileOnly()` lazily reconnects and re-evaluates
-   * the script. This test pins that contract end-to-end: after `close()`, the new script value IS
-   * observed.
+   * `close()` drops the connection so the next build lazily reconnects and re-evaluates the script.
+   * This test pins that contract end-to-end: after `close()`, the new script value IS observed.
    */
   @Test
-  fun `close lets the next compileOnly observe edits to the build script`() {
+  fun `close lets the next build observe edits to the build script`() {
     File(tempDir, "settings.gradle.kts").writeText("rootProject.name = \"scratch\"\n")
     val marker = File(tempDir, "build/script-marker.txt")
 
@@ -104,7 +106,7 @@ class GradleBridgeMetadataIntegrationTest {
               """
               plugins { java }
               val markerValue = "$value"
-              tasks.named("classes") {
+              tasks.register("propelMetadataFast") {
                 doLast {
                   val out = file("build/script-marker.txt")
                   out.parentFile.mkdirs()
@@ -119,16 +121,13 @@ class GradleBridgeMetadataIntegrationTest {
     writeBuildScript("v1")
     val bridge = newBridge()
     try {
-      assertTrue(bridge.compileOnly(), "first compileOnly should succeed")
+      bridge.metadataFast()
       assertEquals("v1", marker.readText())
 
       writeBuildScript("v2")
       bridge.close()
 
-      assertTrue(
-          bridge.compileOnly(),
-          "compileOnly after close should reconnect lazily and succeed",
-      )
+      bridge.metadataFast()
       assertEquals(
           "v2",
           marker.readText(),
@@ -139,9 +138,8 @@ class GradleBridgeMetadataIntegrationTest {
     }
   }
 
-  /** As Ctrl-C does it: without a cancel, the session would wait for the build to finish. */
-  @Test
-  fun `a build that is cancelled ends, and is no error`() {
+  /** Runs [metadata][GradleBridge.metadata] on a thread of its own, until its task sleeps. */
+  private fun startSleeping(bridge: GradleBridge, terminal: RecordingTerminal): Sleeping {
     File(tempDir, "settings.gradle.kts").writeText("rootProject.name = \"scratch\"\n")
     File(tempDir, "build.gradle.kts")
         .writeText(
@@ -156,19 +154,59 @@ class GradleBridgeMetadataIntegrationTest {
             """
                 .trimIndent()
         )
+    val result = CompletableFuture<MetadataResult>()
+    val thread = thread {
+      try {
+        result.complete(bridge.metadata())
+      } catch (e: InterruptedException) {
+        result.completeExceptionally(e)
+      }
+    }
+    val deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(2)
+    while (!File(tempDir, "started").exists()) {
+      check(!result.isDone) { "${result.get()}: ${terminal.raw}" }
+      check(System.nanoTime() < deadline) { "the build does not start: ${terminal.raw}" }
+      Thread.sleep(50)
+    }
+    return Sleeping(thread, result)
+  }
+
+  private class Sleeping(val thread: Thread, val result: CompletableFuture<MetadataResult>)
+
+  /** As Ctrl-C does it: without a cancel, the session would wait for the build to finish. */
+  @Test
+  fun `a build that is cancelled ends, and is no error`() {
     val terminal = RecordingTerminal()
     GradleBridge(tempDir, TerminalUI(terminal)).use { bridge ->
       bridge.cancel() // Without a build it does nothing.
-      val result = CompletableFuture.supplyAsync { bridge.metadata() }
-      while (!File(tempDir, "started").exists()) {
-        check(!result.isDone) { "${result.get()}: ${terminal.raw}" }
-        Thread.sleep(50)
-      }
+      val build = startSleeping(bridge, terminal)
 
       bridge.cancel()
 
-      assertEquals(MetadataResult.TaskFailed, result.get(60, TimeUnit.SECONDS))
+      assertEquals(MetadataResult.TaskFailed, build.result.get(60, TimeUnit.SECONDS))
     }
+    assertEquals(emptyList<String>(), terminal.writes)
+  }
+
+  /** Or the build would go on behind its back, and [GradleBridge.close] wait for it. */
+  @Test
+  fun `an interrupt cancels the build and is passed on`() {
+    val terminal = RecordingTerminal()
+    val closed = CompletableFuture<Unit>()
+    GradleBridge(tempDir, TerminalUI(terminal)).also { bridge ->
+      val build = startSleeping(bridge, terminal)
+
+      build.thread.interrupt()
+
+      val failure =
+          assertThrows(ExecutionException::class.java) { build.result.get(60, TimeUnit.SECONDS) }
+      assertTrue(failure.cause is InterruptedException, "$failure")
+      thread {
+        bridge.close()
+        closed.complete(Unit)
+      }
+    }
+    closed.get(60, TimeUnit.SECONDS)
     assertEquals(emptyList<String>(), terminal.writes)
   }
 }

@@ -2,6 +2,7 @@ package dev.propelmc.cli.session
 
 import dev.propelmc.cli.propel.HostAddress
 import java.io.IOException
+import java.net.BindException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -25,6 +26,10 @@ internal class PortRelay(port: Int) : AutoCloseable {
 
   private val server =
       ServerSocket().apply {
+        if (port != ANY && isTaken(port)) {
+          close()
+          throw BindException("Address already in use")
+        }
         reuseAddress = true
         try {
           bind(InetSocketAddress(InetAddress.getByName(LOOPBACK), port))
@@ -44,14 +49,14 @@ internal class PortRelay(port: Int) : AutoCloseable {
   }
 
   private fun accept() {
-    while (true) {
-      val player =
-          try {
-            server.accept()
-          } catch (_: IOException) {
-            return // Closed.
-          }
-      daemon("connect") { connect(player) }
+    while (!server.isClosed) {
+      try {
+        val player = server.accept()
+        daemon("connect") { connect(player) }
+      } catch (_: IOException) {
+        // Closed, or out of something that will be there again, such as file descriptors.
+        if (!server.isClosed) Thread.sleep(ACCEPT_PAUSE_MS)
+      }
     }
   }
 
@@ -104,7 +109,23 @@ internal class PortRelay(port: Int) : AutoCloseable {
       }
 
   private companion object {
+    const val ANY = 0
     const val LOOPBACK = "127.0.0.1"
+    const val ACCEPT_PAUSE_MS = 100L
+    const val PROBE_TIMEOUT_MS = 500
+
+    /**
+     * Whether somebody answers on [port]. One that listens on every address leaves the loopback
+     * free to bind on macOS, and would lose its local clients to the relay without a word.
+     */
+    fun isTaken(port: Int): Boolean =
+        try {
+          Socket().use { it.connect(InetSocketAddress(LOOPBACK, port), PROBE_TIMEOUT_MS) }
+          true
+        } catch (_: IOException) {
+          false
+        }
+
     const val CONNECT_TIMEOUT_MS = 5_000
   }
 }

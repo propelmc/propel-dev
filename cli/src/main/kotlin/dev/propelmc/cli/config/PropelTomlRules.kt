@@ -6,6 +6,8 @@ package dev.propelmc.cli.config
  */
 internal object PropelTomlRules {
   const val MAX_EXTRA_PORTS = 19
+
+  /** The port Minecraft listens on in the guest, whatever the recipe says. */
   const val GAME_PORT = 25565L
   /** The largest integer JSON numbers hold exactly, as the recipe's hash is taken over JSON. */
   private const val MAX_SAFE_INTEGER = 9_007_199_254_740_991L

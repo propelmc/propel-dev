@@ -28,6 +28,7 @@ import dev.propelmc.cli.ui.PromptCancelledException
 import dev.propelmc.cli.ui.TerminalUI
 import dev.propelmc.cli.watch.FileWatcher
 import java.io.File
+import java.io.IOException
 
 /** What `propel dev` was asked for. [recipe] is null in a project without a `propel.toml`. */
 internal data class DevOptions(
@@ -107,7 +108,7 @@ internal class DevCommand(
           PropelTomlReader.readProject(projectDir)
         } catch (e: PropelTomlException) {
           ui.block {
-            error("${e.origin} has ${if (e.problems.size == 1) "a problem" else "problems"}")
+            error(e.headline)
             e.problems.forEach { status(it) }
           }
           throw ProgramResult(1)
@@ -140,7 +141,16 @@ internal class DevCommand(
       }
       throw ProgramResult(1)
     }
-    EulaRecord.accept(projectDir)
+    rememberEula(projectDir)
+  }
+
+  private fun rememberEula(projectDir: File) {
+    try {
+      EulaRecord.accept(projectDir)
+    } catch (e: IOException) {
+      ui.block { error("Could not remember that the EULA is accepted: ${e.message}") }
+      throw ProgramResult(1)
+    }
   }
 
   private fun describe(options: DevOptions) {

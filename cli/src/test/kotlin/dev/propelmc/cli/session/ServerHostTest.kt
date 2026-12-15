@@ -1,0 +1,174 @@
+package dev.propelmc.cli.session
+
+import dev.propelmc.cli.config.RequestedMode
+import dev.propelmc.cli.testing.FakeCompanion
+import dev.propelmc.cli.testing.FakePropelHost.Problem
+import dev.propelmc.cli.testing.SessionTestBase
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+/** What a session has Propel keep, remove and make again, and what it makes room for. */
+internal class ServerHostTest : SessionTestBase() {
+
+  private fun jar(text: String = "a jar") = write("build/libs/shop-1.0.jar", text)
+
+  // ── Snapshots that are no use any more ──────────────────────────────
+
+  @Test
+  fun `a snapshot that expired under its server is made again in the same round`() {
+    beginAndWatch()
+    serverWith("world/region/r.0.0.mca", "a house")
+    host.expire("snp_1")
+    val events = eventsOf { save(1, "added") }
+    val order = listOf("pullDelta", "kill", "built snp_2", "spawn snp_2")
+    assertEquals(order, events.filter { it in order })
+    assertEquals("a house", serverHas()["world/region/r.0.0.mca"])
+  }
+
+  @Test
+  fun `and so is one that expired while there was no server`() {
+    beginAndWatch()
+    round(WAITING) { host.live!!.end() }
+    host.expire("snp_1")
+    val events = eventsOf { press('s') }
+    assertTrue("spawn snp_2" in events, events.toString())
+  }
+
+  @Test
+  fun `one that is no use as soon as it was made is not made forever`() {
+    host.spawnProblem = Problem("snapshot_stale", "the host changed")
+    round(WAITING) { begin() }
+    assertSaid("the host changed")
+    assertEquals(1, host.events.count { it.startsWith("built") })
+  }
+
+  // ── Room ────────────────────────────────────────────────────────────
+
+  @Test
+  fun `a server that an earlier session left behind makes room for this one`() {
+    val first = beginAndWatch()
+    host.killProblem = Problem("internal", "it will not go")
+    first.stop()
+    host.killProblem = null
+    assertTrue(host.live!!.isUp)
+
+    host.buildProblem = { Problem("capacity_exhausted", "no memory").takeIf { host.live != null } }
+    val events = eventsOf { begin() }
+    val order = listOf("build failed", "kill", "found snp_1", "spawn snp_1")
+    assertEquals(order, events.filter { it in order })
+    assertNotSaid("beside the old server")
+  }
+
+  @Test
+  fun `natively, the old server and its snapshot make room for the next`() {
+    jar()
+    beginAndWatch(RequestedMode.NATIVE)
+    serverWith("world/region/r.0.0.mca", "a house")
+    host.buildProblem = { Problem("capacity_exhausted", "no memory").takeIf { host.live != null } }
+    val events = eventsOf { save(1, "added") }
+    val order =
+        listOf("pullDelta", "build failed", "kill", "removed snp_1", "built snp_2", "spawn snp_2")
+    assertEquals(order, events.filter { it in order })
+    assertTrue(project.walk().any { it.name == "r.0.0.mca" && it.readText() == "a house" })
+  }
+
+  // ── Which snapshots stay ────────────────────────────────────────────
+
+  @Test
+  fun `a snapshot that the next session can start from stays`() {
+    beginAndWatch().stop()
+    assertFalse(host.events.any { it.startsWith("removed") }, host.events.toString())
+  }
+
+  @Test
+  fun `one that could not be removed is tried again at the end, without another word`() {
+    jar()
+    val running = beginAndWatch(RequestedMode.NATIVE)
+    host.removeProblem = Problem("in_use", "somebody else runs it")
+    round(WATCHING) { save(1, "added") }
+    assertSaid("Could not remove a snapshot that is no longer needed: somebody else runs it")
+    val complaints = { screen.raw.split("Could not remove a snapshot").size }
+    val before = complaints()
+    host.removeProblem = null
+    running.stop()
+    assertEquals(before, complaints())
+    assertEquals(
+        setOf("removed snp_1", "removed snp_2"),
+        host.events.filter { it.startsWith("removed") }.toSet(),
+    )
+  }
+
+  @Test
+  fun `where the companion does not run, only what was replaced goes`() {
+    jar()
+    write("propel.toml", RECIPE.replace("paper", "folia"))
+    val running = beginAndWatch()
+    round(WATCHING) {
+      jar("another jar")
+      save(body = 2)
+    }
+    running.stop()
+    assertEquals(
+        listOf("removed snp_1"),
+        host.events.filter { it.startsWith("removed") },
+        "the next session starts from the last one",
+    )
+  }
+
+  @Test
+  fun `a snapshot that was there already is never the session's to remove`() {
+    jar()
+    write("propel.toml", RECIPE.replace("paper", "folia"))
+    beginAndWatch().stop()
+    beginAndWatch().let { second ->
+      round(WATCHING) {
+        jar("another jar")
+        save(body = 2)
+      }
+      second.stop()
+    }
+    assertFalse("removed snp_1" in host.events, host.events.toString())
+  }
+
+  // ── Connections ─────────────────────────────────────────────────────
+
+  @Test
+  fun `a log that breaks off is followed again, and the server goes on`() {
+    beginAndWatch()
+    val server = host.live!!
+    server.log("[12:00:00 INFO]: first")
+    awaiting("log") { screen.writes.any { "first" in it } }
+    host.dropConnections()
+    server.log("[12:00:01 INFO]: second")
+    awaiting("rest of the log") { screen.writes.any { "second" in it } }
+    assertEquals(server, host.live)
+    assertNotSaid("unexpectedly")
+  }
+}
+
+/** An end that takes longer than anybody would wait for it. */
+internal class SlowShutdownTest : SessionTestBase() {
+
+  override val limits =
+      SessionLimits(
+          connectMs = 2_000,
+          deployMs = 2_000,
+          finalSaveMs = 3_000,
+          shutdownMs = 200,
+          lastKillMs = 2_000,
+          watchMs = 50,
+      )
+
+  @Test
+  fun `the server goes without a save when there is no time left for it`() {
+    host.behavior = FakeCompanion.Behavior(ignores = "pullDelta")
+    val running = beginAndWatch()
+    val began = System.currentTimeMillis()
+    running.session.stop()
+    assertTrue(System.currentTimeMillis() - began < 2_000, "nobody waits for the save")
+    assertNull(host.live)
+  }
+}

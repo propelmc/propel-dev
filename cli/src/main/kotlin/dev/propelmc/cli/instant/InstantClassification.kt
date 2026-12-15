@@ -76,6 +76,12 @@ internal enum class EscalationKind {
    */
   OUTPUT_LAYOUT_CHANGED,
 
+  /**
+   * The runtime classpath is not what the server loaded: another version of a library, or a sibling
+   * project that was built again.
+   */
+  LIBRARIES_CHANGED,
+
   /** Bytes on one side failed to parse — refuse to vouch for anything. */
   UNPARSEABLE_CLASS,
 

@@ -3,6 +3,7 @@ package dev.propelmc.companion.testing
 import java.io.File
 import org.bukkit.World
 import org.bukkit.WorldCreator
+import org.bukkit.command.CommandSender
 import org.mockbukkit.mockbukkit.ServerMock
 import org.mockbukkit.mockbukkit.world.WorldMock
 
@@ -18,6 +19,23 @@ internal class WorldsServerMock(val root: File, private val modern: Boolean = fa
   val saved = mutableListOf<String>()
   var playerSaves = 0
     private set
+
+  /** The server's own commands that were run, in order. MockBukkit has none of them. */
+  val commands = mutableListOf<String>()
+
+  /** Whether this is a server of 1.21.9 or later, which can have another world to respawn in. */
+  var hasRespawnWorld = true
+
+  override fun setRespawnWorld(world: World) {
+    if (!hasRespawnWorld) throw NoSuchMethodError("setRespawnWorld")
+    super.setRespawnWorld(world)
+  }
+
+  override fun dispatchCommand(sender: CommandSender, commandLine: String): Boolean {
+    if (!commandLine.startsWith("minecraft:")) return super.dispatchCommand(sender, commandLine)
+    commands += commandLine
+    return true
+  }
 
   /** Whether the next world fails to load, which a server says with a null. */
   var refusesWorlds = false

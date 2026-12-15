@@ -10,12 +10,14 @@ import dev.propelmc.cli.config.UnsupportedRecipeException
 import dev.propelmc.cli.gradle.MetadataResult
 import dev.propelmc.cli.gradle.ProjectMetadata
 import dev.propelmc.cli.testing.FakeGradleBridge
+import dev.propelmc.cli.testing.shopMetadata
 import dev.propelmc.cli.ui.RecordingTerminal
 import dev.propelmc.cli.ui.TerminalUI
 import java.io.File
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -25,15 +27,7 @@ class PlanTest {
 
   @TempDir lateinit var project: File
   private val ui = TerminalUI(RecordingTerminal())
-  private val shop =
-      ProjectMetadata(
-          jarPath = "build/libs/shop.jar",
-          paperApiVersion = "26.3",
-          mainClass = "com.example.Shop",
-          pluginName = "Shop",
-          projectDir = ".",
-          version = "1.0",
-      )
+  private val shop = shopMetadata()
   private val gradle by lazy { FakeGradleBridge(project, ui, nextMetadata = shop) }
 
   private fun planner(requested: RequestedMode, software: String = "paper"): Planner {
@@ -42,15 +36,19 @@ class PlanTest {
     return Planner(ui, requested, recipe, ProjectBuild(project, gradle))
   }
 
-  private fun plan(requested: RequestedMode = RequestedMode.AUTO, software: String = "paper") =
-      checkNotNull(planner(requested, software).plan())
+  private fun plan(
+      requested: RequestedMode = RequestedMode.AUTO,
+      software: String = "paper",
+      compiled: ProjectMetadata = shop,
+  ) = planner(requested, software).plan(compiled)
 
   @Test
   fun `a server that loads a plugin late is left without a jar`() {
     val plan = plan()
     assertEquals(ModeSelection(ReloadMode.DYNAMIC, null, instant = true), plan.selection)
     assertTrue(plan.hasCompanion && !plan.isNative && !plan.isSnapshotOwn)
-    assertEquals(listOf("metadataFast"), gradle.calls.toList())
+    assertSame(plan, planner(RequestedMode.AUTO).packed(plan))
+    assertEquals(emptyList<String>(), gradle.calls.toList())
     assertEquals(plan.recipe, plan.serverRecipe())
   }
 
@@ -58,7 +56,12 @@ class PlanTest {
   fun `natively the jar is made, and the snapshot is this server's alone`() {
     val plan = plan(RequestedMode.NATIVE)
     assertTrue(plan.isNative && plan.hasCompanion && plan.isSnapshotOwn)
-    assertEquals(listOf("metadataFast", "metadata"), gradle.calls.toList())
+    assertEquals(emptyList<String>(), gradle.calls.toList(), "to plan costs nothing")
+    gradle.nextMetadata = shop.copy(version = "packed")
+    val packed = checkNotNull(planner(RequestedMode.NATIVE).packed(plan))
+    assertEquals(listOf("metadata"), gradle.calls.toList())
+    assertEquals("packed", packed.metadata.version)
+    assertTrue(packed.needsSameServerAs(plan))
   }
 
   @Test
@@ -69,11 +72,9 @@ class PlanTest {
   }
 
   @Test
-  fun `a build that fails has no plan`() {
+  fun `a jar that cannot be made leaves no plan`() {
     gradle.nextMetadataResult = MetadataResult.TaskFailed
-    assertNull(planner(RequestedMode.NATIVE).plan())
-    gradle.nextMetadataFastResult = MetadataResult.TaskFailed
-    assertNull(planner(RequestedMode.AUTO).plan())
+    assertNull(planner(RequestedMode.NATIVE).packed(plan(RequestedMode.NATIVE)))
   }
 
   @Test
@@ -84,17 +85,15 @@ class PlanTest {
   @Test
   fun `a server does for another build until something that is in its snapshot changes`() {
     val plan = plan()
-    assertFalse(plan.runsOnServerOf(null))
-    assertTrue(plan().runsOnServerOf(plan))
-    gradle.nextMetadataFast = shop.copy(version = "1.1")
-    assertTrue(plan().runsOnServerOf(plan))
+    assertTrue(plan().canStartFromBaseOf(plan))
+    assertTrue(plan(compiled = shop.copy(version = "1.1")).canStartFromBaseOf(plan))
 
     for (other in listOf(shop.copy(pluginName = "Market"), shop.copy(depend = listOf("Vault")))) {
-      gradle.nextMetadataFast = other
-      assertFalse(plan().runsOnServerOf(plan), "$other")
+      assertFalse(plan(compiled = other).canStartFromBaseOf(plan), "$other")
     }
-    assertFalse(plan(software = "purpur").runsOnServerOf(plan))
+    assertFalse(plan(software = "purpur").canStartFromBaseOf(plan))
     val native = plan(RequestedMode.NATIVE)
-    assertFalse(native.runsOnServerOf(native))
+    assertTrue(native.needsSameServerAs(native))
+    assertFalse(native.canStartFromBaseOf(native), "the plugin is in it")
   }
 }

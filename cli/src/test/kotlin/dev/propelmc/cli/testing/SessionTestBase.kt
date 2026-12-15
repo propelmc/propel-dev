@@ -3,7 +3,6 @@ package dev.propelmc.cli.testing
 import dev.propelmc.cli.commands.DevOptions
 import dev.propelmc.cli.config.PropelTomlReader
 import dev.propelmc.cli.config.RequestedMode
-import dev.propelmc.cli.gradle.ProjectMetadata
 import dev.propelmc.cli.propel.PropelClient
 import dev.propelmc.cli.server.EmbeddedJars
 import dev.propelmc.cli.session.PropelDevSession
@@ -38,14 +37,10 @@ internal abstract class SessionTestBase {
   protected val ui = TerminalUI(screen)
   protected lateinit var gradle: FakeGradleBridge
   protected val shop by lazy {
-    ProjectMetadata(
-        jarPath = "build/libs/shop-1.0.jar",
-        paperApiVersion = "26.3",
-        mainClass = "com.example.shop.Shop",
-        pluginName = "Shop",
-        projectDir = project.path,
-        version = "1.0",
-        classesDirs = listOf(file("build/classes/java/main").path),
+    shopMetadata(
+        project,
+        listOf(file("build/classes/java/main")),
+        runtimeClasspath = listOf(file("libs/money-1.0.jar")),
     )
   }
   private val typed = LinkedBlockingQueue<Int>()
@@ -74,7 +69,9 @@ internal abstract class SessionTestBase {
                 {
                   try {
                     session.run()
-                  } catch (@Suppress("TooGenericExceptionCaught") e: Throwable) {
+                  } catch (
+                      @Suppress("TooGenericExceptionCaught") // For the test to look at.
+                      e: Throwable) {
                     failure = e
                   }
                 },
@@ -151,6 +148,7 @@ internal abstract class SessionTestBase {
       freshWorld: Boolean = false,
       instant: Boolean = true,
       port: Int? = null,
+      isTty: Boolean = true,
       propel: () -> PropelClient = host::client,
   ): Running {
     val options =
@@ -165,7 +163,7 @@ internal abstract class SessionTestBase {
         )
     val jars = EmbeddedJars(EmbeddedJars.load().companion, ByteArray(1))
     val services = SessionServices(gradle, { propel() }, jars, limits)
-    val prompts = InteractivePrompts(RecordingTerminal(scriptedReader = Keyboard()))
+    val prompts = InteractivePrompts(RecordingTerminal(isTty, scriptedReader = Keyboard()))
     return Running(PropelDevSession(options, ui, prompts, services)).also { sessions += it }
   }
 

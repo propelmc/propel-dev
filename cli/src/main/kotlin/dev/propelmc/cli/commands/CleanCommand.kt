@@ -6,9 +6,13 @@ import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import dev.propelmc.cli.session.DevState
+import dev.propelmc.cli.session.Key
+import dev.propelmc.cli.session.SessionLock
 import dev.propelmc.cli.ui.InteractivePrompts
 import dev.propelmc.cli.ui.TerminalUI
 import dev.propelmc.cli.util.Platform
+import dev.propelmc.cli.world.DevWorldStore
+import dev.propelmc.cli.world.SeedWorldTracker
 import java.io.File
 import java.io.IOException
 import java.nio.file.FileVisitResult
@@ -17,7 +21,10 @@ import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
 
-/** `propel dev clean`: starts the dev world over. Never touches a committed file. */
+/**
+ * `propel dev clean`: starts the dev world over. Never touches a committed file, nor anything while
+ * a session runs, which would write its world back.
+ */
 internal class CleanCommand(
     private val ui: TerminalUI,
     private val prompts: InteractivePrompts,
@@ -25,21 +32,45 @@ internal class CleanCommand(
   private val force by option("--force", "-f", help = "Do not ask for confirmation").flag()
   private val all by
       option("--all", "-a", help = "Delete all local state: operators, EULA and logs too").flag()
-  private val stateDir = File(System.getProperty("user.dir"), STATE_DIR)
+  private val projectDir = File(System.getProperty("user.dir"))
+  private val stateDir = File(projectDir, STATE_DIR)
 
   override fun help(context: Context) = "Delete the dev world"
 
   override fun run() {
     try {
-      clean()
+      if (stateDir.isDirectory) withoutSession(::clean) else clean()
     } finally {
       ui.endView()
     }
   }
 
+  private fun withoutSession(work: () -> Unit) {
+    val lock =
+        try {
+          SessionLock.take(projectDir)
+        } catch (e: IOException) {
+          ui.block { error("Cannot write to $STATE_DIR: ${e.message}") }
+          throw ProgramResult(1)
+        }
+    if (lock == null) {
+      ui.block {
+        error("A 'propel dev' is running in this project")
+        status("Stop it first, or press ${Key.RESET_WORLD.howTo} there to start the world over")
+      }
+      throw ProgramResult(1)
+    }
+    lock.use { work() }
+  }
+
   private fun clean() {
-    val present = stateDir.listFiles().orEmpty().sortedBy { it.name }
-    val (doomed, kept) = present.partition { all || it.name in WORLD_STATE }
+    // The lock stays: whoever waits for it would have another file than whoever comes after.
+    val present = stateDir.listFiles().orEmpty().filter { it.name != SessionLock.FILE }
+    val (doomed, kept) =
+        present
+            .flatMap { if (all || it.name != DevState.NATIVE_DIR) listOf(it) else contentsOf(it) }
+            .sortedBy(::label)
+            .partition { all || it.name in WORLD_STATE }
     if (doomed.isEmpty()) {
       ui.block {
         status("Nothing to clean")
@@ -64,6 +95,8 @@ internal class CleanCommand(
       success("Clean. The next 'propel dev' starts with a fresh world")
     }
   }
+
+  private fun contentsOf(directory: File): List<File> = directory.listFiles().orEmpty().toList()
 
   private fun TerminalUI.keptLine(kept: List<File>) {
     if (kept.isEmpty()) return
@@ -100,13 +133,14 @@ internal class CleanCommand(
     )
   }
 
-  private fun label(entry: File): String = if (entry.isDirectory) "${entry.name}/" else entry.name
+  private fun label(entry: File): String =
+      entry.relativeTo(stateDir).invariantSeparatorsPath + if (entry.isDirectory) "/" else ""
 
   companion object {
     /** A project's local, uncommitted state. */
     const val STATE_DIR = ".propel"
 
-    /** The dev worlds of both modes, and the digest of the seed each started from. */
-    private val WORLD_STATE = setOf("dev-world", "seed-world.sha256", DevState.NATIVE_DIR)
+    /** A mode's dev world and the digest of its seed. The native mode has a directory for its. */
+    private val WORLD_STATE = setOf(DevWorldStore.DIRECTORY, SeedWorldTracker.DIGEST_FILE)
   }
 }

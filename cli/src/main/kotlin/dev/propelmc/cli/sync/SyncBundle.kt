@@ -30,7 +30,7 @@ private const val BUFFER = 1 shl 16
 
 /** Writes a bundle to [out]. [finish] completes it and leaves [out] open. */
 internal class BundleWriter(out: OutputStream) {
-  private val gzip = FastGzip(out)
+  private val gzip = PlainGzip(out)
   private val data = DataOutputStream(gzip)
   private val buffer = ByteArray(BUFFER)
 
@@ -67,10 +67,14 @@ internal class BundleWriter(out: OutputStream) {
     gzip.flush()
   }
 
-  /** Worlds are compressed already, so more than the fastest level only costs time. */
-  private class FastGzip(out: OutputStream) : GZIPOutputStream(out, BUFFER) {
+  /**
+   * Worlds and jars are compressed already, and what this writes goes no further than a server on
+   * this machine, so to compress it again only costs time. The companion does so nevertheless, at
+   * the fastest level: it holds its bundle in the server's memory until it is sent.
+   */
+  private class PlainGzip(out: OutputStream) : GZIPOutputStream(out, BUFFER) {
     init {
-      def.setLevel(Deflater.BEST_SPEED)
+      def.setLevel(Deflater.NO_COMPRESSION)
     }
   }
 }

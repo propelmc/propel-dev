@@ -1,13 +1,13 @@
 package dev.propelmc.cli.session
 
 import dev.propelmc.cli.gradle.MetadataResult
-import dev.propelmc.cli.gradle.ProjectMetadata
 import dev.propelmc.cli.testing.FakeGradleBridge
+import dev.propelmc.cli.testing.shopMetadata
 import dev.propelmc.cli.ui.RecordingTerminal
 import dev.propelmc.cli.ui.TerminalUI
+import dev.propelmc.cli.watch.FileWatcher
 import java.io.File
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
@@ -30,70 +30,28 @@ class ProjectBuildTest {
     return gradle.calls.toList()
   }
 
-  // ── What a change makes it forget ───────────────────────────────────
-
   @Test
-  fun `the metadata is asked for once, and a compile does without it from then on`() {
-    assertEquals(listOf("metadataFast"), callsOf { build.compiled() })
-    assertEquals(listOf("compileOnly"), callsOf { build.compiled() })
-    assertEquals(emptyList<String>(), callsOf { build.metadata() })
+  fun `every compile asks the build where everything is`() {
+    val before = gradle.nextMetadataFast!!
+    assertEquals(MetadataResult.Success(before), build.compile())
+    val moved = before.copy(classesDirs = listOf("elsewhere"))
+    gradle.nextMetadataFast = moved
+    assertEquals(MetadataResult.Success(moved), build.compile())
+    assertEquals(listOf("metadata"), callsOf { build.pack() })
   }
 
   @Test
-  fun `a source changes nothing about the build`() {
-    build.metadata()
-    val sources = listOf("src/main/java/A.java", "src/main/kotlin/B.kt").map { pathOf(it) }
+  fun `a build script is read again once it has changed, or when somebody asks for that`() {
+    val others = listOf("src/main/java/A.java", "src/main/resources/plugin.yml").map(::pathOf)
+    assertEquals(emptyList<String>(), callsOf { build.changed(others) })
     assertEquals(
-        emptyList<String>(),
-        callsOf {
-          build.changed(sources)
-          build.metadata()
-        },
+        listOf("close"),
+        callsOf { build.changed(others + pathOf("gradle/libs.versions.toml")) },
     )
+    assertEquals(listOf("close"), callsOf { build.forget() })
   }
 
-  @Test
-  fun `a resource may, and a build script does`() {
-    build.metadata()
-    for ((path, calls) in
-        mapOf(
-            "src/main/resources/plugin.yml" to listOf("metadataFast"),
-            "build.gradle.kts" to listOf("close", "metadataFast"),
-        )) {
-      assertEquals(
-          calls,
-          callsOf {
-            build.changed(listOf(pathOf(path)))
-            build.metadata()
-          },
-      )
-    }
-  }
-
-  @Test
-  fun `a refresh asks again`() {
-    build.metadata()
-    assertEquals(
-        listOf("metadataFast"),
-        callsOf {
-          build.refresh()
-          build.compiled()
-        },
-    )
-  }
-
-  @Test
-  fun `what fails is not remembered`() {
-    gradle.nextMetadataFastResult = MetadataResult.TaskFailed
-    assertSame(MetadataResult.TaskFailed, build.compiled())
-    gradle.nextMetadataFastResult = null
-    build.compiled()
-    gradle.nextBuildResult = false
-    assertSame(MetadataResult.TaskFailed, build.compiled())
-    assertEquals(listOf("metadata"), callsOf { build.packaged() })
-  }
-
-  private fun pathOf(path: String) = ProjectBuild.pathOf(File(project, path))
+  private fun pathOf(path: String) = FileWatcher.pathOf(File(project, path))
 
   // ── What goes to the server ─────────────────────────────────────────
 
@@ -107,17 +65,11 @@ class ProjectBuildTest {
     write("c/classes/Sibling.class")
     val files =
         BuildFiles(
-            ProjectMetadata(
-                jarPath = "build/libs/shop.jar",
-                paperApiVersion = "26.3",
-                mainClass = "com.example.Shop",
-                pluginName = "Shop",
-                projectDir = project.path,
-                version = "1.0",
-                classesDirs = listOf("classes/java", "classes/kotlin").map { absolute(it) },
-                resourcesDir = absolute("resources"),
-                runtimeClasspath =
-                    listOf("a/lib.jar", "b/lib.jar", "missing.jar", "c/classes").map(::absolute),
+            shopMetadata(
+                project,
+                listOf("classes/java", "classes/kotlin").map(::file),
+                file("resources"),
+                listOf("a/lib.jar", "b/lib.jar", "missing.jar", "c/classes").map(::file),
             )
         )
 
@@ -130,7 +82,7 @@ class ProjectBuildTest {
             "libs/1-lib.jar" to "b/lib.jar",
             "libs/2-classes/Sibling.class" to "c/classes/Sibling.class",
         ),
-        files.files.mapValues { it.value.toFile().readText() },
+        files.files().mapValues { it.value.toFile().readText() },
     )
 
     val request = files.loadRequest()
@@ -147,18 +99,9 @@ class ProjectBuildTest {
   @Test
   fun `a project without resources or libraries sends its classes alone`() {
     write("classes/Shop.class")
-    val metadata =
-        ProjectMetadata(
-            jarPath = "build/libs/shop.jar",
-            paperApiVersion = "26.3",
-            mainClass = "Shop",
-            pluginName = "Shop",
-            projectDir = project.path,
-            version = "1.0",
-            classesDirs = listOf(absolute("classes")),
-        )
-    assertEquals(setOf("classes/0/Shop.class"), BuildFiles(metadata).files.keys)
+    val metadata = shopMetadata(project, listOf(file("classes")))
+    assertEquals(setOf("classes/0/Shop.class"), BuildFiles(metadata).files().keys)
   }
 
-  private fun absolute(path: String) = File(project, path).path
+  private fun file(path: String) = File(project, path)
 }

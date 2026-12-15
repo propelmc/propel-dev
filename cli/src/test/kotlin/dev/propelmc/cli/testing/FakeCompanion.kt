@@ -15,7 +15,7 @@ import java.util.TreeMap
 
 /**
  * A server's inside, as far as a session can tell: it takes files, loads the world and the plugin,
- * patches classes and gives its files back. [files] is everything it holds, by logical path.
+ * patches classes and gives its files back, each by its logical path.
  */
 internal class FakeCompanion(
     token: String,
@@ -42,9 +42,11 @@ internal class FakeCompanion(
       val hidesCompanionPort: Boolean = false,
   )
 
-  val files = TreeMap<String, String>()
+  /** Whether the plugin and its state were in the snapshot: nothing is pushed to such a server. */
+  @Volatile private var isNative = false
+  private val files = TreeMap<String, String>()
   private val gson = Gson()
-  private val pushedRoots = mutableSetOf<String>()
+  private val sharedRoots = mutableSetOf<String>()
   private var incoming = ByteArrayOutputStream()
 
   private val socket =
@@ -89,6 +91,7 @@ internal class FakeCompanion(
         out.reply("worldReport", id, behavior.worldProblem)
       }
       "load" -> {
+        isNative = message.get("jarPath").asString.isEmpty()
         if (behavior.loadProblem == null) {
           val config = "plugins/${message.get("pluginName").asString}/config.yml"
           synchronized(files) { files.putIfAbsent(config, "default") }
@@ -146,19 +149,28 @@ internal class FakeCompanion(
     BundleReader(incoming.toByteArray().inputStream()).read(target)
     incoming = ByteArrayOutputStream()
     for ((path, content) in received) change(path, content.toString())
-    pushedRoots += received.keys.map { it.substringBefore('/') }
+    sharedRoots += received.keys.map { it.substringBefore('/') }
     if (behavior.ignores != "pushFiles") {
       out.reply("filesPushed", chunk.get("requestId").asString, behavior.pushProblem)
     }
   }
 
-  /** As the real one: only what it got can be missing, and the build is not given back. */
+  /**
+   * As the real one: a root goes back if its files go on from the CLI's, and only then can one be
+   * missing. [isNative] servers started with everything. The build is not given back.
+   */
   private fun give(out: FakeCompanionSocket, request: PullDeltaRequest) {
     out.reply("filesDelta", request.requestId, behavior.pullProblem) {
       add("skipped", gson.toJsonTree(behavior.skipped))
     }
     if (behavior.pullProblem != null) return
-    val mine = contents().filterKeys { !it.startsWith("build/") }
+    val isShared = { path: String ->
+      val root = path.substringBefore('/')
+      isNative ||
+          root in sharedRoots ||
+          request.manifest.keys.none { it.substringBefore('/') == root }
+    }
+    val mine = contents().filterKeys { !it.startsWith("build/") && isShared(it) }
     val bytes = ByteArrayOutputStream()
     val bundle = BundleWriter(bytes)
     for ((path, text) in mine) {
@@ -166,8 +178,9 @@ internal class FakeCompanion(
       bundle.file(path, text.byteInputStream())
     }
     for (path in request.manifest.keys - mine.keys) {
-      if (path.substringBefore('/') in pushedRoots) bundle.deleted(path)
+      if (isShared(path)) bundle.deleted(path)
     }
+    sharedRoots += mine.keys.map { it.substringBefore('/') }
     bundle.finish()
     out.send(Chunks.encode(request.requestId, bytes.size(), last = true), bytes.toByteArray())
   }

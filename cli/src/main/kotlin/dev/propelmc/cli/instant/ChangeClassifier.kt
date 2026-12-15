@@ -64,7 +64,8 @@ internal class ChangeClassifier {
    * The two snapshots must describe the same output tree before any per-class diff means anything.
    * When a build-config edit moves the classes dirs, the new capture reads unchanged classes from a
    * new path: they'd all read as absent from the baseline, be sent as "new classes", and the
-   * companion would no-op every one of them while the CLI reported them patched.
+   * companion would no-op every one of them while the CLI reported them patched. The libraries are
+   * not read at all, and so must be the same ones.
    */
   private fun compareLayout(
       baseline: BuildCandidate,
@@ -76,6 +77,8 @@ internal class ChangeClassifier {
           EscalationKind.OUTPUT_LAYOUT_CHANGED,
           "build output directories changed since the last confirmed load",
       )
+    } else if (baseline.libraries != candidate.libraries) {
+      verdict.escalate(EscalationKind.LIBRARIES_CHANGED, "the plugin's libraries changed")
     }
   }
 

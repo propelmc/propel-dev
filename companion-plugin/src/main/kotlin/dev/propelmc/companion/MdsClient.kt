@@ -82,6 +82,7 @@ class MdsClient(
       // Metadata can be any JSON; what isn't an object has none of these.
       val metadata = gson.fromJson(body, com.google.gson.JsonElement::class.java)
       val fields = metadata as? JsonObject ?: JsonObject()
+      // Mirror of the names that the CLI's `ServerHost` sends.
       return Metadata(
           version = version,
           devToken = fields.text("dev_token"),

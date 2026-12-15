@@ -1,6 +1,5 @@
 package dev.propelmc.cli.instant
 
-import dev.propelmc.cli.gradle.GradleBridge
 import dev.propelmc.cli.gradle.ProjectMetadata
 import dev.propelmc.cli.ipc.CompanionWire
 import dev.propelmc.cli.ipc.InstantSwapRequest
@@ -14,7 +13,7 @@ import java.io.File
 
 /**
  * What one attempt came to. [Patched] and [NoChange] end the rebuild, [Escalate] and [Disabled]
- * fall through to the full swap, and [CompileFailed] ends it as a build failure.
+ * fall through to the full swap.
  */
 internal sealed class InstantOutcome {
   data class Patched(val patchedCount: Int, val durationMs: Long) : InstantOutcome()
@@ -27,8 +26,6 @@ internal sealed class InstantOutcome {
 
   /** Switched off with `--no-instant`: swap silently, the user knows. */
   object Disabled : InstantOutcome()
-
-  object CompileFailed : InstantOutcome()
 }
 
 /** What the banner at the start of a session says about the lane. */
@@ -44,20 +41,16 @@ internal sealed class InstantBanner {
 }
 
 /**
- * The fast lane in front of the full swap: compile, classify what changed against the build the
- * server is confirmed to run, and when only method bodies changed, patch them into the running
+ * The fast lane in front of the full swap: classify what the last compile changed against the build
+ * the server is confirmed to run, and when only method bodies changed, patch them into the running
  * server. Anything else escalates with a named reason, at the cost of the one swap it would have
  * taken anyway.
  *
- * [fastMetadata] answers with the build's current paths, or null when they are unknown. Its owner
- * must drop what it cached when a build script changes: a moved classes directory would otherwise
- * be classified against stale paths.
+ * One lane serves a whole session, with every server in it.
  */
 internal class InstantLane(
-    private val gradle: GradleBridge,
     private val ui: TerminalUI,
     private val enabled: Boolean,
-    private val fastMetadata: () -> ProjectMetadata?,
 ) {
 
   private companion object {
@@ -71,34 +64,31 @@ internal class InstantLane(
 
   private val classifier = ChangeClassifier()
 
-  // An escalated rebuild captures the same output twice: here, and when its swap is confirmed.
+  // An escalated rebuild captures the same output three times: for the attempt, before the server
+  // gets it, and when its swap is confirmed.
   private val captureCache = CaptureCache()
 
   /**
-   * Runs one attempt. Only `classes` is built: a patch never pays for a jar. Prints how the build
-   * went; the caller prints the outcome.
+   * Runs one attempt for [build], which has just been compiled. A patch never pays for a jar. The
+   * caller prints the outcome.
    */
   fun attempt(
       companion: CompanionLink,
-      metadata: ProjectMetadata,
+      build: ProjectMetadata,
       baseline: BaselineTracker,
   ): InstantOutcome {
-    if (!compile(companion)) return InstantOutcome.CompileFailed
     if (!enabled) return InstantOutcome.Disabled
-
     val confirmed = baseline.confirmed()
-    val build = fastMetadata()
     return when {
       !companion.isConnected -> InstantOutcome.Escalate("server not running")
       confirmed == null -> InstantOutcome.Escalate("no confirmed baseline yet")
-      build == null -> InstantOutcome.Escalate("build metadata unavailable")
       build.effectiveClassesDirs.isEmpty() ->
           InstantOutcome.Escalate("no class output dirs in build metadata")
       companion.capability == RedefineCapability.NONE ->
           InstantOutcome.Escalate("server JVM reports no redefine capability")
       else -> {
         val candidate = capture(build)
-        val changes = classifier.classify(confirmed, candidate, metadata.mainClass)
+        val changes = classifier.classify(confirmed, candidate, build.mainClass)
         when (changes.requirement) {
           RedefineRequirement.NONE -> InstantOutcome.NoChange
           RedefineRequirement.UNSAFE ->
@@ -106,28 +96,10 @@ internal class InstantLane(
                   changes.escalations.firstOrNull()?.description ?: "unsafe change"
               )
           RedefineRequirement.BODY_ONLY ->
-              patch(companion, metadata.pluginName, baseline, candidate, changes)
+              patch(companion, build.pluginName, baseline, candidate, changes)
         }
       }
     }
-  }
-
-  /**
-   * The compile step, with its broadcast and its success or failure line. Also for the rebuilds
-   * that skip the lane, so that they cannot report differently.
-   */
-  fun compile(companion: CompanionLink): Boolean {
-    companion.sendStatus(CompanionWire.STATE_BUILDING)
-    val start = System.currentTimeMillis()
-    val succeeded = gradle.compileOnly()
-    val duration = formatDurationMs(System.currentTimeMillis() - start)
-    if (succeeded) {
-      ui.success("Build succeeded", duration)
-    } else {
-      ui.error("Build failed", duration)
-      companion.sendStatus(CompanionWire.STATE_ERROR, message = "Build failed")
-    }
-    return succeeded
   }
 
   /**
@@ -136,12 +108,12 @@ internal class InstantLane(
    */
   fun runOrEscalate(
       companion: CompanionLink,
-      metadata: ProjectMetadata,
+      build: ProjectMetadata,
       baseline: BaselineTracker,
       startedAt: Long,
       fallbackLabel: String,
   ): PhaseEnd? =
-      when (val outcome = attempt(companion, metadata, baseline)) {
+      when (val outcome = attempt(companion, build, baseline)) {
         is InstantOutcome.Patched -> {
           val total = formatDurationMs(System.currentTimeMillis() - startedAt)
           val classes = if (outcome.patchedCount == 1) "class" else "classes"
@@ -158,7 +130,6 @@ internal class InstantLane(
           companion.sendStatus(CompanionWire.STATE_READY)
           PhaseEnd.Watching
         }
-        InstantOutcome.CompileFailed -> PhaseEnd.Waiting
         is InstantOutcome.Escalate -> {
           ui.info("Instant:", "${outcome.reason} — $fallbackLabel")
           null
@@ -200,16 +171,25 @@ internal class InstantLane(
     }
   }
 
+  /** The output of [build] as it is on disk now. */
+  fun capture(build: ProjectMetadata): BuildCandidate =
+      BuildCandidate.capture(
+          build.effectiveClassesDirs.map(::File),
+          build.resourcesDir.takeIf { it.isNotEmpty() }?.let(::File),
+          captureCache,
+          build.runtimeClasspath.map(::File),
+      )
+
   /**
-   * Makes the current build output the confirmed baseline. Call it when a full swap succeeded: the
-   * moment the server is known to run exactly this build.
+   * Makes [sent] the confirmed baseline, which was [capture]d before the server got its files. Call
+   * it when a full swap succeeded.
    *
-   * Without metadata there is no telling what the server loaded, so the baseline is dropped rather
-   * than left vouching for the build before: the next rebuild then swaps, which is always safe.
+   * When the output is another one by now, something has compiled in the meantime (an IDE does),
+   * and which of the two the server loaded is anybody's guess. Then the baseline is dropped: the
+   * next rebuild swaps, which is always safe.
    */
-  fun confirmFullSwap(baseline: BaselineTracker) {
-    val build = fastMetadata() ?: return baseline.reset()
-    baseline.confirmFullSwap(capture(build))
+  fun confirmFullSwap(baseline: BaselineTracker, sent: BuildCandidate, build: ProjectMetadata) {
+    if (sent.isSameBuildAs(capture(build))) baseline.confirmFullSwap(sent) else baseline.reset()
   }
 
   /** What the banner should say. Asks the live server, so call it after the handshake. */
@@ -220,11 +200,4 @@ internal class InstantLane(
             InstantBanner.Unavailable("no agent in the server JVM")
         else -> InstantBanner.Armed
       }
-
-  private fun capture(build: ProjectMetadata): BuildCandidate =
-      BuildCandidate.capture(
-          build.effectiveClassesDirs.map(::File),
-          build.resourcesDir.takeIf { it.isNotEmpty() }?.let(::File),
-          captureCache,
-      )
 }

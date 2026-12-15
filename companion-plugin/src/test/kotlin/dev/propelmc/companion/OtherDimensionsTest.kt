@@ -36,12 +36,6 @@ class OtherDimensionsTest {
   private fun load(world: World?) =
       others.onChunkLoad(ChunkLoadEvent(world!!.getChunkAt(0, 0), false))
 
-  private fun write(path: String, text: String) =
-      File(root, path).apply {
-        parentFile.mkdirs()
-        writeText(text)
-      }
-
   @Test
   fun `finds the two worlds by the name of the default one`() {
     assertNull(others.find(SyncPaths.NETHER))
@@ -89,26 +83,15 @@ class OtherDimensionsTest {
   }
 
   @Test
-  fun `the chunks of the old layout move up, and nothing else stays`() {
-    for (path in listOf("region/r.0.0.mca", "entities/r.0.0.mca", "data/raids.dat")) {
-      write("nether/DIM-1/$path", path)
-    }
-    write("nether/level.dat", "level")
-    write("nether/paper-world.yml", "a: 1")
+  fun `what is generated again has the same seed`() {
+    server.createWorld(
+        WorldCreator("${WorldsServerMock.VOID}_nether")
+            .environment(World.Environment.NETHER)
+            .seed(42)
+    )
 
-    OtherDimensions.modernize(File(root, "nether"))
+    others.replace(SyncPaths.NETHER) {}
 
-    assertEquals(setOf("region", "entities"), File(root, "nether").list()!!.toSet())
-    assertEquals("region/r.0.0.mca", File(root, "nether/region/r.0.0.mca").readText())
-  }
-
-  @Test
-  fun `the new layout stays as it is`() {
-    write("end/region/r.0.0.mca", "an island")
-    write("end/data/raids.dat", "raids")
-
-    OtherDimensions.modernize(File(root, "end"))
-
-    assertEquals(setOf("region", "data"), File(root, "end").list()!!.toSet())
+    assertEquals(42, others.find(SyncPaths.NETHER)!!.seed)
   }
 }

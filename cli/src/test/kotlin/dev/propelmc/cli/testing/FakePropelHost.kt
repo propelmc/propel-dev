@@ -13,8 +13,6 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.TimeUnit
 
 /**
  * A Propel that remembers: it builds snapshots, runs servers with a [FakeCompanion] in them and
@@ -39,6 +37,9 @@ internal class FakePropelHost : AutoCloseable {
   @Volatile var removeProblem: Problem? = null
   @Volatile var killProblem: Problem? = null
 
+  /** Another port of this machine that Propel passes on to the servers. */
+  @Volatile var alsoForwards: Int? = null
+
   /** What the companions of the servers to come do. */
   @Volatile var behavior = FakeCompanion.Behavior()
 
@@ -62,8 +63,7 @@ internal class FakePropelHost : AutoCloseable {
     val metadata: JsonObject? = metadata
     val companion: FakeCompanion? = token?.let { FakeCompanion(it, events, behavior) }
     val gamePort = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
-    private val log = LinkedBlockingQueue<String>()
-    private val ended = CountDownLatch(1)
+    private val log = CopyOnWriteArrayList<String>()
 
     @Volatile
     var isUp = true
@@ -73,19 +73,15 @@ internal class FakePropelHost : AutoCloseable {
       log += line
     }
 
-    fun nextLine(): String? {
-      while (!ended.await(0, TimeUnit.MILLISECONDS)) {
-        log.poll(20, TimeUnit.MILLISECONDS)?.let {
-          return it
-        }
-      }
-      return log.poll()
+    /** The line at [index], which may be yet to come. Null once the server ended without it. */
+    fun line(index: Int): String? {
+      while (index >= log.size && isUp) Thread.sleep(LOG_POLL_MS)
+      return log.getOrNull(index)
     }
 
     /** Ends as a server does that was killed, or that crashed. */
     fun end() {
       isUp = false
-      ended.countDown()
       companion?.close()
       gamePort.close()
     }
@@ -95,6 +91,14 @@ internal class FakePropelHost : AutoCloseable {
   private val daemon = FakePropelDaemon.unix(::answer)
 
   fun client() = PropelClient(daemon.target, token = null)
+
+  /** Makes a snapshot as useless as one is after its expiry or an update of Propel's. */
+  fun expire(snapshot: String) = synchronized(snapshots) { snapshots[snapshot] = "" }
+
+  private fun expired(snapshot: String): Reply? =
+      Problem("snapshot_stale", "snapshot $snapshot was taken by another Propel")
+          .takeIf { synchronized(snapshots) { snapshots[snapshot] }.isNullOrEmpty() }
+          ?.let(::problem)
 
   /** Breaks every connection to Propel. The servers are still there. */
   fun dropConnections() = daemon.dropConnections()
@@ -117,7 +121,7 @@ internal class FakePropelHost : AutoCloseable {
       path.startsWith("snapshots/") -> removeSnapshot(id)
       path == "instances" -> spawn(body(request))
       path.endsWith("/reset") -> reset(id)
-      path.endsWith("/logs") -> logs(id)
+      path.endsWith("/logs") -> logs(id, from = request.path.substringAfter("from=", "0").toInt())
       request.method == "DELETE" -> kill(id)
       else -> find(id)?.let { json(describe(it)) } ?: notFound(id)
     }
@@ -160,7 +164,7 @@ internal class FakePropelHost : AutoCloseable {
       return problem(it)
     }
     events += "removed $id"
-    synchronized(snapshots) { snapshots[id] = "" }
+    expire(id)
     return json("""{"id":"$id"}""")
   }
 
@@ -169,6 +173,9 @@ internal class FakePropelHost : AutoCloseable {
       return problem(it)
     }
     val snapshot = request.get("snapshot").asString
+    expired(snapshot)?.let {
+      return it
+    }
     val metadata = request.get("metadata")?.takeIf { it.isJsonObject }?.asJsonObject
     events += "spawn $snapshot"
     return json(describe(start(request.get("name").asString, snapshot, metadata)))
@@ -182,6 +189,9 @@ internal class FakePropelHost : AutoCloseable {
       return problem(it)
     }
     val old = find(id) ?: return notFound(id)
+    expired(old.snapshot)?.let {
+      return it
+    }
     events += "reset"
     old.end()
     return json(describe(start(old.name, old.snapshot, old.metadata)))
@@ -198,18 +208,20 @@ internal class FakePropelHost : AutoCloseable {
     return json("""{"id":"$id","state":"gone"}""")
   }
 
-  private fun logs(id: String): Reply {
+  private fun logs(id: String, from: Int): Reply {
     val server = find(id) ?: return notFound(id)
     return ndjson { write ->
       var offset = 0
-      while (true) {
-        val line = server.nextLine() ?: break
+      for (index in generateSequence(0) { it + 1 }) {
+        val line = server.line(index) ?: break
         val next = offset + line.length + 1
-        val json = JsonObject()
-        json.addProperty("offset", offset)
-        json.addProperty("next", next)
-        json.addProperty("text", line)
-        write("$json\n")
+        if (offset >= from) {
+          val json = JsonObject()
+          json.addProperty("offset", offset)
+          json.addProperty("next", next)
+          json.addProperty("text", line)
+          write("$json\n")
+        }
         offset = next
       }
     }
@@ -226,6 +238,7 @@ internal class FakePropelHost : AutoCloseable {
         )
     if (!behavior.hidesGamePort) forward(GAME, server.gamePort.localPort)
     server.companion?.port?.let { forward(COMPANION, it) }
+    alsoForwards?.let { forward(EXTRA, it) }
     return JsonObject()
         .apply {
           addProperty("id", server.id)
@@ -238,8 +251,10 @@ internal class FakePropelHost : AutoCloseable {
   }
 
   private companion object {
+    const val LOG_POLL_MS = 10L
     const val GAME = 25_565
     const val COMPANION = 7_173
+    const val EXTRA = 8_123
     const val NOT_FOUND = 404
     const val CONFLICT = 409
     const val UNAVAILABLE = 503

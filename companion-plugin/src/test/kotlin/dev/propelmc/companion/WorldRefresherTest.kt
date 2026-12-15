@@ -2,6 +2,7 @@ package dev.propelmc.companion
 
 import dev.propelmc.companion.testing.WorldsServerMock
 import java.io.File
+import org.bukkit.Difficulty
 import org.bukkit.WorldCreator
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -111,6 +112,33 @@ class WorldRefresherTest {
 
     assertInstanceOf(WorldRefresher.Outcome.Ok::class.java, outcome)
     assertEquals(42, creators.single().seed())
+  }
+
+  @Test
+  fun `a generated world is as difficult as the server's own, and one with files as it was`() {
+    val default = server.worlds.first()
+    default.difficulty = Difficulty.HARD
+    default.isHardcore = true
+    createWorldFiles("devworld")
+
+    refresher.refresh("fresh", generation = emptyMap())
+    refresher.refresh("devworld")
+
+    val fresh = checkNotNull(server.getWorld("fresh"))
+    assertEquals(Difficulty.HARD to true, fresh.difficulty to fresh.isHardcore)
+    val kept = checkNotNull(server.getWorld("devworld"))
+    assertEquals(false, kept.isHardcore)
+    assertTrue(kept.difficulty != Difficulty.HARD)
+  }
+
+  @Test
+  fun `players come back to the refreshed world, where the server knows of such a thing`() {
+    createWorldFiles("devworld")
+    refresher.refresh("devworld")
+    assertSame(server.getWorld("devworld"), server.respawnWorld)
+
+    server.hasRespawnWorld = false
+    assertInstanceOf(WorldRefresher.Outcome.Ok::class.java, refresher.refresh("devworld"))
   }
 
   @Test

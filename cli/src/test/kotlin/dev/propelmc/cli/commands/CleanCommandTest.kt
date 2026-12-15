@@ -1,5 +1,6 @@
 package dev.propelmc.cli.commands
 
+import dev.propelmc.cli.session.SessionLock
 import dev.propelmc.cli.testing.RenderTestBase
 import dev.propelmc.cli.ui.RecordingTerminal
 import dev.propelmc.cli.ui.assertEmittedInOrder
@@ -18,6 +19,10 @@ class CleanCommandTest : RenderTestBase() {
     val (ui, terminal) = newUi()
     return CleanCommand(ui, newPrompts(terminal)) to terminal
   }
+
+  /** What is left, but for the lock that the command itself takes there. */
+  private fun left(directory: String = ".propel"): List<String> =
+      file(directory).list().orEmpty().filter { it != SessionLock.FILE }.sorted()
 
   private fun worldAndLogs() {
     write(".propel/dev-world/region/r.0.0.mca", "x".repeat(2048))
@@ -42,7 +47,7 @@ class CleanCommandTest : RenderTestBase() {
 
     assertEquals(0, cmd.exitCode("--force"))
 
-    assertEquals(listOf("logs", "ops.json"), file(".propel").list()!!.sorted())
+    assertEquals(listOf("logs", "ops.json"), left())
     assertTrue(file("propel.toml").isFile)
     t.assertEmittedInOrder(
         "This will delete:",
@@ -58,12 +63,57 @@ class CleanCommandTest : RenderTestBase() {
   @Test
   fun `the world of native mode is a dev world too`() {
     write(".propel/native/dev-world/world/level.dat", "level")
+    write(".propel/native/seed-world.sha256", "abc")
+    write(".propel/native/ops.json", "[]")
     write(".propel/eula", "accepted")
-    val (cmd, _) = newCommand()
+    val (cmd, t) = newCommand()
 
     assertEquals(0, cmd.exitCode("--force"))
 
-    assertEquals(listOf("eula"), file(".propel").list()!!.toList())
+    assertEquals(listOf("eula", "native"), left())
+    assertEquals(listOf("ops.json"), left(".propel/native"))
+    t.assertEmittedInOrder(
+        "Kept: eula, native/ops.json. Use --all",
+        "Deleted native/dev-world/",
+        "Deleted native/seed-world.sha256",
+    )
+  }
+
+  @Test
+  fun `--all takes the native mode's directory as a whole`() {
+    write(".propel/native/dev-world/world/level.dat", "level")
+    write(".propel/native/ops.json", "[]")
+    val (cmd, t) = newCommand()
+
+    assertEquals(0, cmd.exitCode("--all", "--force"))
+
+    assertEquals(emptyList<String>(), left())
+    t.assertEmittedInOrder("Deleted native/")
+  }
+
+  @Test
+  fun `nothing is deleted while a session runs, which would write its world back`() {
+    worldAndLogs()
+    SessionLock.take(canonicalTempDir)!!.use {
+      val (cmd, t) = newCommand()
+      assertEquals(1, cmd.exitCode("--all", "--force"))
+      t.assertEmittedInOrder("A 'propel dev' is running in this project", "r + Enter")
+      t.assertViewClosed()
+    }
+    assertTrue(file(".propel/dev-world/region/r.0.0.mca").isFile)
+
+    assertEquals(0, newCommand().first.exitCode("--force"))
+    assertFalse(file(".propel/dev-world").exists())
+  }
+
+  @Test
+  fun `without a way to tell whether a session runs, nothing is deleted`() {
+    worldAndLogs()
+    file(".propel/${SessionLock.FILE}").mkdirs() // So it cannot be opened.
+    val (cmd, t) = newCommand()
+    assertEquals(1, cmd.exitCode("--force"))
+    t.assertEmittedInOrder("Cannot write to .propel: ")
+    assertTrue(file(".propel/dev-world/region/r.0.0.mca").isFile)
   }
 
   @Test
@@ -73,7 +123,7 @@ class CleanCommandTest : RenderTestBase() {
 
     assertEquals(0, cmd.exitCode("--all", "-f"))
 
-    assertEquals(emptyList<String>(), file(".propel").list()!!.toList())
+    assertEquals(emptyList<String>(), left())
     assertTrue(file("propel.toml").isFile)
     assertFalse(t.writes.any { it.contains("Kept:") })
   }
@@ -112,7 +162,7 @@ class CleanCommandTest : RenderTestBase() {
 
     assertEquals(0, newCommand().first.exitCode("--force"))
 
-    assertEquals(emptyList<String>(), file(".propel").list()!!.toList())
+    assertEquals(emptyList<String>(), left())
     assertEquals("precious", File(shared, "level.dat").readText())
   }
 

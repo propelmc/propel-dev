@@ -110,16 +110,6 @@ class StateSyncTest {
   }
 
   @Test
-  fun `a push can be for the build alone`() {
-    write("dev-world/dev/level.dat", "level")
-    val jar = write("build/shop.jar", "jar")
-
-    answering({ sync.push(scope, mapOf("a.jar" to jar), withState = false) }, pushOk, after = 3)
-
-    assertEquals(mapOf("build/a.jar" to "jar"), pushed())
-  }
-
-  @Test
   fun `a pull asks with what is here and applies what comes`() {
     write("dev-world/dev/level.dat", "level")
     val bundle = ByteArrayOutputStream()

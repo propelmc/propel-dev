@@ -18,8 +18,6 @@ import java.util.concurrent.CopyOnWriteArrayList
 class FakeGradleBridge(
     projectDir: File,
     ui: TerminalUI,
-    var nextBuildResult: Boolean = true,
-    var nextCleanResult: Boolean = true,
     var nextMetadata: ProjectMetadata? =
         ProjectMetadata(
             jarPath = "build/libs/test.jar",
@@ -41,36 +39,28 @@ class FakeGradleBridge(
   /** See [nextMetadataResult]. */
   var nextMetadataFastResult: MetadataResult? = null
 
-  /** Ordered log of every method call, e.g. `["build", "metadata", "close"]`. */
+  /** Ordered log of every method call, e.g. `["metadataFast", "metadata", "close"]`. */
   val calls: MutableList<String> = CopyOnWriteArrayList()
 
-  /** Runs before every answer, as slow or as deaf to interrupts as a build is. */
+  /** Runs while the sources are compiled, as slow or as deaf to interrupts as a build is. */
   var duringBuild: () -> Unit = {}
 
-  override fun build(): Boolean {
-    calls += "build"
-    duringBuild()
-    return nextBuildResult
-  }
+  /** Whether the sources are right. If not, nothing gets any further than that. */
+  @Volatile var compiles = true
 
-  override fun compileOnly(): Boolean {
-    calls += "compileOnly"
-    duringBuild()
-    return nextBuildResult
-  }
-
-  override fun clean(): Boolean {
-    calls += "clean"
-    return nextCleanResult
-  }
+  /** Runs while the jar is made, after the [metadata] task has compiled once more. */
+  var duringPackaging: () -> Unit = {}
 
   override fun metadata(): MetadataResult {
     calls += "metadata"
+    duringPackaging()
     return nextMetadataResult ?: deriveResult(nextMetadata)
   }
 
   override fun metadataFast(): MetadataResult {
     calls += "metadataFast"
+    duringBuild()
+    if (!compiles) return MetadataResult.TaskFailed
     return nextMetadataFastResult ?: deriveResult(nextMetadataFast)
   }
 

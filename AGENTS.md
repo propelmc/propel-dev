@@ -14,9 +14,6 @@ and **Propel Dev owns the loop** (Gradle, file watching, patching, the dev world
 terminal). Propel Dev uses nothing of Propel but its HTTP API and forwarded ports. Never add a
 server process, a Paper download or a plugin registry client here.
 
-**State:** milestone M3. `propel dev` runs a whole session: it builds, starts a server, brings every
-save to it, and saves the world when it ends.
-
 ## Build & test
 
 ```bash
@@ -50,9 +47,11 @@ logic in `buildSrc/`.
     the daemon and wakes it, `PropelClient` has one function per endpoint. **Mirrors Propel's
     `docs/api-v1.md`, `client.rs` and `ctx.rs`.**
   - `session/`: the dev loop. `PropelDevSession` collects what happens (saves, keys, a server that
-    is gone) and has `ReloadLoop` deal with it, round by round, on one thread. `Planner` works out
-    the mode and the server a build needs, `ServerHost` is Propel's side (one server at a time,
-    by a name that only this project uses), `Deployer` brings state and plugin into a fresh one.
+    is gone) and has `ReloadLoop` deal with it, round by round, on one thread. Each round compiles
+    once. `Planner` works out the mode and the server a build needs, `ServerHost` is Propel's side
+    (one server at a time, by a name that only this project uses), `StateKeeper` fetches the state
+    from the old server and makes it ready for the next, `Deployer` brings state and plugin into
+    that one.
     `PortRelay` is `--port`, for which Propel has no field.
   - `server/`: `BaseSnapshotPreparer` builds the snapshot every server of a session starts from;
     `CompanionJarRewriter` gives the companion the plugin's `depend`s.
@@ -77,16 +76,24 @@ logic in `buildSrc/`.
 1. **Patch:** only method bodies changed, so `InstantLane` replaces them in the running server.
 2. **Swap:** the state is pulled, the same snapshot restored in the old server's place (its players
    are handed over), and state and plugin pushed into it.
-3. **Replace:** a server from another snapshot, when `propel.toml` or a file it names changed. The old
-   one runs until the new snapshot is there, or stops first when Propel has no room for both.
+3. **Replace:** a server from another snapshot, when `propel.toml` or a file it names changed, or the
+   plugin's name or dependencies. The old one runs until the new snapshot is there, or stops first
+   when Propel has no room for both. Its players are not handed over.
+
+A change to a library on the runtime classpath, a sibling project's output included, is never patched.
+A snapshot that Propel no longer takes (expired, removed, from before an update) is made again in
+the same round.
 
 In **native** mode the plugin, the world and the plugin's data are built into every snapshot,
 since Paper cannot load them late. Such a snapshot is removed with its server. Its state is in
 `.propel/native`, apart from dynamic mode's in `.propel/dev-world`: it is the server's whole level.
+The companion does not run on Folia or Fabric: such a server gets the plugin alone, and no state is
+kept.
 
 What the level itself keeps in `data/` (scoreboards, command storage, maps, raids) starts over with a
 swap in dynamic mode. The server reads those files once, as it starts, and writes them from memory
-from then on; files put there later would be ignored and overwritten.
+from then on; files put there later would be ignored and overwritten. For the same reason
+`getWorlds()[0]` is the snapshot's empty world there, not the dev world.
 
 ## Invariants
 
@@ -103,8 +110,13 @@ from then on; files put there later would be ignored and overwritten.
 - **Only a server whose deploy succeeded is ever pulled from.** One that failed halfway must not
   overwrite the state it was given. A pull that fails keeps the old server; one that is never
   answered does not, since the fix for a plugin that blocks its server has to get through.
+- **A world is thrown away only for one that can take its place.** The seed is checked before a server
+  stops or a file goes, and a server whose successor never came is saved from again.
 - **A session leaves nothing behind.** However it ends, its server is killed, by name when its id was
-  never learned. Two sessions in one project are refused (`SessionLock`).
+  never learned. Two sessions in one project are refused (`SessionLock`), and so is
+  `propel dev clean` beside one.
+- **A session removes only snapshots that it had built for one server.** Any other may be the
+  developer's or serve the next session, and none is removed while a server runs from it.
 - **The modules share no code.** The message types in `cli/ipc` and in the companion, `Framing`,
   `SyncPaths`, `SyncBundle`, the port, the warmup command, the metadata's keys and the agent's path
   are mirrored; a comment at each names its counterpart. Change

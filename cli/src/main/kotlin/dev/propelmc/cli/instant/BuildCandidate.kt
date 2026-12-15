@@ -5,9 +5,9 @@ import java.util.zip.CRC32
 
 /**
  * An immutable snapshot of one build's output: every `.class` file's bytes keyed by FQCN, a CRC per
- * resource file, and the output directories the snapshot was read from. Captured after each
- * successful compile; the [BaselineTracker] promotes a candidate to baseline only once it is
- * confirmed loaded in the live server.
+ * resource file, the output directories the snapshot was read from and the libraries that go with
+ * it. Captured after each successful compile; the [BaselineTracker] promotes a candidate to
+ * baseline only once it is confirmed loaded in the live server.
  *
  * Holding full class bytes (not just hashes) is deliberate: the classifier needs old bytes for
  * structural comparison, and the patch payload needs new bytes for the wire — plugin outputs are
@@ -18,25 +18,38 @@ import java.util.zip.CRC32
  * reads a *different* tree: every class in it looks absent from the baseline, so the classifier
  * would report a change-set of phantom new classes the companion no-ops on and the CLI reports as
  * patched. Comparing the dirs turns that into an escalation.
+ *
+ * [libraries] are the runtime classpath, each entry by its path, size and time. The server has them
+ * open, so a change to one (a new version, a sibling project built again) is never patched.
  */
 internal class BuildCandidate(
     val classes: Map<String, ByteArray>,
     val resourceCrcs: Map<String, Long>,
     val sourceDirs: List<String> = emptyList(),
+    val libraries: List<String> = emptyList(),
 ) {
   fun classCrc(fqcn: String): Long = classes[fqcn]?.let { crc32(it) } ?: 0L
+
+  /** Whether nothing was written between this capture and [other]. */
+  fun isSameBuildAs(other: BuildCandidate): Boolean =
+      sourceDirs == other.sourceDirs &&
+          libraries == other.libraries &&
+          resourceCrcs == other.resourceCrcs &&
+          classes.keys == other.classes.keys &&
+          classes.all { (fqcn, bytes) -> bytes.contentEquals(other.classes[fqcn]) }
 
   companion object {
     /**
      * Reads the build output from disk. [classesDirs] are walked for `.class` files (FQCN from the
-     * relative path); [resourcesDir] (may not exist) is walked for everything else. With a [cache],
-     * files provably unchanged since the previous capture are reused instead of re-read — see
-     * [CaptureCache] for why that can't go stale.
+     * relative path); [resourcesDir] (may not exist) is walked for everything else. [libraries] are
+     * jars and class directories. With a [cache], files provably unchanged since the previous
+     * capture are reused instead of re-read — see [CaptureCache] for why that can't go stale.
      */
     fun capture(
         classesDirs: List<File>,
         resourcesDir: File?,
         cache: CaptureCache? = null,
+        libraries: List<File> = emptyList(),
     ): BuildCandidate {
       val seen = mutableSetOf<String>()
       val classes = mutableMapOf<String, ByteArray>()
@@ -63,8 +76,22 @@ internal class BuildCandidate(
             }
       }
       cache?.retainOnly(seen)
-      return BuildCandidate(classes, resources, sourceDirs(classesDirs, resourcesDir))
+      return BuildCandidate(
+          classes,
+          resources,
+          sourceDirs(classesDirs, resourcesDir),
+          libraries.flatMap(::stampsOf),
+      )
     }
+
+    /** Not by content: a library is replaced as a whole, and some are large. */
+    private fun stampsOf(library: File): List<String> =
+        library
+            .walkTopDown()
+            .filter { it.isFile }
+            .map { "${it.absolutePath} ${it.length()} ${it.lastModified()}" }
+            .sorted()
+            .toList()
 
     /**
      * The capture's input tree, normalized so an equal list really does mean "same directories":

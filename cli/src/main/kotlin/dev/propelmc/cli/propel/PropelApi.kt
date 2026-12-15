@@ -103,8 +103,6 @@ internal data class Instance(
       ports.firstOrNull { it.guest.toLong() == guestPort }?.host?.let(HostAddress::parse)
 
   companion object {
-    /** The port Minecraft listens on in the guest, whatever the recipe says. */
-    const val GAME_PORT = 25_565L
     private val UP = setOf("starting", "ready")
   }
 }

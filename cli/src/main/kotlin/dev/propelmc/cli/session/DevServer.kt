@@ -70,7 +70,8 @@ internal class DevServer(
 
 /** Shows a server's log in the terminal, from the offset [next], or from its restore on. */
 internal class ServerLog(
-    private val client: PropelClient,
+    /** The one to ask now: a session connects to Propel again when it has to. */
+    private val client: () -> PropelClient,
     private val id: String,
     private val ui: TerminalUI,
     @Volatile private var next: Long? = null,
@@ -87,7 +88,7 @@ internal class ServerLog(
   }
 
   private fun open(): LogStream =
-      client.streamLogs(id, from = next) { line ->
+      client().streamLogs(id, from = next) { line ->
         next = line.next
         if (!isAboutTheCompanion(line.text)) ui.serverLog(formatServerLine(line.text))
       }

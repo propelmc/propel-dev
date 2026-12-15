@@ -89,4 +89,11 @@ class DevStateTest {
     )
     assertEquals(3, built.files.size)
   }
+
+  @Test
+  fun `and they are the recipe's own however it writes their place`() {
+    write(".propel/native/dev-world/@plugins/Shop/config.yml")
+    val written = recipe.copy(files = listOf(FileCopy("config.yml", "./plugins//Shop/config.yml")))
+    assertEquals(written.files, state(ReloadMode.NATIVE).builtInto(written).files)
+  }
 }

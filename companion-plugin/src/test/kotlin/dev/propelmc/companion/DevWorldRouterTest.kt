@@ -95,8 +95,12 @@ class DevWorldRouterTest {
 
   @Test
   fun `an older server's event does the same`() {
-    val legacy = LegacyDevWorldSpawnListener(DevWorldRouter(server) { devWorld })
-    @Suppress("DEPRECATION", "removal")
+    val legacy =
+        DevWorldRouter(server, isPresent = { false }) { devWorld }
+            .listeners()
+            .filterIsInstance<LegacyDevWorldSpawnListener>()
+            .single()
+    @Suppress("DEPRECATION", "removal") // What these servers have instead.
     val event =
         org.spigotmc.event.player.PlayerSpawnLocationEvent(
             server.addPlayer(),
@@ -145,7 +149,27 @@ class DevWorldRouterTest {
   }
 
   @Test
-  fun `so it does for what is thrown through it`() {
+  fun `the way out of the End leads to the dev world's spawn`() {
+    val end =
+        checkNotNull(
+            server.createWorld(
+                WorldCreator("_propel_void_the_end").environment(World.Environment.THE_END)
+            )
+        )
+    val player = server.addPlayer()
+    val from = Location(end, 0.0, 60.0, 0.0)
+
+    val home = PlayerPortalEvent(player, from, Location(void, 0.5, 64.0, 0.5))
+    server.pluginManager.callEvent(home)
+    assertEquals(devSpawn, home.to)
+
+    val item = EntityPortalEvent(player, from, Location(void, 0.5, 64.0, 0.5))
+    server.pluginManager.callEvent(item)
+    assertEquals(devSpawn, item.to)
+  }
+
+  @Test
+  fun `what is thrown through a portal goes where a player would`() {
     val arrow = server.addPlayer()
     val event = EntityPortalEvent(arrow, arrow.location, Location(void, 80.0, 60.0, 80.0))
     server.pluginManager.callEvent(event)

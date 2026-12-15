@@ -12,50 +12,27 @@ import java.io.File
 import java.nio.file.Path
 
 /**
- * The project's Gradle build over the length of a session. It keeps the one copy of the fast
- * metadata that everybody uses: with two, a patch could be compared against a directory that the
- * build no longer writes to.
+ * The project's Gradle build over the length of a session. Every round runs it once, and what that
+ * run says about the build is what the whole round goes by: where the classes are can change with
+ * any script, and a patch must never be compared against a directory that is no longer written to.
  */
-internal class ProjectBuild(val projectDir: File, val gradle: GradleBridge) {
-  private var known: ProjectMetadata? = null
-
-  /** Forgets what [paths] may have changed about the build itself. */
-  fun changed(paths: Collection<String>) {
-    if (paths.any { it in buildFiles }) {
-      // The connection holds on to the scripts as it evaluated them.
-      gradle.close()
-      known = null
-    }
-    // A resource may be the plugin.yml, which names the plugin and what it depends on.
-    if (paths.any { path -> SOURCES.none(path::endsWith) }) known = null
-  }
-
-  /** Forgets everything, so that the next build finds out again. */
-  fun refresh() {
-    known = null
-  }
-
-  /** Where the build puts what. Runs it when that is not known, and only then. */
-  fun metadata(): MetadataResult =
-      known?.let { MetadataResult.Success(it) }
-          ?: gradle.metadataFast().also { known = it.metadataOrNull }
-
-  /** Compiles in any case. */
-  fun compiled(): MetadataResult =
-      if (known == null || gradle.compileOnly()) metadata() else MetadataResult.TaskFailed
-
-  /** Builds the deployable jar as well. */
-  fun packaged(): MetadataResult = gradle.metadata()
-
+internal class ProjectBuild(val projectDir: File, private val gradle: GradleBridge) {
   private val buildFiles =
-      WatchRoots.BUILD_FILES.mapTo(mutableSetOf()) { pathOf(File(projectDir, it)) }
+      WatchRoots.BUILD_FILES.mapTo(mutableSetOf()) { FileWatcher.pathOf(File(projectDir, it)) }
 
-  companion object {
-    private val SOURCES = listOf(".java", ".kt")
-
-    /** [file] as the watcher reports it. */
-    fun pathOf(file: File): String = FileWatcher.normalizePath(file.absoluteFile.normalize().path)
+  /** Looks at the build scripts again if one of [paths] is one. */
+  fun changed(paths: Collection<String>) {
+    if (paths.any { it in buildFiles }) forget()
   }
+
+  /** Has Gradle read every script again: its connection holds on to them as it evaluated them. */
+  fun forget() = gradle.close()
+
+  /** Compiles, with the sibling projects that the plugin needs. */
+  fun compile(): MetadataResult = gradle.metadataFast()
+
+  /** Makes the deployable jar as well. */
+  fun pack(): MetadataResult = gradle.metadata()
 }
 
 /**
@@ -73,21 +50,20 @@ internal class BuildFiles(private val metadata: ProjectMetadata) {
           .withIndex()
           .associate { (i, file) -> "libs/$i-${file.name}" to file }
 
-  /** Every file, by the name it is pushed under. */
-  val files: Map<String, Path>
-    get() =
-        (classes + (RESOURCES to File(metadata.resourcesDir)) + libraries)
-            .filterValues { it.path.isNotEmpty() }
-            .flatMap { (name, root) ->
-              root
-                  .walkTopDown()
-                  .filter { it.isFile }
-                  .map { file ->
-                    val below = file.relativeTo(root).invariantSeparatorsPath
-                    (if (below.isEmpty()) name else "$name/$below") to file.toPath()
-                  }
-            }
-            .toMap()
+  /** Finds every file, by the name it is pushed under. */
+  fun files(): Map<String, Path> =
+      (classes + (RESOURCES to File(metadata.resourcesDir)) + libraries)
+          .filterValues { it.path.isNotEmpty() }
+          .flatMap { (name, root) ->
+            root
+                .walkTopDown()
+                .filter { it.isFile }
+                .map { file ->
+                  val below = file.relativeTo(root).invariantSeparatorsPath
+                  (if (below.isEmpty()) name else "$name/$below") to file.toPath()
+                }
+          }
+          .toMap()
 
   fun loadRequest() =
       LoadRequest(

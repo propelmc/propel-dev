@@ -2,6 +2,7 @@ package dev.propelmc.cli.session
 
 import dev.propelmc.cli.commands.CleanCommand
 import java.io.File
+import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.channels.OverlappingFileLockException
 import java.nio.file.Files
@@ -13,7 +14,7 @@ internal class SessionLock private constructor(private val channel: FileChannel)
   override fun close() = channel.close()
 
   companion object {
-    private const val FILE = "session.lock"
+    const val FILE = "session.lock"
 
     /** Null when another session has it. */
     fun take(projectDir: File): SessionLock? {
@@ -25,6 +26,9 @@ internal class SessionLock private constructor(private val channel: FileChannel)
             channel.tryLock()
           } catch (_: OverlappingFileLockException) {
             null // Held within this process.
+          } catch (e: IOException) {
+            channel.close()
+            throw e
           }
       if (held != null) return SessionLock(channel)
       channel.close()

@@ -27,16 +27,17 @@ internal class Plan(
   /** The recipe to make the server from. */
   fun serverRecipe(): PropelToml = if (hasCompanion) state.builtInto(recipe) else recipe
 
+  /** Whether the server of [other] has everything that this build needs, but for its own files. */
+  fun needsSameServerAs(other: Plan): Boolean =
+      selection == other.selection &&
+          recipe == other.recipe &&
+          metadata.inSnapshot() == other.metadata.inSnapshot()
+
   /**
    * Whether the base snapshot for [other] does for this build too. Never natively, where the plugin
    * is in it. Otherwise it has the plugin's name and dependencies, and the packages to record.
    */
-  fun runsOnServerOf(other: Plan?): Boolean =
-      other != null &&
-          !isNative &&
-          selection == other.selection &&
-          recipe == other.recipe &&
-          metadata.inSnapshot() == other.metadata.inSnapshot()
+  fun canStartFromBaseOf(other: Plan): Boolean = !isNative && needsSameServerAs(other)
 
   private fun ProjectMetadata.inSnapshot() =
       listOf(pluginName, jarPath, depend, softdepend, recordedPackages)
@@ -46,23 +47,26 @@ internal class Plan(
 internal class Planner(
     private val ui: TerminalUI,
     private val requested: RequestedMode,
-    val recipe: ProjectRecipe,
-    val build: ProjectBuild,
+    private val recipe: ProjectRecipe,
+    private val build: ProjectBuild,
 ) {
-  /**
-   * Plans for what was compiled last, and makes the jar if the server takes one. Null when that
-   * failed, which Gradle's own output has explained by then.
-   */
-  fun plan(): Plan? {
-    val compiled = build.metadata().metadataOrNull ?: return null
+  /** Plans for what was just [compiled]. Costs nothing, so every round can ask. */
+  fun plan(compiled: ProjectMetadata): Plan {
+    recipe.plugin = compiled
     val wanted = recipe.effective(compiled)
     val selection = ModeSelection.of(requested, wanted.server, compiled)
-    val metadata =
-        if (selection.mode == ReloadMode.DYNAMIC) compiled
-        else ui.spin("Packaging the plugin...") { build.packaged() }.metadataOrNull ?: return null
-    recipe.plugin = metadata
     val world = RecipeSynthesizer.devWorld(wanted)
-    val state = DevState(build.projectDir.toPath(), selection.mode, world, metadata.pluginName)
-    return Plan(metadata, selection, wanted, state)
+    val state = DevState(build.projectDir.toPath(), selection.mode, world, compiled.pluginName)
+    return Plan(compiled, selection, wanted, state)
+  }
+
+  /**
+   * [plan] with the jar that its server takes, if it takes one. Null when that could not be made,
+   * which Gradle's own output has explained by then.
+   */
+  fun packed(plan: Plan): Plan? {
+    if (!plan.isNative) return plan
+    val jar = ui.spin("Packaging the plugin...") { build.pack() }.metadataOrNull ?: return null
+    return Plan(jar, plan.selection, plan.recipe, plan.state)
   }
 }

@@ -131,17 +131,36 @@ internal class ReloadLoopTest : SessionTestBase() {
     assertEquals("a house", serverHas()["world/region/r.0.0.mca"])
   }
 
+  @Test
+  fun `a library that changed takes a fresh server, though a patch would do for the rest`() {
+    write("libs/money-1.0.jar", "1.0")
+    beginAndWatch()
+    write("libs/money-1.0.jar", "rebuilt, with a change")
+    val events = eventsOf { save(body = 2) }
+    assertTrue("reset" in events && "instantSwap" !in events, events.toString())
+    assertSaid("the plugin's libraries changed")
+    assertEquals("rebuilt, with a change", serverHas()["build/libs/0-money-1.0.jar"])
+  }
+
+  @Test
+  fun `where Instant cannot work, it is said, and every change takes a fresh server`() {
+    host.behavior = FakeCompanion.Behavior(capability = null)
+    beginAndWatch()
+    assertSaid("Instant is not available")
+    assertTrue("reset" in eventsOf { save(body = 2) })
+  }
+
   // ── What a build does to it ─────────────────────────────────────────
 
   @Test
   fun `a build error leaves the server alone, and the fix goes on from there`() {
     beginAndWatch()
     val server = host.live
-    gradle.nextBuildResult = false
+    gradle.compiles = false
     val events = eventsOf(WAITING) { write("src/main/java/Shop.java", "not Java") }
     assertEquals(listOf("status building", "status error"), events)
     assertEquals(server, host.live)
-    gradle.nextBuildResult = true
+    gradle.compiles = true
     assertTrue("instantSwap" in eventsOf { save(body = 2) })
     assertEquals(server, host.live)
   }
@@ -179,7 +198,7 @@ internal class ReloadLoopTest : SessionTestBase() {
     host.behavior = FakeCompanion.Behavior(worldProblem = "it is from a newer version")
     round(WAITING) { begin() }
     assertSaid("did not load: it is from a newer version")
-    assertSaid("propel dev clean")
+    assertSaid("r + Enter starts it over")
   }
 
   @Test
@@ -226,7 +245,7 @@ internal class ReloadLoopTest : SessionTestBase() {
   @Test
   fun `s reports a build error and keeps the server`() {
     beginAndWatch()
-    gradle.nextBuildResult = false
+    gradle.compiles = false
     val server = host.live
     round(WAITING) { press('s') }
     assertEquals(server, host.live)
@@ -252,9 +271,9 @@ internal class ReloadLoopTest : SessionTestBase() {
   fun `r with a build error throws nothing away`() {
     beginAndWatch()
     serverWith("world/region/r.0.0.mca", "a house")
-    gradle.nextBuildResult = false
+    gradle.compiles = false
     round(WAITING) { press('r') }
-    gradle.nextBuildResult = true
+    gradle.compiles = true
     round(WATCHING) { save(1, "added") }
     assertEquals("a house", serverHas()["world/region/r.0.0.mca"])
   }
@@ -302,6 +321,24 @@ internal class ReloadLoopTest : SessionTestBase() {
     assertSaid("The server goes on as it is")
     assertEquals(server, host.live)
     round(WATCHING) { write("propel.toml", RECIPE) }
+  }
+
+  @Test
+  fun `a server that has no plugins is refused, and the old one goes on`() {
+    beginAndWatch()
+    val server = host.live
+    val velocity = "[server]\ntype = \"velocity@3.4.0\"\n"
+    round(WAITING) { write("propel.toml", velocity) }
+    assertSaid("The server goes on as it is")
+    assertEquals(server, host.live)
+  }
+
+  @Test
+  fun `a dependency that comes with a save gets a snapshot that has it`() {
+    beginAndWatch()
+    gradle.nextMetadataFast = shop.copy(depend = listOf("Vault"))
+    val events = eventsOf { save(body = 2) }
+    assertTrue("kill" in events && "instantSwap" !in events && "reset" !in events, "$events")
   }
 
   @Test
@@ -418,6 +455,6 @@ internal class ReloadLoopTest : SessionTestBase() {
     assertSaid("The world starts over with every change in this mode")
     assertNull(host.live!!.token, "nothing there could use it")
     val events = eventsOf { write("build/libs/shop-1.0.jar", "another jar").also { save(2) } }
-    assertEquals(listOf("built snp_2", "kill", "spawn snp_2"), events)
+    assertEquals(listOf("built snp_2", "kill", "removed snp_1", "spawn snp_2"), events)
   }
 }

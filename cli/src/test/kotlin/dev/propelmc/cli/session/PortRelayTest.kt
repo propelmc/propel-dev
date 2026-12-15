@@ -105,4 +105,13 @@ class PortRelayTest {
   fun `a port that is taken is refused`() {
     assertThrows(IOException::class.java) { PortRelay(relay.address.port) }
   }
+
+  @Test
+  fun `a port that somebody has on every address is taken too`() {
+    // macOS would let the relay have it on the loopback, in front of the one that was there.
+    ServerSocket(0).use { wildcard ->
+      val e = assertThrows(IOException::class.java) { PortRelay(wildcard.localPort) }
+      assertEquals("Address already in use", e.message)
+    }
+  }
 }

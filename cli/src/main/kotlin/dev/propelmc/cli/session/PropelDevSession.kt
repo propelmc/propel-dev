@@ -7,6 +7,7 @@ import dev.propelmc.cli.propel.PropelConnection
 import dev.propelmc.cli.server.EmbeddedJars
 import dev.propelmc.cli.ui.InteractivePrompts
 import dev.propelmc.cli.ui.TerminalUI
+import dev.propelmc.cli.util.rethrowInterrupt
 import dev.propelmc.cli.watch.FileWatcher
 import dev.propelmc.cli.watch.WatchRoots
 import java.io.File
@@ -55,6 +56,7 @@ internal class PropelDevSession(
   private val lock = Any()
   private var worker: Thread? = null
   private var stopping = false
+  @Volatile private var host: ServerHost? = null
 
   /** Everything to let go of at the end, the last one first. */
   private val opened = ArrayDeque<AutoCloseable>()
@@ -65,7 +67,10 @@ internal class PropelDevSession(
    */
   fun run() {
     synchronized(lock) {
-      if (stopping) return
+      if (stopping) {
+        finished.countDown()
+        return
+      }
       worker = Thread.currentThread()
     }
     try {
@@ -81,8 +86,9 @@ internal class PropelDevSession(
   }
 
   /**
-   * Ends the session from another thread, and waits until the world is saved and the server gone,
-   * within reason. Calling it again changes nothing.
+   * Ends the session from another thread, and waits until the world is saved and the server gone.
+   * When that takes too long, the server goes without a word: nobody is left to use it, and it
+   * would hold its memory until the next session. Calling it again changes nothing.
    */
   fun stop() {
     synchronized(lock) {
@@ -92,7 +98,10 @@ internal class PropelDevSession(
     }
     // Only then, or the session would take the build for a failed one.
     services.gradle.cancel()
-    finished.await(services.limits.shutdownMs, TimeUnit.MILLISECONDS)
+    if (finished.await(services.limits.shutdownMs, TimeUnit.MILLISECONDS)) return
+    val kill = Thread({ host?.kill(null) }, "session-last-kill").apply { isDaemon = true }
+    kill.start()
+    kill.join(services.limits.lastKillMs)
   }
 
   private fun finish() {
@@ -102,8 +111,10 @@ internal class PropelDevSession(
         val next = opened.removeLastOrNull() ?: break
         try {
           next.close()
-        } catch (e: IOException) {
-          ui.warning("Could not end everything: ${e.message}")
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Whatever it is, the server must still go.
+            e: Exception) {
+          ui.warning("Could not end everything: ${e.message ?: e.javaClass.simpleName}")
         }
       }
     } finally {
@@ -119,31 +130,16 @@ internal class PropelDevSession(
     services.gradle.closedAtTheEnd()
     openLock()
     val relay = openRelay()
-    val host = connect(relay).closedAtTheEnd()
-    val build = ProjectBuild(options.projectDir, services.gradle)
-    val loop =
-        ReloadLoop(
-            options,
-            ui,
-            Planner(ui, options.mode, recipe, build),
-            host,
-            services.limits,
-        )
+    // From here on, as to connect can take as long as Propel takes to wake up.
     watchFiles()
+    val host = connect(relay).closedAtTheEnd()
+    this.host = host
+    val build = ProjectBuild(options.projectDir, services.gradle)
+    val loop = ReloadLoop(options, ui, recipe, build, host, services.limits)
     readKeys()
     // Before anything else goes, the world is saved and the server ended.
     AutoCloseable(loop::close).closedAtTheEnd()
-    try {
-      ui.phase { loop.start().also { hint() } }
-    } catch (_: NotAPropelProjectException) {
-      throw SessionFailedException(
-          "This project does not apply the dev.propelmc Gradle plugin",
-          listOf(
-              "Add it to an existing project with 'propel dev init'",
-              "Or start a new one with 'propel create'",
-          ),
-      )
-    }
+    ui.phase { loop.start().also { hint() } }
     while (true) turn(loop)
   }
 
@@ -157,28 +153,25 @@ internal class PropelDevSession(
     val batch = mutableListOf(first).also { events.drainTo(it) }
     val paths = batch.filterIsInstance<Event.Saved>().flatMap { it.paths }.toSet()
     val keys = batch.filterIsInstance<Event.Pressed>().map { it.key }.toSet()
-    val ofServer = recipe.concerns(paths)
-    val ofPlugin = paths.filterNot(recipe::isServerFile)
-    if (keys.isEmpty() && !ofServer && ofPlugin.isEmpty()) return
+    val sorted = recipe.sort(paths)
+    val isChange = sorted.changesServer || sorted.ofPlugin.isNotEmpty()
+    if (keys.isEmpty() && !isChange) return
 
-    val changes = Changes(paths, ofServer, force = Key.SWAP in keys)
+    val changes = Changes(paths, sorted.changesServer, force = Key.SWAP in keys)
     ui.phase {
-      if (ofServer || ofPlugin.isNotEmpty()) change("Change detected: ${shown(paths)}")
-      when {
-        Key.RESET_WORLD in keys -> {
-          change("Starting the world over")
-          loop.resetWorld(changes)
-        }
-        else -> {
-          if (changes.force) change("Reloading on a fresh server")
-          loop.reload(changes)
-        }
+      if (isChange) change("Change detected: ${shown(paths)}")
+      if (Key.RESET_WORLD in keys) {
+        change("Starting the world over")
+        loop.resetWorld(changes)
+      } else {
+        if (changes.force) change("Reloading on a fresh server")
+        loop.reload(changes)
       }
     }
   }
 
   private fun shown(paths: Set<String>): String {
-    val project = FileWatcher.normalizePath(options.projectDir.absoluteFile.normalize().path)
+    val project = FileWatcher.pathOf(options.projectDir)
     val first = File(paths.first()).relativeToOrSelf(File(project)).invariantSeparatorsPath
     return if (paths.size == 1) first else "$first (+${paths.size - 1} more)"
   }
@@ -188,7 +181,11 @@ internal class PropelDevSession(
   /** Two sessions would each put their own world in the place of the other's. */
   private fun openLock() {
     val held =
-        SessionLock.take(options.projectDir)
+        try {
+          SessionLock.take(options.projectDir)
+        } catch (e: IOException) {
+          throw SessionFailedException("Cannot write to .propel: ${e.message}", cause = e)
+        }
             ?: throw SessionFailedException(
                 "Another 'propel dev' is running in this project",
                 listOf("Stop it first: both would write the same dev world"),
@@ -219,7 +216,7 @@ internal class PropelDevSession(
         )
       }
     } catch (e: IOException) {
-      if (Thread.interrupted()) throw InterruptedException().initCause(e)
+      e.rethrowInterrupt()
       throw SessionFailedException(
           e.message ?: "Propel does not answer",
           listOf("'propel doctor' says what is wrong"),
@@ -247,7 +244,8 @@ internal class PropelDevSession(
 
   private fun hint() {
     if (prompts.isInteractive) {
-      ui.status("s + Enter: fresh server   r + Enter: new world   Ctrl-C: stop")
+      val (swap, reset) = Key.SWAP.howTo to Key.RESET_WORLD.howTo
+      ui.status("$swap: fresh server   $reset: new world   Ctrl-C: stop")
     }
   }
 }

@@ -33,6 +33,9 @@ internal object WatchRoots {
    * What a change needs a new base snapshot for: `propel.toml`, `propel.lock`, and every file that
    * [recipe] brings into the server. A directory of plugins is listed with the jars in it, since
    * [FileWatcher] passes over any jar that it is not given by name.
+   *
+   * Not the seed in `[world] path`: the dev world is copied from it once, and a seed that changes
+   * later is for the next session to point out.
    */
   fun ofServer(projectDir: File, recipe: PropelToml?): List<File> {
     val jars = ProjectJars(projectDir)

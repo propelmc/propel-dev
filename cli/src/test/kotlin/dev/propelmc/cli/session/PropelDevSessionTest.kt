@@ -6,6 +6,7 @@ import dev.propelmc.cli.testing.FakeCompanion
 import dev.propelmc.cli.testing.FakePropelHost
 import dev.propelmc.cli.testing.FakePropelHost.Problem
 import dev.propelmc.cli.testing.SessionTestBase
+import dev.propelmc.cli.testing.freePort
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -49,7 +50,6 @@ internal class PropelDevSessionTest : SessionTestBase() {
             "dynamic + instant",
             "s + Enter",
         )) assertSaid(text)
-    assertTrue(file("propel.lock").exists().not() || file("propel.lock").length() > 0)
     running.stop()
     assertNull(running.failure)
   }
@@ -118,7 +118,7 @@ internal class PropelDevSessionTest : SessionTestBase() {
 
   @Test
   fun `--port is where players join, whichever server is behind it`() {
-    val port = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
+    val port = freePort()
     beginAndWatch(port = port)
     assertSaid("127.0.0.1:$port")
     round(WATCHING) { save(1, "added") }
@@ -173,6 +173,28 @@ internal class PropelDevSessionTest : SessionTestBase() {
     assertTrue(host.events.isEmpty())
   }
 
+  @Test
+  fun `a port that Propel itself listens on would lead to itself`() {
+    val port = freePort()
+    host.alsoForwards = port
+    val failure = failureOf { begin(port = port) }
+    assertEquals("Port $port is one that Propel uses itself", failure.message)
+    assertTrue(failure.hints.any { "--port" in it })
+  }
+
+  @Test
+  fun `a project that cannot be written to is said so`() {
+    write(".propel", "a file where the directory goes")
+    assertTrue("Cannot write to .propel" in failureOf { begin() }.message!!)
+    assertTrue(host.events.isEmpty())
+  }
+
+  @Test
+  fun `without a terminal, nobody is told about keys`() {
+    round(WATCHING) { begin(isTty = false) }
+    assertNotSaid("s + Enter")
+  }
+
   // ── Crashes ─────────────────────────────────────────────────────────
 
   @Test
@@ -201,15 +223,20 @@ internal class PropelDevSessionTest : SessionTestBase() {
     val server = host.live!!
     host.dropConnections()
     server.companion!!.dropConnection()
-    awaiting("log of the same server") {
-      server.log("[12:00:00 INFO]: still here")
-      Thread.sleep(20)
-      screen.writes.any { "still here" in it }
-    }
-    Thread.sleep(100) // Until the log no longer moves the footer.
+    server.log("[12:00:00 INFO]: still here")
+    awaiting("log of the same server") { screen.writes.any { "still here" in it } }
     assertTrue("instantSwap" in eventsOf { save(body = 2) })
     assertEquals(server, host.live)
     assertNotSaid("unexpectedly")
+  }
+
+  @Test
+  fun `a connection that is lost right before the end is made again for the last save`() {
+    val running = beginAndWatch()
+    serverWith("world/region/r.0.0.mca", "a house")
+    host.live!!.companion!!.dropConnection()
+    running.stop()
+    assertTrue(project.walk().any { it.name == "r.0.0.mca" && it.readText() == "a house" })
   }
 
   @Test
@@ -247,6 +274,7 @@ internal class PropelDevSessionTest : SessionTestBase() {
     host.behavior = behavior
     round(WAITING) { begin() }
     assertSaid(why)
+    assertNull(host.live, "nobody could use it")
     host.behavior = FakeCompanion.Behavior()
     round(WATCHING) { save(1, "added") }
   }
@@ -313,11 +341,64 @@ internal class PropelDevSessionTest : SessionTestBase() {
   }
 
   @Test
+  fun `the end says so when the world did not come back with it`() {
+    host.behavior = FakeCompanion.Behavior(pullProblem = "the disk is full")
+    val running = beginAndWatch()
+    running.stop()
+    assertSaid("The world could not be saved: the disk is full")
+    assertSaid("What changed in the world since the last reload is lost")
+    assertNull(host.live)
+  }
+
+  @Test
   fun `a server that cannot be stopped is a warning`() {
     val running = beginAndWatch()
     host.killProblem = Problem("internal", "it will not go")
     running.stop()
     assertSaid("Could not stop the server: it will not go")
+    assertNotSaid("Server stopped")
+  }
+
+  @Test
+  fun `a stop while the plugin loads waits for nothing`() {
+    host.behavior = FakeCompanion.Behavior(ignores = "load")
+    val running = begin()
+    awaiting("load") { "load" in host.events }
+    running.stop()
+    assertNull(running.failure)
+    assertNull(host.live)
+    assertNotSaid("did not load")
+  }
+
+  @Test
+  fun `a stop that comes before the session does is one`() {
+    val session = beginAndWatch().also { it.stop() }.session
+    session.stop() // Does not wait for what will never run.
+    session.run()
+    assertNull(host.live)
+  }
+
+  @Test
+  fun `what is saved during a round is one more round`() {
+    beginAndWatch()
+    val building = CountDownLatch(1)
+    val saved = CountDownLatch(1)
+    gradle.duringBuild = {
+      gradle.duringBuild = {}
+      building.countDown()
+      saved.await()
+    }
+    val watching = { screen.writes.count { WATCHING in it } }
+    val before = watching()
+    save(body = 2)
+    building.await()
+    save(body = 3)
+    write("src/main/java/Other.java", "new")
+    Thread.sleep(300) // A few looks of the watcher's, which nothing here can see.
+    saved.countDown()
+    awaiting("second round") { watching() >= before + 2 }
+    assertSaid("(+1 more)")
+    assertEquals(3, gradle.calls.count { it == "metadataFast" })
   }
 
   @Test

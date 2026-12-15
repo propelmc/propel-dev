@@ -4,6 +4,7 @@ import dev.propelmc.cli.commands.CleanCommand
 import dev.propelmc.cli.config.DevWorld
 import dev.propelmc.cli.config.FileCopy
 import dev.propelmc.cli.config.PropelToml
+import dev.propelmc.cli.config.RecipePaths
 import dev.propelmc.cli.config.ReloadMode
 import dev.propelmc.cli.sync.SyncPaths
 import dev.propelmc.cli.world.DevWorldStore
@@ -37,6 +38,9 @@ internal class DevState(
   val scope = SyncScope(world.name, plugin)
   private val tracker = SeedWorldTracker(projectDir, directory)
 
+  /** Throws a [dev.propelmc.cli.world.WorldException] when the seed cannot be used. */
+  fun requireSeed() = tracker.requireSeed(world)
+
   fun prepare(): SeedWorldTracker.State = tracker.prepare(world)
 
   /** Throws the world, its players and the plugin's data away and starts again from the seed. */
@@ -52,7 +56,7 @@ internal class DevState(
   fun builtInto(recipe: PropelToml): PropelToml {
     if (mode != ReloadMode.NATIVE) return recipe
     val level = store.worldDir(world.name)
-    val declared = recipe.files.map { it.dest }.toSet()
+    val declared = recipe.files.map { RecipePaths.normalize(it.dest) }.toSet()
     val files =
         store
             .files(scope)

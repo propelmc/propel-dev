@@ -3,6 +3,7 @@ package dev.propelmc.companion
 import io.papermc.paper.event.player.AsyncPlayerSpawnLocationEvent
 import org.bukkit.Location
 import org.bukkit.Server
+import org.bukkit.World
 import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
 import org.bukkit.event.Listener
@@ -18,7 +19,11 @@ import org.bukkit.event.player.PlayerRespawnEvent
  * [devWorld] answers with the name of the dev world. It is null in native mode and while the
  * snapshot is built, when the default world is the right one.
  */
-class DevWorldRouter(private val server: Server, private val devWorld: () -> String?) {
+class DevWorldRouter(
+    private val server: Server,
+    private val isPresent: (className: String) -> Boolean = ::isPresent,
+    private val devWorld: () -> String?,
+) {
 
   /** The listeners to register. Which event says where a player spawns depends on the server. */
   fun listeners(): List<Listener> =
@@ -32,18 +37,26 @@ class DevWorldRouter(private val server: Server, private val devWorld: () -> Str
    */
   fun spawnInstead(location: Location): Location? = worldInstead(location)?.let(::spawnOf)
 
+  /**
+   * Where a portal leads that leads from [from] to [to], when [to] is in the default world. Out of
+   * the End it is the spawn, and out of the Nether the same place.
+   */
+  fun portalInstead(from: Location, to: Location): Location? =
+      if (from.world?.environment == World.Environment.THE_END) spawnInstead(to)
+      else placeInstead(to)
+
   /** The same place in the dev world when [location] is in the default world, otherwise null. */
-  fun placeInstead(location: Location): Location? =
+  private fun placeInstead(location: Location): Location? =
       worldInstead(location)?.let { world -> location.clone().apply { this.world = world } }
 
-  private fun worldInstead(location: Location): org.bukkit.World? {
+  private fun worldInstead(location: Location): World? {
     val default = server.worlds.first()
     if (location.world != default) return null
     return devWorld()?.let(server::getWorld)?.takeIf { it != default }
   }
 
   /** In the middle of the block, as the server places players itself. */
-  private fun spawnOf(world: org.bukkit.World): Location = world.spawnLocation.add(HALF, 0.0, HALF)
+  private fun spawnOf(world: World): Location = world.spawnLocation.clone().add(HALF, 0.0, HALF)
 
   private companion object {
     /** Paper 1.21.9 and later. Listening to the older event there makes Paper warn about it. */
@@ -62,7 +75,7 @@ class DevWorldRouter(private val server: Server, private val devWorld: () -> Str
 
 /** Where a player appears who joins. Runs before they are in any world, off the main thread. */
 internal class DevWorldSpawnListener(private val router: DevWorldRouter) : Listener {
-  // First of all, so that the plugin under development sees the place a real server would have.
+  // Before any other, so that the plugin under development is asked about the dev world.
   @EventHandler(priority = EventPriority.LOWEST)
   fun onSpawn(event: AsyncPlayerSpawnLocationEvent) {
     router.spawnInstead(event.spawnLocation)?.let { event.spawnLocation = it }
@@ -87,11 +100,11 @@ internal class WayBackListener(private val router: DevWorldRouter) : Listener {
 
   @EventHandler(priority = EventPriority.LOWEST)
   fun onPortal(event: PlayerPortalEvent) {
-    router.placeInstead(event.to)?.let { event.setTo(it) }
+    router.portalInstead(event.from, event.to)?.let { event.setTo(it) }
   }
 
   @EventHandler(priority = EventPriority.LOWEST)
   fun onPortal(event: EntityPortalEvent) {
-    event.to?.let(router::placeInstead)?.let { event.setTo(it) }
+    event.to?.let { router.portalInstead(event.from, it) }?.let { event.setTo(it) }
   }
 }

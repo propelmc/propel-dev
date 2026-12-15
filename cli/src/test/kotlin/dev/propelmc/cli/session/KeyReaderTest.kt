@@ -1,5 +1,6 @@
 package dev.propelmc.cli.session
 
+import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
@@ -53,5 +54,29 @@ class KeyReaderTest {
     typed += listOf('s'.code, '\n'.code)
     Thread.sleep(300)
     assertEquals(emptyList<Key>(), keys.toList())
+  }
+
+  @Test
+  fun `a terminal that is gone ends it, and what was typed before still counts`() {
+    var asked = 0
+    val gone = CountDownLatch(1)
+    "s\n".forEach { typed += it.code }
+    KeyReader(
+            {
+              asked++
+              typed.poll()
+                  ?: run {
+                    gone.countDown()
+                    throw IOException("Input/output error")
+                  }
+            },
+            keys::add,
+        )
+        .use {
+          assertTrue(gone.await(5, TimeUnit.SECONDS))
+          Thread.sleep(50)
+        }
+    assertEquals(listOf(Key.SWAP), keys.toList())
+    assertEquals(3, asked, "nobody asks it again")
   }
 }

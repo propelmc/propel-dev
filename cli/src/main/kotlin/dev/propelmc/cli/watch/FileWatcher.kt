@@ -2,6 +2,8 @@ package dev.propelmc.cli.watch
 
 import dev.propelmc.cli.util.Platform
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Polls [roots] (files, or directories with everything below them) and calls [onChange] with the
@@ -28,13 +30,15 @@ open class FileWatcher(
      * Windows paths are lowercased, where a mismatch in case would silently miss a change.
      */
     fun normalizePath(path: String): String = if (Platform.isWindows) path.lowercase() else path
+
+    /** The path that [file] is reported by. */
+    fun pathOf(file: File): String = normalizePath(file.absoluteFile.normalize().path)
   }
 
-  @Volatile private var running = false
+  private val stopped = CountDownLatch(1)
   private var thread: Thread? = null
 
   open fun start() {
-    running = true
     val baseline = snapshot()
     thread =
         Thread({ poll(baseline) }, "file-watcher").apply {
@@ -44,7 +48,7 @@ open class FileWatcher(
   }
 
   open fun stop() {
-    running = false
+    stopped.countDown()
     thread?.join(STOP_JOIN_TIMEOUT_MS)
   }
 
@@ -52,8 +56,7 @@ open class FileWatcher(
     var last = baseline
     var quietSince = 0L
     val changed = linkedSetOf<String>()
-    while (running) {
-      Thread.sleep(POLL_INTERVAL_MS)
+    while (!stopped.await(POLL_INTERVAL_MS, TimeUnit.MILLISECONDS)) {
       val current = snapshot()
       val fresh = diff(last, current)
       last = current
