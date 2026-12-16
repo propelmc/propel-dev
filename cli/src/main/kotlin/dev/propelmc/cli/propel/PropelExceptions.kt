@@ -35,6 +35,15 @@ internal class PropelApiException(
   val isSnapshotUnusable: Boolean
     get() = code in setOf(NOT_FOUND, SNAPSHOT_STALE, UNSUPPORTED_SNAPSHOT)
 
+  /**
+   * Whether it is about what was asked for, so that it says nothing about any other call: a Propel
+   * from before that call, a plugin that it cannot find, or one that it could not download.
+   */
+  val isAboutPlugins: Boolean
+    get() =
+        code in setOf(NOT_FOUND, INVALID_ARGUMENT, RECIPE_INVALID, DOWNLOAD_FAILED) ||
+            status in UNKNOWN_CALL
+
   private fun lines(name: String): List<String> =
       details
           ?.get(name)
@@ -54,6 +63,13 @@ internal class PropelApiException(
     /** The snapshot was taken on a host that differs from this one, or by another Propel. */
     private const val SNAPSHOT_STALE = "snapshot_stale"
     private const val UNSUPPORTED_SNAPSHOT = "unsupported_snapshot"
+
+    private const val INVALID_ARGUMENT = "invalid_argument"
+    private const val RECIPE_INVALID = "recipe_invalid"
+    private const val DOWNLOAD_FAILED = "download_failed"
+
+    /** Not found, and method not allowed: how a daemon answers a call that it does not have. */
+    private val UNKNOWN_CALL = setOf(404, 405)
 
     /** For an error answer that isn't in Propel's shape. */
     const val UNKNOWN = "unknown"
