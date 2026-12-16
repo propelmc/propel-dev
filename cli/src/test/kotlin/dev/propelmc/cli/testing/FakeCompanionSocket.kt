@@ -24,7 +24,8 @@ import java.util.concurrent.TimeUnit
  * [dev.propelmc.cli.ipc.CompanionClient] end to end over real TCP.
  */
 internal class FakeCompanionSocket(
-    private val token: String = "test-token",
+    /** What the hello has to have. A server learns another one when its metadata changes. */
+    @Volatile var token: String = "test-token",
     private val welcomeProtocolVersion: Int = CompanionWire.PROTOCOL_VERSION,
     /** When false, the fake accepts the connection but never answers the hello (handshake hang). */
     private val answerHello: Boolean = true,

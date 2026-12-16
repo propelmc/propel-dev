@@ -45,7 +45,8 @@ class DeployReplayTest {
     }
 
     val welcome = assertInstanceOf(CompanionEvent.Welcome::class.java, events.first())
-    assertEquals(CompanionWire.PROTOCOL_VERSION, welcome.protocolVersion)
+    // Version 9 only adds messages, none of which is in this session.
+    assertEquals(8, welcome.protocolVersion)
     assertTrue(welcome.serverReady)
     assertEquals(listOf("LiveLibrary"), welcome.dependencies)
     val pushed = events.filterIsInstance<CompanionEvent.PushReport>().single().report

@@ -73,4 +73,10 @@ internal sealed interface TransferResult<out T> {
   object TimedOut : TransferResult<Nothing>
 
   object ServerExited : TransferResult<Nothing>
+
+  companion object {
+    /** What the companion's [report] comes to, with [problem] for when it has failed. */
+    fun <T> of(report: T, status: TransferStatus?, problem: String): TransferResult<T> =
+        if (status == TransferStatus.OK) Ok(report) else Failed(problem)
+  }
 }

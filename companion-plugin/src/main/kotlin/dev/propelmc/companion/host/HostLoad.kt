@@ -13,6 +13,8 @@ data class HostLoadRequest(
     val classesDirs: List<String> = emptyList(),
     val resourcesDir: String = "",
     val runtimeClasspath: List<String> = emptyList(),
+    /** Whose classes the agent has to record, every one's if there are none. */
+    val recordedPackages: List<String> = emptyList(),
 ) {
   /** Nothing is to be loaded: the plugin is one that the server loads itself, as it starts. */
   val isOfServer: Boolean

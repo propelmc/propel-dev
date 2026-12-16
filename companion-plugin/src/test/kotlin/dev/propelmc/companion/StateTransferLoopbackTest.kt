@@ -5,19 +5,23 @@ package dev.propelmc.companion
 import dev.propelmc.cli.config.DevWorld
 import dev.propelmc.cli.ipc.CompanionClient
 import dev.propelmc.cli.ipc.CompanionEndpoint
+import dev.propelmc.cli.ipc.InstallPluginsRequest
 import dev.propelmc.cli.ipc.LoadRequest
 import dev.propelmc.cli.ipc.LoadWaitResult
 import dev.propelmc.cli.ipc.PullDeltaRequest
 import dev.propelmc.cli.ipc.PushFilesRequest
 import dev.propelmc.cli.ipc.TransferResult
+import dev.propelmc.cli.ipc.WaitingPlugin as CliWaitingPlugin
 import dev.propelmc.cli.ipc.WorldOpStatus
 import dev.propelmc.cli.ipc.WorldWaitResult
+import dev.propelmc.cli.sync.BundleWriter
 import dev.propelmc.cli.sync.StateSync
 import dev.propelmc.cli.world.AppliedDelta
 import dev.propelmc.cli.world.DevWorldStore
 import dev.propelmc.cli.world.SyncScope
 import dev.propelmc.companion.host.Dependencies
 import dev.propelmc.companion.host.InnerPluginHost
+import dev.propelmc.companion.host.PluginInstaller
 import dev.propelmc.companion.host.ReflectionProbe
 import dev.propelmc.companion.host.TestInnerPlugin
 import dev.propelmc.companion.host.TestInnerPluginCounters
@@ -86,6 +90,11 @@ class StateTransferLoopbackTest {
   private inner class Session : AutoCloseable {
     private val main = Executors.newSingleThreadExecutor()
     private val background = Executors.newSingleThreadExecutor()
+    private val threads =
+        WorldSyncHandler.Threads(
+            main = { task -> main.execute(task) },
+            background = { task -> background.execute(task) },
+        )
     private val socket = main.submit(Callable(::start)).get()
     private val port = socket.start()
     val client = CompanionClient({ CompanionEndpoint("127.0.0.1", port, TOKEN) })
@@ -108,6 +117,7 @@ class StateTransferLoopbackTest {
       dependencies.serverStarted(MockBukkit.createMockPlugin("Companion"))
       lateinit var handler: CompanionMessageHandler
       lateinit var files: WorldSyncHandler
+      lateinit var installer: PluginInstaller
       val socket =
           CompanionSocketServer(
               logger,
@@ -116,6 +126,7 @@ class StateTransferLoopbackTest {
                   onLoad = { main.execute { handler.handleLoadRequest(it) } },
                   onWorldRefresh = { main.execute { handler.handleWorldRefresh(it) } },
                   onPushFiles = { request, stream -> files.handlePush(request, stream) },
+                  onInstallPlugins = { request, stream -> installer.handle(request, stream) },
                   onPullDelta = { main.execute { files.handlePull(it) } },
               ),
               port = freePort(),
@@ -136,11 +147,6 @@ class StateTransferLoopbackTest {
               socket,
               root,
           )
-      val threads =
-          WorldSyncHandler.Threads(
-              main = { task -> main.execute(task) },
-              background = { task -> background.execute(task) },
-          )
       files =
           WorldSyncHandler(
               server,
@@ -151,6 +157,7 @@ class StateTransferLoopbackTest {
               OtherDimensions(server),
               dependencies,
           )
+      installer = PluginInstaller(paper, root, logger, socket, threads, dependencies)
       return socket
     }
 
@@ -286,6 +293,42 @@ class StateTransferLoopbackTest {
     remote("plugins/Trains/trains.yml").writeText("it never started")
     assertEquals(0, ok(sync.pull(all)).changes.deleted)
     assertEquals("t", File(state, "dev-world/@plugins/Trains/trains.yml").readText())
+  }
+
+  @Test
+  fun `a plugin that comes to a running server waits there, and gets its data before it starts`() {
+    val jar = pluginJar(File(temp, "trains-1.0.jar"), "Trains").readBytes()
+    val request =
+        InstallPluginsRequest(
+            "i",
+            waiting = listOf(CliWaitingPlugin("Trains", "trains-1.0.jar", listOf("Rails"))),
+        )
+
+    val installed =
+        ok(
+            client.installPlugins(request, 10_000) { out ->
+              BundleWriter(out).apply {
+                file("${InstallPluginsRequest.WAITING}/trains-1.0.jar", jar.inputStream())
+                file("${InstallPluginsRequest.FILES}/plugins/Chat/chat.yml", "c".byteInputStream())
+                finish()
+              }
+            }
+        )
+
+    assertEquals(emptyList<String>(), installed.loaded)
+    assertEquals(listOf("Trains"), client.dependencies)
+    assertArrayEquals(jar, remote(".propel-dev/waiting/trains-1.0.jar").readBytes())
+    assertEquals("c", remote("plugins/Chat/chat.yml").readText())
+    local("dev-world/@plugins/Trains/trains.yml", "t")
+    ok(sync.push(scope.copy(dependencies = client.dependencies)))
+    assertEquals("t", remote("plugins/Trains/trains.yml").readText())
+  }
+
+  @Test
+  fun `a jar that the companion refuses says why`() {
+    val request = InstallPluginsRequest("i", loadNow = listOf("another.jar"))
+    val result = client.installPlugins(request, 10_000) { out -> BundleWriter(out).finish() }
+    assertEquals(TransferResult.Failed("the jars are not the ones announced"), result)
   }
 
   // ── The build ───────────────────────────────────────────────────────

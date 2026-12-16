@@ -204,4 +204,44 @@ class PropelDevAgentTest {
         assertEquals(1L, PropelDevAgent.getLoadedCrc(a, "com.example.Foo"));
         assertEquals(2L, PropelDevAgent.getLoadedCrc(b, "com.example.Foo"));
     }
+
+    // ── Packages named at runtime ───────────────────────────────────────
+
+    private static long recordedAs(ClassFileTransformer recorder, ClassLoader loader, String name)
+            throws Exception {
+        recorder.transform((Module) null, loader, name, null, null, new byte[] {1, 2, 3});
+        return PropelDevAgent.getLoadedCrc(loader, name.replace('/', '.'));
+    }
+
+    @Test
+    void theSentinelRecordsNothingUntilThePackagesAreKnown() throws Exception {
+        PropelDevAgent.premain(PropelDevAgent.RECORD_LATER, mockInstrumentation());
+        ClassFileTransformer recorder = registered.get(0);
+        ClassLoader loader = new URLClassLoader(new URL[0], null);
+
+        assertEquals(PropelDevAgent.UNKNOWN_CRC, recordedAs(recorder, loader, "me/dev/Early"));
+
+        PropelDevAgent.setRecordedPackages("me.dev,org.other");
+        assertNotEquals(PropelDevAgent.UNKNOWN_CRC, recordedAs(recorder, loader, "me/dev/Late"));
+        assertNotEquals(PropelDevAgent.UNKNOWN_CRC, recordedAs(recorder, loader, "org/other/Too"));
+        assertEquals(PropelDevAgent.UNKNOWN_CRC, recordedAs(recorder, loader, "net/paper/Server"));
+        assertEquals(
+                PropelDevAgent.UNKNOWN_CRC,
+                PropelDevAgent.getLoadedCrc(loader, "me.dev.Early"),
+                "what was defined before stays unknown");
+    }
+
+    @Test
+    void packagesNamedAtRuntimeTakeThePlaceOfTheArguments() throws Exception {
+        PropelDevAgent.premain("me.old", mockInstrumentation());
+        ClassFileTransformer recorder = registered.get(0);
+        ClassLoader loader = new URLClassLoader(new URL[0], null);
+
+        PropelDevAgent.setRecordedPackages("me.dev");
+        assertEquals(PropelDevAgent.UNKNOWN_CRC, recordedAs(recorder, loader, "me/old/Plugin"));
+        assertNotEquals(PropelDevAgent.UNKNOWN_CRC, recordedAs(recorder, loader, "me/dev/Plugin"));
+
+        PropelDevAgent.setRecordedPackages("");
+        assertNotEquals(PropelDevAgent.UNKNOWN_CRC, recordedAs(recorder, loader, "Unpackaged"));
+    }
 }

@@ -2,6 +2,7 @@ package dev.propelmc.companion
 
 import dev.propelmc.companion.host.Dependencies
 import dev.propelmc.companion.host.InnerPluginHost
+import dev.propelmc.companion.host.PluginInstaller
 import dev.propelmc.companion.host.ReflectionProbe
 import java.io.File
 import org.bukkit.command.Command
@@ -22,6 +23,7 @@ open class PropelDevCompanionPlugin : JavaPlugin() {
   private var messageHandler: CompanionMessageHandler? = null
   private var socketServer: CompanionSocketServer? = null
   private var worldSync: WorldSyncHandler? = null
+  private var installer: PluginInstaller? = null
   private val dependencies by lazy {
     Dependencies(server, logger, File(serverRoot(), "$STATE_DIR/${Dependencies.DIRECTORY}"))
   }
@@ -52,16 +54,18 @@ open class PropelDevCompanionPlugin : JavaPlugin() {
     messageHandler = handler
     socketServer = socket
     val otherDimensions = OtherDimensions(server)
+    val threads = WorldSyncHandler.Threads(main = ::runOnMainThread, background = ::runInBackground)
     worldSync =
         WorldSyncHandler(
             server,
             serverRoot(),
             logger,
             ipc = socket,
-            WorldSyncHandler.Threads(main = ::runOnMainThread, background = ::runInBackground),
+            threads,
             otherDimensions,
             dependencies,
         )
+    installer = PluginInstaller(server, serverRoot(), logger, ipc = socket, threads, dependencies)
 
     server.pluginManager.registerEvents(ErrorCatcher(this), this)
     server.pluginManager.registerEvents(AutoOpListener(), this)
@@ -146,6 +150,7 @@ open class PropelDevCompanionPlugin : JavaPlugin() {
                   onWorldRefresh = onMainThread(CompanionMessageHandler::handleWorldRefresh),
                   onWorldWarmup = onMainThread(CompanionMessageHandler::handleWorldWarmup),
                   onPushFiles = { request, files -> sync().handlePush(request, files) },
+                  onInstallPlugins = { request, files -> installer().handle(request, files) },
                   onPullDelta = { runOnMainThread { sync().handlePull(it) } },
                   onDeployComplete = {
                     metadata.refresh()
@@ -175,6 +180,8 @@ open class PropelDevCompanionPlugin : JavaPlugin() {
       checkNotNull(messageHandler) { "message before the companion was enabled" }
 
   private fun sync() = checkNotNull(worldSync) { "message before the companion was enabled" }
+
+  private fun installer() = checkNotNull(installer) { "message before the companion was enabled" }
 
   /** `<root>/plugins/<name>` is the data folder, so the root is two levels up. */
   private fun serverRoot(): File = dataFolder.absoluteFile.parentFile.parentFile
