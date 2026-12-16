@@ -6,10 +6,13 @@ import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 
 /**
- * Finds the plugins that download something themselves as they start, which takes a network: their
- * libraries, as LuckPerms does, or Minecraft's client for its textures, as BKCommonLib does. One of
- * their classes, or of those in a jar within theirs, has the address of a Maven repository or of
- * Mojang's downloads.
+ * Finds the plugins that download their own libraries as they start, as LuckPerms does, and so do
+ * not come up without a network. One of their classes, or of those in a jar within theirs, has the
+ * address of a repository of libraries.
+ *
+ * Mojang's downloads are none of these. BKCommonLib has their address, but comes up without them:
+ * it gets Minecraft's client from there only for maps with its textures. Only on a server without
+ * Mojang's names, as Paper was before 1.20.5, it cannot do without their mappings.
  *
  * A guess, as only running it would tell. A plugin that has the address for another reason is only
  * started once more than it would have to be. For one that has its own ways, `snapshot.bake = true`
@@ -27,10 +30,6 @@ internal object StartupDownloads {
           "repo.papermc.io",
           "libraries.minecraft.net",
           "jitpack.io",
-          "launcher.mojang.com",
-          "launchermeta.mojang.com",
-          "piston-data.mojang.com",
-          "piston-meta.mojang.com",
       )
   private val ARCHIVES = setOf("jar", "jarinjar")
 

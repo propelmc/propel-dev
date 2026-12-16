@@ -141,7 +141,7 @@ class PluginDescriptorTest {
     assertFalse(bukkit("name: A\nlibraries: []").downloads)
     assertTrue(read(yml, "a/Repositories.class" to address)!!.downloads)
     val client = "https://launchermeta.mojang.com/mc/game/version_manifest.json"
-    assertTrue(read(yml, "a/MojangIO.class" to client)!!.downloads, "BKCommonLib does")
+    assertFalse(read(yml, "a/MojangIO.class" to client)!!.downloads, "BKCommonLib can do without")
     val inner = String(jarBytes("b/Repository.class" to address), Charsets.ISO_8859_1)
     assertTrue(read(yml, "luckperms-bukkit.jarinjar" to inner)!!.downloads, "LuckPerms has it so")
     val other = String(jarBytes("b/B.class" to "other"), Charsets.ISO_8859_1)

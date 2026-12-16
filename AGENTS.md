@@ -106,9 +106,10 @@ them there in one of two ways:
   - a jar that cannot be read, two plugins of one name, or a `plugins/*.jar` from `[[files]]` or
     `seed_files`;
   - published plugins, when the daemon cannot resolve them;
-  - any plugin that downloads something as it starts, unless the servers have `egress = "nat"`: only
-    Propel's bake has a network. `StartupDownloads` finds those by the addresses in their classes,
-    which is a guess. `bake = false` in the recipe overrules it;
+  - any plugin that downloads its libraries as it starts, unless the servers have `egress = "nat"`:
+    only Propel's bake has a network. `StartupDownloads` finds those by the addresses in their classes,
+    which is a guess. `bake = false` in the recipe overrules it. What a plugin comes up without, such
+    as Minecraft's client for BKCommonLib, is no reason: whoever wants it says `bake = true`;
   - a waiting plugin without Mojang's names on Paper 1.20.5 to 1.21.x, which would translate it again
     in every restored server;
   - `bake = true` in the recipe.

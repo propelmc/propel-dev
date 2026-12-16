@@ -63,10 +63,10 @@ Where `propel.toml` says nothing else, the server has 1536 MiB of memory and 2 t
 the machine. Give it more with `memory_mib` under `[vm]`, or for all projects with
 `PROPEL_DEV_MEMORY_MIB`.
 
-Some plugins download something as they start: their libraries, or Minecraft's client. Propel Dev
-recognizes them by the addresses in their jars, and has them do it while the snapshot is made. If one
-goes unrecognized and fails without a network, set `bake = true` under `[snapshot]`. With
-`egress = "nat"` that also spares each fresh server the download.
+Some plugins download their libraries as they start. Propel Dev recognizes them by the addresses in
+their jars, and has them do it while the snapshot is made. If one goes unrecognized and fails without a
+network, or is to have what it can do without, set `bake = true` under `[snapshot]`. BKCommonLib needs
+that on Paper before 1.20.5. With `egress = "nat"` it also spares each fresh server the download.
 
 `~/.propel/dev-cache` has copies of the plugins that were downloaded, and can be deleted at any time.
 
