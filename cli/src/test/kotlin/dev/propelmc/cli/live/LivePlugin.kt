@@ -51,6 +51,13 @@ internal object LivePlugin {
   const val DICE = "The dice show "
   const val LIBRARY = "LiveLibrary"
   const val LIBRARY_KNEW = "The library knew "
+  const val STARTER = "LiveStarter"
+  const val STARTER_KNOWS = "The starter knows "
+  const val GOODBYE = "Goodbye from build "
+  private const val MAPPED =
+      "Manifest-Version: 1.0\r\npaperweight-mappings-namespace: mojang\r\n\r\n"
+  private const val MANAGER = "org/bukkit/plugin/PluginManager"
+  private const val ANY_PLUGIN = "org/bukkit/plugin/Plugin"
   private const val CONFIG = "org/bukkit/configuration/file/FileConfiguration"
   private const val PLUGIN = "org/bukkit/plugin/java/JavaPlugin"
   private const val BLOCK = "org/bukkit/block/Block"
@@ -59,27 +66,97 @@ internal object LivePlugin {
   private const val ENTITY_TYPE = "org/bukkit/entity/EntityType"
   private const val RANDOM = "java/util/concurrent/ThreadLocalRandom"
 
+  /** The `plugin.yml` of the project's plugin. */
+  val yml = ymlOf(NAME, "depend: [$LIBRARY]\n")
+
   fun write(jar: Path): Path =
-      write(jar, NAME, "depend: [$LIBRARY]\n") {
+      write(jar, NAME, "depend: [$LIBRARY]\n") { method("onEnable") { everything() } }
+
+  /**
+   * The same as a class in a [directory], as Gradle leaves it, which also says what [STARTER] finds
+   * in its config. It takes leave with [goodbye], which makes for another method body, and has
+   * methods of no use with the names [others], which make for another class.
+   */
+  fun writeClass(directory: Path, goodbye: String, others: List<String> = emptyList()) {
+    val bytes =
+        classFile(NAME) {
+          method("onEnable") {
+            everything()
+            logConfigOf(STARTER, STARTER_KNOWS)
+          }
+          // It never patches this one, only what it calls.
+          method("onDisable") {
+            visitVarInsn(Opcodes.ALOAD, 0)
+            call(mainClassOf(NAME).replace('.', '/'), "takeLeave", "()V")
+          }
+          method("takeLeave") {
+            ownCall("getLogger", "()Ljava/util/logging/Logger;")
+            visitLdcInsn(GOODBYE)
+            visitLdcInsn(goodbye)
+            logBoth()
+          }
+          for (name in others) method(name) {}
+        }
+    val file = directory.resolve("${mainClassOf(NAME).replace('.', '/')}.class")
+    Files.createDirectories(file.parent)
+    Files.write(file, bytes)
+  }
+
+  private fun MethodVisitor.everything() {
+    swapBlock(WORLD, FOUND)
+    swapBlock(NETHER, FOUND_IN_NETHER)
+    spawnEntity()
+    throwDice()
+    saveThatItWasEnabled()
+  }
+
+  /**
+   * A plugin that starts before the worlds do, and that is there for Paper as for Bukkit. [version]
+   * makes it another one. If it [needsToStart] with the server, it fails in one that has worlds:
+   * ```java
+   * public void onEnable() { int worlds = new int[1][getServer().getWorlds().size()]; }
+   * ```
+   */
+  fun writeStarter(jar: Path, version: String, needsToStart: Boolean = false): Path =
+      write(
+          jar,
+          STARTER,
+          "load: STARTUP\n",
+          isMapped = true,
+          others =
+              mapOf(
+                  "version.txt" to version,
+                  "paper-plugin.yml" to ymlOf(STARTER, "load: STARTUP\n"),
+              ),
+      ) {
         method("onEnable") {
-          swapBlock(WORLD, FOUND)
-          swapBlock(NETHER, FOUND_IN_NETHER)
-          spawnEntity()
-          throwDice()
-          saveThatItWasEnabled()
+          if (needsToStart) {
+            visitInsn(Opcodes.ICONST_1)
+            visitIntInsn(Opcodes.NEWARRAY, Opcodes.T_INT)
+            ownCall("getServer", "()Lorg/bukkit/Server;")
+            apiCall("org/bukkit/Server", "getWorlds", "()Ljava/util/List;")
+            apiCall("java/util/List", "size", "()I")
+            visitInsn(Opcodes.IALOAD)
+            visitInsn(Opcodes.POP)
+          }
         }
       }
 
-  fun writeLibrary(jar: Path): Path =
-      write(jar, LIBRARY) {
+  /** [isMapped]: whether it says that its names are Mojang's, so that no Paper translates it. */
+  fun writeLibrary(
+      jar: Path,
+      yml: String = "",
+      isMapped: Boolean = false,
+      others: Map<String, String> = emptyMap(),
+  ): Path =
+      write(jar, LIBRARY, yml, isMapped, others) {
         method("onLoad") {
           ownCall("getLogger", "()Ljava/util/logging/Logger;")
           visitLdcInsn(LIBRARY_KNEW)
           ownCall("getConfig", "()L$CONFIG;")
           visitLdcInsn("enabled")
           call(CONFIG, "get", "(Ljava/lang/String;)Ljava/lang/Object;")
-          val valueOf = "(Ljava/lang/Object;)Ljava/lang/String;"
-          visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/String", "valueOf", valueOf, false)
+          textOfObject()
           logBoth()
         }
         method("onEnable") { saveThatItWasEnabled() }
@@ -87,7 +164,17 @@ internal object LivePlugin {
 
   fun mainClassOf(name: String) = "dev.propelmc.live.$name"
 
-  private fun write(jar: Path, name: String, yml: String = "", body: ClassWriter.() -> Unit): Path {
+  private fun ymlOf(name: String, more: String) =
+      "name: $name\nmain: ${mainClassOf(name)}\nversion: '1.0'\napi-version: '1.21'\n$more"
+
+  private fun write(
+      jar: Path,
+      name: String,
+      yml: String = "",
+      isMapped: Boolean = false,
+      others: Map<String, String> = emptyMap(),
+      body: ClassWriter.() -> Unit,
+  ): Path {
     Files.createDirectories(jar.parent)
     JarOutputStream(Files.newOutputStream(jar)).use { out ->
       fun entry(name: String, content: ByteArray) {
@@ -95,9 +182,10 @@ internal object LivePlugin {
         out.putNextEntry(JarEntry(name).apply { time = 0 })
         out.write(content)
       }
+      if (isMapped) entry("META-INF/MANIFEST.MF", MAPPED.toByteArray())
       entry("${mainClassOf(name).replace('.', '/')}.class", classFile(name, body))
-      val start = "name: $name\nmain: ${mainClassOf(name)}\nversion: '1.0'\napi-version: '1.21'\n"
-      entry("plugin.yml", (start + yml).toByteArray())
+      entry("plugin.yml", ymlOf(name, yml).toByteArray())
+      for ((path, text) in others) entry(path, text.toByteArray())
     }
     return jar
   }
@@ -173,6 +261,30 @@ internal object LivePlugin {
     visitVarInsn(Opcodes.ALOAD, 2)
     apiCall(ENTITY, "remove", "()V")
   }
+
+  /** Says what the plugin called [name] has as its `greeting`. */
+  private fun MethodVisitor.logConfigOf(name: String, text: String) {
+    ownCall("getLogger", "()Ljava/util/logging/Logger;")
+    visitLdcInsn(text)
+    ownCall("getServer", "()Lorg/bukkit/Server;")
+    apiCall("org/bukkit/Server", "getPluginManager", "()L$MANAGER;")
+    visitLdcInsn(name)
+    apiCall(MANAGER, "getPlugin", "(Ljava/lang/String;)L$ANY_PLUGIN;")
+    apiCall(ANY_PLUGIN, "getConfig", "()L$CONFIG;")
+    visitLdcInsn("greeting")
+    call(CONFIG, "get", "(Ljava/lang/String;)Ljava/lang/Object;")
+    textOfObject()
+    logBoth()
+  }
+
+  private fun MethodVisitor.textOfObject() =
+      visitMethodInsn(
+          Opcodes.INVOKESTATIC,
+          "java/lang/String",
+          "valueOf",
+          "(Ljava/lang/Object;)Ljava/lang/String;",
+          false,
+      )
 
   private fun MethodVisitor.throwDice() {
     ownCall("getLogger", "()Ljava/util/logging/Logger;")
