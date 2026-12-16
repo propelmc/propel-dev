@@ -118,6 +118,13 @@ internal data class Snapshot(
     val eligible: Boolean = false,
 )
 
+/** `POST /v1/instances/{id}/checkpoint`. */
+internal data class Checkpoint(
+    val snapshot: Snapshot = Snapshot(),
+    /** The same server, which goes on from [snapshot] under a new id. Its metadata stays. */
+    val instance: Instance = Instance(),
+)
+
 /** `POST /v1/instances`. Not a data class: [metadata] holds the session's token. */
 internal class SpawnRequest(
     val snapshot: String,

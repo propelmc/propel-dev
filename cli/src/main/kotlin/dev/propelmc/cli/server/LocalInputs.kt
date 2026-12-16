@@ -1,6 +1,7 @@
 package dev.propelmc.cli.server
 
 import dev.propelmc.cli.config.FileCopy
+import dev.propelmc.cli.config.PluginJar
 import dev.propelmc.cli.config.PluginSource
 import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.RecipePaths
@@ -86,7 +87,14 @@ internal class LocalInputs(
     }
   }
 
-  private fun fileOf(file: FileCopy): Blob =
+  /** The jar of [plugin], wherever it is from. */
+  fun jarOf(plugin: PluginJar): Blob =
+      when (val source = plugin.source) {
+        is PluginSource.Path -> Blob.of(regularFile(source.path, "plugins"))
+        is PluginSource.Remote -> Blob.of(plugin.file)
+      }
+
+  fun fileOf(file: FileCopy): Blob =
       provided[file.src]?.let { Blob.of(it) } ?: Blob.of(regularFile(file.src, "files.src"))
 
   private fun worldAt(path: String): Blob = Blob.of(WorldTar(confined(path, "world.path")).body())

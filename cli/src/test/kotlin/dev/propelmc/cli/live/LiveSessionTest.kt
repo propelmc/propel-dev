@@ -1,6 +1,5 @@
 package dev.propelmc.cli.live
 
-import com.google.gson.JsonObject
 import dev.propelmc.cli.config.DevWorld
 import dev.propelmc.cli.config.JavaSpec
 import dev.propelmc.cli.config.ModeSelection
@@ -11,6 +10,7 @@ import dev.propelmc.cli.config.RecipeSynthesizer
 import dev.propelmc.cli.config.ReloadMode
 import dev.propelmc.cli.config.ServerSource
 import dev.propelmc.cli.config.ServerSpec
+import dev.propelmc.cli.config.SnapshotTuning
 import dev.propelmc.cli.config.VmSpec
 import dev.propelmc.cli.gradle.ProjectMetadata
 import dev.propelmc.cli.instant.RedefineCapability
@@ -31,6 +31,8 @@ import dev.propelmc.cli.server.BaseSnapshot
 import dev.propelmc.cli.server.BaseSnapshotPreparer
 import dev.propelmc.cli.server.DevCache
 import dev.propelmc.cli.server.EmbeddedJars
+import dev.propelmc.cli.server.ProjectServers
+import dev.propelmc.cli.server.ServerMetadata
 import dev.propelmc.cli.sync.StateSync
 import dev.propelmc.cli.world.DevWorldStore
 import dev.propelmc.cli.world.SeedWorldTracker
@@ -157,17 +159,24 @@ class LiveSessionTest {
 
   private fun prepare(propel: PropelClient): BaseSnapshot {
     LivePlugin.writeLibrary(project.resolve("libs/library.jar"))
-    val preparer = BaseSnapshotPreparer(project, EmbeddedJars.load(), DevCache(cache))
+    val devCache = DevCache(cache)
+    val preparer =
+        BaseSnapshotPreparer(
+            project,
+            EmbeddedJars.load(),
+            devCache,
+            SnapshotTuning.ofThisMachine(),
+        )
     val mode = ModeSelection(ReloadMode.DYNAMIC, null, instant = true)
+    val needed = ProjectServers(project, devCache).get(propel, recipe, metadata, mode)
     val base =
         timed("base snapshot") {
-          preparer.prepare(propel, recipe, metadata, mode) { step ->
+          preparer.prepare(propel, needed) { step ->
             step.msg?.let { println("  ${step.phase}: $it") }
           }
         }
     println("  ${base.snapshot.id}, ${if (base.snapshot.cached) "cached" else "built"}")
-    val again =
-        timed("base snapshot, unchanged") { preparer.prepare(propel, recipe, metadata, mode) }
+    val again = timed("base snapshot, unchanged") { preparer.prepare(propel, needed) }
     assertTrue(again.snapshot.cached)
     assertEquals(base.snapshot.id, again.snapshot.id)
     return base
@@ -177,16 +186,9 @@ class LiveSessionTest {
       SpawnRequest(
           snapshot = base.snapshot.id,
           name = "propel-dev-live",
-          metadata = sessionMetadata(base.devWorld!!, token),
+          metadata = ServerMetadata.of(token, base.devWorld),
           timeoutMs = 60_000,
       )
-
-  private fun sessionMetadata(world: DevWorld, token: String) =
-      JsonObject().apply {
-        addProperty("dev_token", token)
-        addProperty("dev_world", world.name)
-        addProperty("deploy_pending", true)
-      }
 
   // ── The deploys ─────────────────────────────────────────────────────
 
@@ -295,7 +297,7 @@ class LiveSessionTest {
   private fun failedDeploy(propel: PropelClient, server: Instance, token: String) {
     val login = MinecraftLogin(checkNotNull(server.forwarded(25_565)))
     val protocol = login.protocol()
-    timed("new metadata") { propel.setMetadata(server.id, sessionMetadata(devWorld, token)) }
+    timed("new metadata") { propel.setMetadata(server.id, ServerMetadata.of(token, devWorld)) }
     val player = CompletableFuture.supplyAsync { login.login("Player", protocol) }
     Thread.sleep(500)
     assertFalse(player.isDone, "the new metadata announces another deploy")

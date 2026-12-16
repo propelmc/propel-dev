@@ -90,15 +90,20 @@ class BaseSnapshotPreparerTest {
 
   private val progress = mutableListOf<BuildProgress>()
   @TempDir lateinit var cache: Path
+  private val servers by lazy { ProjectServers(project, DevCache(cache)) }
   private val preparer by lazy {
     BaseSnapshotPreparer(project, embedded, DevCache(cache), SnapshotTuning(vcpus = 2))
   }
 
   private fun prepare(recipe: PropelToml = this.recipe, selection: ModeSelection = dynamic) =
-      preparer.prepare(client, recipe, metadata, selection, progress::add)
+      preparer.prepare(
+          client,
+          servers.get(client, recipe, metadata, selection, progress::add),
+          progress::add,
+      )
 
   private fun remembered(recipe: PropelToml = this.recipe, selection: ModeSelection = dynamic) =
-      preparer.remembered(recipe, metadata, selection)
+      servers.remembered(recipe, metadata, selection)?.let(preparer::remembered)
 
   /** The body of the one request for a snapshot. */
   private fun request(): JsonObject =
@@ -188,7 +193,7 @@ class BaseSnapshotPreparerTest {
   fun `tells what it uploads and then what Propel does`() {
     prepare()
 
-    val (uploads, steps) = progress.partition { it.phase == BaseSnapshotPreparer.UPLOAD }
+    val (uploads, steps) = progress.partition { it.phase == SnapshotOrder.UPLOAD }
     assertEquals(3, uploads.size)
     assertTrue(uploads[0].msg!!.startsWith("propel-dev-companion.jar ("), "$uploads")
     assertEquals(progress, uploads + steps)
@@ -209,7 +214,7 @@ class BaseSnapshotPreparerTest {
         uploads,
         daemon.requests.count { it.path.startsWith("/v1/blobs") && it.method == "POST" },
     )
-    assertFalse(progress.any { it.phase == BaseSnapshotPreparer.UPLOAD })
+    assertFalse(progress.any { it.phase == SnapshotOrder.UPLOAD })
     val requests = daemon.requests.filter { it.path == "/v1/snapshots" }.map { it.text }
     assertEquals(requests[0], requests[1], "or Propel would build another snapshot")
   }
@@ -290,7 +295,7 @@ class BaseSnapshotPreparerTest {
     val twice = recipe.copy(plugins = listOf(luckperms), snapshot = SnapshotSpec(bake = true))
     resolved = """{"plugins":[]}""" // Which tells nothing.
     val base = prepare(twice)
-    assertEquals(base.snapshot.id, remembered(twice)!!.snapshot)
+    assertEquals(base.snapshot.id, remembered(twice)!!.idOrName)
   }
 
   // ── What is known without Propel ────────────────────────────────────
@@ -309,7 +314,7 @@ class BaseSnapshotPreparerTest {
     val asked = daemon.requests.size
 
     val known = remembered(recipe)!!
-    assertEquals(base.snapshot.id, known.snapshot)
+    assertEquals(base.snapshot.id, known.idOrName)
     assertEquals(base.devWorld, known.devWorld)
 
     assertNull(remembered(recipe.copy(network = NetworkSpec(ports = listOf(8123)))))
@@ -317,7 +322,7 @@ class BaseSnapshotPreparerTest {
     write("config.yml", "a: 2")
     assertNull(remembered(recipe))
     write("config.yml", "a: 1")
-    assertEquals(known, remembered(recipe))
+    assertEquals(known.digest, remembered(recipe)!!.digest)
     write("propel.lock", "version = 1")
     assertNull(remembered(recipe))
     Files.delete(project.resolve("propel.lock"))

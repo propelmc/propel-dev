@@ -67,6 +67,15 @@ internal abstract class SessionTestBase {
           watchMs = 50,
       )
 
+  /** The agent is only sent, and nobody runs it. */
+  protected open val embedded: EmbeddedJars
+    get() = EmbeddedJars(EmbeddedJars.load().companion, ByteArray(1))
+
+  protected open val tuning = SnapshotTuning(vcpus = 2)
+
+  /** For anything that a test waits for. */
+  protected open val patienceMs = 10_000L
+
   /** A session on its thread. */
   protected class Running(val session: PropelDevSession) {
     @Volatile
@@ -89,8 +98,8 @@ internal abstract class SessionTestBase {
             .apply { start() }
 
     fun stop() {
-      session.stop()
-      thread.join(5_000)
+      session.stop() // Waits for the end, for as long as its limits say.
+      thread.join(STOP_MS)
       assertFalse(thread.isAlive, "the session ends")
     }
   }
@@ -164,6 +173,8 @@ internal abstract class SessionTestBase {
       port: Int? = null,
       isTty: Boolean = true,
       parallelStart: Boolean = true,
+      layered: Boolean = true,
+      refreshBase: Boolean = false,
       propel: () -> PropelClient = host::client,
   ): Running {
     val options =
@@ -176,18 +187,12 @@ internal abstract class SessionTestBase {
             port = port,
             debounceMs = 0,
             parallelStart = parallelStart,
+            layered = layered,
+            refreshBase = refreshBase,
         )
     keyboard = Keyboard()
-    val jars = EmbeddedJars(EmbeddedJars.load().companion, ByteArray(1))
-    val services =
-        SessionServices(
-            gradle,
-            { propel() },
-            jars,
-            limits,
-            DevCache(cacheDir),
-            SnapshotTuning(vcpus = 2),
-        )
+    val cache = DevCache(cacheDir)
+    val services = SessionServices(gradle, { propel() }, embedded, limits, cache, tuning)
     val prompts = InteractivePrompts(RecordingTerminal(isTty, scriptedReader = keyboard))
     return Running(PropelDevSession(options, ui, prompts, services)).also { sessions += it }
   }
@@ -198,7 +203,8 @@ internal abstract class SessionTestBase {
       freshWorld: Boolean = false,
       instant: Boolean = true,
       port: Int? = null,
-  ): Running = round(WATCHING) { begin(mode, freshWorld, instant, port) }
+      layered: Boolean = true,
+  ): Running = round(WATCHING) { begin(mode, freshWorld, instant, port, layered = layered) }
 
   protected fun press(key: Char) {
     keyboard.typed += key.code
@@ -225,7 +231,7 @@ internal abstract class SessionTestBase {
   }
 
   protected fun awaiting(what: String, condition: () -> Boolean) {
-    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+    val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(patienceMs)
     while (!condition()) {
       check(System.nanoTime() < deadline) { "no $what:\n${host.events}\n${screen.raw}" }
       Thread.sleep(5)
@@ -254,6 +260,7 @@ internal abstract class SessionTestBase {
   }
 
   protected companion object {
+    private const val STOP_MS = 5_000L
     const val WATCHING = "Watching for changes"
     const val WAITING = "Waiting for changes"
 

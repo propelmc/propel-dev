@@ -37,18 +37,20 @@ internal class StateSync(
    *
    * [declared] files, by logical path, take the place of the state's: what the recipe copies into a
    * plugin's data is the project's to say, not the last server's. Where the state has nothing, the
-   * server has them already, beside what the plugin made there itself.
+   * server has them already, beside what the plugin made there itself. A server that [isBare] has
+   * none of them, and gets them all.
    */
   fun push(
       scope: SyncScope,
       build: Map<String, Path> = emptyMap(),
       declared: Map<String, Path> = emptyMap(),
+      isBare: Boolean = false,
   ): TransferResult<FilesPushed> {
     val kept = store.files(scope)
     val roots = kept.keys.mapTo(mutableSetOf(), SyncPaths::rootOf)
     val files =
         kept +
-            declared.filterKeys { SyncPaths.rootOf(it) in roots } +
+            declared.filterKeys { isBare || SyncPaths.rootOf(it) in roots } +
             build.mapKeys { (name, _) -> "${SyncPaths.BUILD}/$name" }
     val request = PushFilesRequest(newRequestId(), scope.world, scope.plugin)
     return companion.pushFiles(request, timeoutMs) { out ->

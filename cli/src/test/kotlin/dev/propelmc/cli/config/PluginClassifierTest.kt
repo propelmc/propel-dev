@@ -220,6 +220,18 @@ class PluginClassifierTest {
   }
 
   @Test
+  fun `any plugins can be put in the order that each needs`() {
+    val plugins =
+        listOf(
+            plugin("A", depend = listOf("B"), softdepend = listOf("Gone")),
+            plugin("B", softdepend = listOf("C")),
+            plugin("C", startsEarly = true),
+        )
+    val ordered = PluginClassifier.inLoadOrder(plugins.map { pluginJar(it) })
+    assertEquals(listOf("C", "B", "A"), ordered.map { it.descriptor.name })
+  }
+
+  @Test
   fun `of two with one name or one file, only the server can say which it takes`() {
     val vault = plugin("Vault")
     val sameName = listOf(pluginJar(vault, "a.jar"), pluginJar(plugin("vault"), "b.jar"))
