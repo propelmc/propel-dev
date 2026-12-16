@@ -104,8 +104,15 @@ class RecipeSynthesizer(private val jars: LocalJars) {
     )
   }
 
+  /**
+   * The companion sets them aside as the server's first start ends. With network access Propel
+   * would otherwise make do with the one start that the snapshot is of.
+   */
   private fun haveDependenciesWait(recipe: PropelToml): PropelToml =
-      recipe.copy(java = recipe.java.copy(args = recipe.java.args + "-D$WAIT_PROPERTY=true"))
+      recipe.copy(
+          java = recipe.java.copy(args = recipe.java.args + "-D$WAIT_PROPERTY=true"),
+          snapshot = recipe.snapshot.copy(bake = true),
+      )
 
   // ── Worlds ──────────────────────────────────────────────────────────
 

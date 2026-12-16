@@ -4,6 +4,7 @@ import com.google.gson.JsonObject
 import dev.propelmc.cli.config.DevWorld
 import dev.propelmc.cli.config.JavaSpec
 import dev.propelmc.cli.config.ModeSelection
+import dev.propelmc.cli.config.NetworkSpec
 import dev.propelmc.cli.config.PluginSource
 import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.RecipeSynthesizer
@@ -81,6 +82,8 @@ class LiveSessionTest {
                   properties = worldProperties + ("online-mode" to false),
               ),
           plugins = listOf(PluginSource.Path("libs/library.jar")),
+          // With "nat" Propel would start the server only once, were it not for `snapshot.bake`.
+          network = NetworkSpec(egress = System.getProperty("propel.live.egress")),
           // Small, so that it fits beside whatever else runs.
           vm = VmSpec(memoryMib = 1280),
           java = JavaSpec(heap = "640M"),

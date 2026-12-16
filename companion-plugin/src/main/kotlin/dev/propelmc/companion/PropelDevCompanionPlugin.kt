@@ -23,11 +23,12 @@ open class PropelDevCompanionPlugin : JavaPlugin() {
   private var socketServer: CompanionSocketServer? = null
   private var worldSync: WorldSyncHandler? = null
   private val dependencies by lazy {
-    Dependencies(server, logger, File(serverRoot(), ".propel-dev/${Dependencies.DIRECTORY}"))
+    Dependencies(server, logger, File(serverRoot(), "$STATE_DIR/${Dependencies.DIRECTORY}"))
   }
 
   override fun onEnable() {
-    val loginLatch = DeployLoginLatch(refresh = { metadata?.refresh() })
+    val loginLatch =
+        DeployLoginLatch(server.pluginManager, logger, refresh = { metadata?.refresh() })
     // Brings the session's token after a restore. The snapshot never holds one.
     val metadata =
         MdsClient(logger, onChange = { loginLatch.observe(it.version, it.deployPending) })
@@ -176,6 +177,9 @@ open class PropelDevCompanionPlugin : JavaPlugin() {
   private fun serverRoot(): File = dataFolder.absoluteFile.parentFile.parentFile
 
   internal companion object {
+    /** What the session keeps in the server's directory. `.propel` is Propel's own. */
+    const val STATE_DIR = ".propel-dev"
+
     const val WARMUP_WORLD = "warmup-world"
 
     /** Mirror of the CLI's `RecipeSynthesizer` warmup `expect`. */

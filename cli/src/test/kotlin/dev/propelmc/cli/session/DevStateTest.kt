@@ -118,6 +118,16 @@ class DevStateTest {
   }
 
   @Test
+  fun `natively all of it goes, as all of it is built in`() {
+    for (plugin in listOf("Shop", "Vault", "Former")) {
+      write(".propel/native/dev-world/@plugins/$plugin/config.yml")
+    }
+    val native = state(ReloadMode.NATIVE)
+    assertEquals(setOf("Former", "Vault"), native.forgetDependencies(listOf("Vault", "Shop")))
+    assertEquals(setOf("Shop"), native.store.pluginsWithData())
+  }
+
+  @Test
   fun `and they are the recipe's own however it writes their place`() {
     write(".propel/native/dev-world/@plugins/Shop/config.yml")
     val written = recipe.copy(files = listOf(FileCopy("config.yml", "./plugins//Shop/config.yml")))

@@ -29,7 +29,7 @@ Only a server of another kind, as after a change to `propel.toml`, has to be joi
 | Option            |                                                                          |
 |-------------------|--------------------------------------------------------------------------|
 | `--port N`        | the port to join on; Propel picks one otherwise                          |
-| `--fresh-world`   | start the dev world over first                                           |
+| `--fresh-world`   | start the dev world and all data over first                              |
 | `--no-instant`    | never patch, always take a fresh server                                  |
 | `--mode native`   | load the plugin as the server starts; chosen by itself where it has to be |
 | `--debounce MS`   | how long the files have to be quiet before a build (300)                 |
@@ -46,9 +46,12 @@ When one of them is stuck with bad data, `d` + Enter gives it new data and keeps
 instead, without the data of the last one, except in native mode: plugins with `load: STARTUP` and those
 with a `paper-plugin.yml`.
 
+The `warmup` commands of `propel.toml` run once, before the snapshot, and so without those plugins. What
+a command is to set up in one of them belongs in the plugin's data: do it in the game, and it is kept.
+
 The world is kept in `.propel/`, which belongs in `.gitignore`. Without a `propel.toml` the session asks
 once about the Minecraft EULA; `propel dev init` writes a recipe instead. `propel dev clean` deletes the
-world and refuses while a session runs, where `r` + Enter does the same.
+world and all data, and refuses while a session runs, where `r` + Enter does the same.
 
 ## Build
 

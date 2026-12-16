@@ -99,7 +99,9 @@ class DevPluginClassLoader(
         val cl = plugin.javaClass.classLoader
         if (cl === this) continue
         try {
-          return cl.loadClass(name)
+          // Each is asked for its own classes only. Paper's would search all others as well.
+          return if (cl is ConfiguredPluginClassLoader) cl.loadClass(name, false, false, true)
+          else cl.loadClass(name)
         } catch (_: ClassNotFoundException) {}
       }
       return null

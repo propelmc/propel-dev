@@ -35,7 +35,7 @@ val live = "live"
 tasks.test { useJUnitPlatform { excludeTags(live) } }
 
 // The tests that need a real Propel: they build a snapshot and start servers on this machine, with
-// the Paper version of -PlivePaper.
+// the Paper version of -PlivePaper and the network access of -PliveEgress (none or nat).
 tasks.register<Test>("liveTest") {
   description = "Runs a session's steps against the Propel daemon on this machine."
   group = LifecycleBasePlugin.VERIFICATION_GROUP
@@ -45,6 +45,7 @@ tasks.register<Test>("liveTest") {
   testLogging { showStandardStreams = true }
   systemProperty("propel.live.output", layout.buildDirectory.dir("live").get().asFile.path)
   systemProperty("propel.live.paper", providers.gradleProperty("livePaper").getOrElse("26.3"))
+  systemProperty("propel.live.egress", providers.gradleProperty("liveEgress").getOrElse("none"))
   outputs.upToDateWhen { false }
 }
 

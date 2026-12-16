@@ -263,6 +263,7 @@ class RecipeSynthesizerTest {
     assertTrue(waits in synthesized.java.args, synthesized.java.args.toString())
     assertTrue("-Da=b" in synthesized.java.args, "the project's own stay")
     assertTrue(luckperms in synthesized.plugins, "they are in the bake")
+    assertEquals(true, synthesized.snapshot.bake, "which there has to be, also with a network")
     assertNull(synthesized.snapshot.ready)
     assertEquals(Warmup("lp sync", expect = null), synthesized.snapshot.warmup.first())
   }
@@ -270,6 +271,7 @@ class RecipeSynthesizerTest {
   @Test
   fun `where nobody waits, the server is not told to`() {
     assertFalse(waits in synthesize(full).recipe.java.args, "it builds on none")
+    assertNull(synthesize(full).recipe.snapshot.bake)
     val natively = synthesize(full, native, metadata = withDependency).recipe
     assertFalse(waits in natively.java.args, "they start with the server")
     assertEquals(full.snapshot, natively.snapshot)

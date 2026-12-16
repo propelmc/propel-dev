@@ -62,6 +62,12 @@ class SyncPathsTest {
   }
 
   @Test
+  fun `a name is one directory's`() {
+    assertTrue(SyncPaths.isName("My Plugin"))
+    for (name in listOf("", "..", "a/b", "a\\b")) assertFalse(SyncPaths.isName(name), name)
+  }
+
+  @Test
   fun `refuses a path no file could have`() {
     assertFalse(SyncPaths.isSafe("a".repeat(5_000)))
   }

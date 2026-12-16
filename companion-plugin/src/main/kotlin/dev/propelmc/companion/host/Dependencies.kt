@@ -14,8 +14,8 @@ import java.util.jar.JarFile
 import java.util.logging.Level
 import java.util.logging.Logger
 import org.bukkit.Server
-import org.bukkit.event.EventException
 import org.bukkit.event.server.ServerLoadEvent
+import org.bukkit.help.GenericCommandHelpTopic
 import org.bukkit.plugin.InvalidDescriptionException
 import org.bukkit.plugin.InvalidPluginException
 import org.bukkit.plugin.Plugin
@@ -49,7 +49,14 @@ class Dependencies(
 ) {
 
   /** One plugin whose jar is in [directory]. */
-  private class Waiting(val name: String = "", val jar: String = "")
+  private class Waiting(
+      val name: String = "",
+      val jar: String = "",
+      val provides: List<String> = emptyList(),
+  ) {
+    /** Whether `depend: [wanted]` means this one, by Bukkit's rules. */
+    fun goesBy(wanted: String) = (provides + name).any { it.equals(wanted, ignoreCase = true) }
+  }
 
   /** Their names in the order they load in. Each is one directory's name. */
   @Volatile
@@ -92,16 +99,14 @@ class Dependencies(
    * everything those build on and whatever else builds on one of them, as it must not start before
    * that one.
    *
-   * Not a plugin with `load: STARTUP`. It is there before the worlds are, so it cannot wait for
-   * them, and its data starts over with every server. Nobody has to wait because of it, either.
+   * Where they wait, not a plugin with `load: STARTUP`. It is there before the worlds are, so it
+   * cannot wait for them, and its data starts over with every server. Nobody has to wait because of
+   * it, either.
    */
   private fun find(companion: Plugin): List<Plugin> {
     val others =
         server.pluginManager.plugins.filter {
-          it.name != companion.name &&
-              !startsEarly(it) &&
-              SyncPaths.isSafe(it.name) &&
-              '/' !in it.name
+          it.name != companion.name && !(wait && startsEarly(it)) && SyncPaths.isName(it.name)
         }
     val wanted = mutableSetOf<Plugin>()
     fun wantAll(plugins: List<Plugin>) {
@@ -115,8 +120,14 @@ class Dependencies(
     return others.filter(wanted::contains)
   }
 
-  private fun buildsOn(plugin: Plugin): List<Plugin> =
-      plugin.description.run { depend + softDepend }.mapNotNull(server.pluginManager::getPlugin)
+  /** Its own `depend` and `softdepend`, and whoever says `loadbefore` about it. */
+  private fun buildsOn(plugin: Plugin): List<Plugin> {
+    val manager = server.pluginManager
+    val description = plugin.description
+    val names = description.provides + plugin.name
+    return (description.depend + description.softDepend).mapNotNull(manager::getPlugin) +
+        manager.plugins.filter { it != plugin && it.description.loadBefore.any(names::contains) }
+  }
 
   private fun startsEarly(plugin: Plugin) = plugin.description.load == PluginLoadOrder.STARTUP
 
@@ -129,8 +140,7 @@ class Dependencies(
   fun setAside(companion: Plugin) {
     if (!wait || list.exists()) return
     val plugins = server.pluginManager.plugins.toList()
-    val found = find(companion)
-    val jars = found.associateWith(::jarOf).filterValues { it != null }
+    val jars = find(companion).mapNotNull { plugin -> jarOf(plugin)?.let { plugin to it } }.toMap()
     val leaving = jars.keys.toMutableList()
     // Whoever stays must find the plugins it builds on. They stay with it, and what those build on.
     do {
@@ -142,8 +152,10 @@ class Dependencies(
     try {
       Files.createDirectories(directory.toPath())
       // Paper's own copy where it has made one, which it does not have to translate again.
-      for (plugin in leaving) jars.getValue(plugin)!!.let { it.copyTo(aside(it.name), true) }
-      val entries = leaving.map { Waiting(it.name, jars.getValue(it)!!.name) }
+      for (plugin in leaving) jars.getValue(plugin).let { it.copyTo(aside(it.name), true) }
+      val entries = leaving.map {
+        Waiting(it.name, jars.getValue(it).name, it.description.provides)
+      }
       val unfinished = File(directory, "$LIST.tmp").apply { writeText(GSON.toJson(entries)) }
       Files.move(unfinished.toPath(), list.toPath(), ATOMIC_MOVE)
       entries.forEach { Files.delete(inPlugins(it.jar).toPath()) }
@@ -154,8 +166,8 @@ class Dependencies(
 
   /** What [plugin] cannot start without, or would start differently. */
   private fun needs(plugin: Plugin): List<Plugin> =
-      // One that starts early finds a plugin that does not disabled at best, so only a `depend`
-      // makes a difference to it.
+      // A plugin with an early start is enabled before all others. At best it finds them loaded and
+      // not yet enabled, so only a missing `depend` makes a difference to it.
       if (startsEarly(plugin)) plugin.description.depend.mapNotNull(server.pluginManager::getPlugin)
       else buildsOn(plugin)
 
@@ -165,7 +177,7 @@ class Dependencies(
     if (source.protocol != "file") return null
     val jar = File(source.toURI())
     if (!jar.isFile || !inPlugins(jar.name).isFile) return null
-    return jar.takeUnless { JarFile(it).use { open -> open.getEntry("paper-plugin.yml") != null } }
+    return jar.takeUnless { JarFile(it).use { open -> open.getEntry(PAPER_PLUGIN_YML) != null } }
   }
 
   private fun aside(jar: String) = File(directory, jar)
@@ -190,7 +202,17 @@ class Dependencies(
       server.pluginManager.enablePlugin(plugin)
     }
     running = names.filter(::isEnabled).toSet()
-    if (loaded.isNotEmpty()) BrigadierSync.sync(server)
+    if (loaded.isEmpty()) return
+    loaded.forEach(::addHelp)
+    BrigadierSync.sync(server)
+  }
+
+  /** Paper fills `/help` once, as it starts. */
+  private fun addHelp(plugin: Plugin) {
+    for (name in plugin.description.commands.keys) {
+      val command = server.getPluginCommand("${plugin.name}:$name".lowercase()) ?: continue
+      server.helpMap.addTopic(GenericCommandHelpTopic(command))
+    }
   }
 
   private fun load(entry: Waiting) {
@@ -219,25 +241,25 @@ class Dependencies(
    */
   fun cameUp(name: String): Boolean = name in running
 
-  /** The first of [wanted] that waited and then did not come up. */
-  fun failedOf(wanted: Collection<String>): String? =
-      waiting.map { it.name }.firstOrNull { it in wanted && !cameUp(it) }
+  /**
+   * The first plugin that [wanted], a `depend`, asks for and that is here but did not come up,
+   * whether it waited or started with the server. One that nobody installed is not here.
+   */
+  fun failedOf(wanted: Collection<String>): String? = wanted.firstNotNullOfOrNull { name ->
+    val plugin = server.pluginManager.getPlugin(name)
+    if (plugin != null) plugin.name.takeUnless { plugin.isEnabled }
+    else waiting.find { it.goesBy(name) }?.name
+  }
 
   /**
    * Tells the plugins that waited, and [plugin], that the server has loaded. Paper did so when it
    * started, and a plugin may leave a part of its own start to that.
    */
   fun announceServerLoad(plugin: Plugin) {
-    val late = waiting.map { it.name } + plugin.name
+    val late = names + plugin.name
     val event = ServerLoadEvent(ServerLoadEvent.LoadType.STARTUP)
-    for (listener in event.handlers.registeredListeners) {
-      if (listener.plugin.name !in late) continue
-      try {
-        listener.callEvent(event)
-      } catch (e: EventException) {
-        logger.log(Level.SEVERE, "${listener.plugin.name} failed as the server loaded", e.cause)
-      }
-    }
+    val listeners = event.handlers.registeredListeners.filter { it.plugin.name in late }
+    tellLate(event, listeners, server.pluginManager, logger)
   }
 
   private fun isEnabled(name: String) = server.pluginManager.getPlugin(name)?.isEnabled == true

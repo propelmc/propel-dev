@@ -39,6 +39,9 @@ internal object SyncPaths {
           path.none { it in FORBIDDEN } &&
           path.split('/').none { it.isEmpty() || it == "." || it == ".." }
 
+  /** Whether [name] can be the name of one directory, as a plugin's has to be for its data. */
+  fun isName(name: String): Boolean = isSafe(name) && '/' !in name
+
   /**
    * What [path] goes or stays with as a whole: its first part, or of a plugin's data the directory.
    * One plugin's may be there while another's is not.

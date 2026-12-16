@@ -100,7 +100,7 @@ open class InnerPluginHost(
     dependencies.failedOf(description.depend)?.let { failed ->
       throw LoadRefusedException(
           "'$failed', which it depends on, did not start; see the server log for its exception",
-          failed,
+          failed.takeIf { it in dependencies.names },
       )
     }
     when (val verdict = PluginYmlValidator.validate(description, server, logger)) {
@@ -247,7 +247,7 @@ open class InnerPluginHost(
 }
 
 private const val PLUGIN_YML = "plugin.yml"
-private const val PAPER_PLUGIN_YML = "paper-plugin.yml"
+internal const val PAPER_PLUGIN_YML = "paper-plugin.yml"
 
 /** A load the host turns down with a message meant for the developer, not a stack trace. */
 private class LoadRefusedException(

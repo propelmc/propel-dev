@@ -10,7 +10,7 @@ import dev.propelmc.cli.world.SeedWorldTracker
 import dev.propelmc.cli.world.SyncScope
 import java.io.IOException
 
-/** What the next server does not get from the one before it. */
+/** What the next server does not get from the one before it. Each includes those before it. */
 internal enum class StartOver {
   NOTHING,
 
@@ -27,11 +27,24 @@ internal class StateKeeper(
     private val ui: TerminalUI,
     private val host: ServerHost,
     private val limits: SessionLimits,
-    /** What the next server begins without. Holds until the state has been made ready for one. */
-    var startOver: StartOver,
+    startOver: StartOver,
 ) {
+  /** What the next server begins without. Holds until the state has been made ready for one. */
+  var startOver = startOver
+    private set
+
   /** The plugins that the project's builds on, as the last server has told. Null before that. */
   var dependencies: List<String>? = null
+
+  /** Has the next server begin without [what], and without what it was already to begin without. */
+  fun startOverWithout(what: StartOver) {
+    startOver = maxOf(startOver, what)
+  }
+
+  /** The next server begins with everything after all. */
+  fun keepEverything() {
+    startOver = StartOver.NOTHING
+  }
 
   /** The state whose world has been made ready in this session. */
   private var prepared: DevState? = null
@@ -53,8 +66,9 @@ internal class StateKeeper(
       return false
     }
     if (!isReady) prepare(next.state)
-    if (startOver == StartOver.DEPENDENCIES) forgetDependencies(next.state)
-    startOver = StartOver.NOTHING
+    // Without the companion a server is given nothing, and nothing has to go.
+    if (startOver == StartOver.DEPENDENCIES && next.hasCompanion) forgetDependencies(next.state)
+    keepEverything()
     return true
   }
 

@@ -133,8 +133,8 @@ internal class DevWorldStore(private val stateDir: Path) {
     val known = pluginsWithData().intersect(names.toSet())
     if (known.isEmpty()) return known
     val trash = scratch("forgotten")
+    Files.createDirectories(trash)
     for (name in known) {
-      Files.createDirectories(trash)
       Files.move(plugins.resolve(name), trash.resolve(name), ATOMIC_MOVE)
     }
     trash.deleteRecursively()

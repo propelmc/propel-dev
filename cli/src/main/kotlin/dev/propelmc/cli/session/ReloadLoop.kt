@@ -112,14 +112,14 @@ internal class ReloadLoop(
     take(changes)
     val current = liveServer()
     // Without a server, whichever comes next is the one that was meant.
-    if (current == null) states.startOver = what
+    if (current == null) states.startOverWithout(what)
     val compiled = compile(current, began) ?: return@round PhaseEnd.Waiting
-    states.startOver = what
+    states.startOverWithout(what)
     try {
       update(current, planner.plan(compiled), began)
     } finally {
       // It did not come to it, so everything stays until somebody asks again.
-      if (current != null && server === current) states.startOver = StartOver.NOTHING
+      if (current != null && server === current) states.keepEverything()
     }
   }
 
@@ -338,6 +338,12 @@ internal class ReloadLoop(
         if (snapshot.snapshot.cached) "Base snapshot found" else "Base snapshot built",
         since(began),
     )
+    if (!snapshot.snapshot.cached && next.hasIdleWarmup) {
+      ui.warning(
+          "The warmup commands ran without ${next.metadata.buildsOn.joinToString()}, as what your " +
+              "plugin builds on starts later. Do in the game what they were to set up there"
+      )
+    }
     return snapshot
   }
 

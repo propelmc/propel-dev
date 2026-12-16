@@ -48,10 +48,13 @@ internal class DevState(
 
   /**
    * Throws the data of the plugins away that the project's builds on: the [known] ones, or all
-   * there is when no server has said yet which they are.
+   * there is when no server has said yet which they are. Natively always all there is, as
+   * [builtInto] has all of it in the next snapshot, also that of one the project built on before.
    */
-  fun forgetDependencies(known: Collection<String>?): Set<String> =
-      store.forget((known ?: store.pluginsWithData()) - plugin)
+  fun forgetDependencies(known: Collection<String>?): Set<String> {
+    val others = known.takeIf { mode == ReloadMode.DYNAMIC } ?: store.pluginsWithData()
+    return store.forget(others - plugin)
+  }
 
   fun prepare(): SeedWorldTracker.State = tracker.prepare(world)
 

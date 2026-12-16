@@ -2,9 +2,13 @@
 
 package dev.propelmc.companion.host
 
+import dev.propelmc.companion.testing.AliasesServerMock
 import dev.propelmc.companion.testing.FakeServerWithSpm
 import dev.propelmc.companion.testing.MinimalEnableManager
+import dev.propelmc.companion.testing.classBytes
+import dev.propelmc.companion.testing.listAsWaiting
 import dev.propelmc.companion.testing.noDependencies
+import dev.propelmc.companion.testing.pluginJar
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.jar.JarEntry
@@ -48,7 +52,7 @@ class InnerPluginHostFullLoadTest {
 
   @BeforeEach
   fun setUp() {
-    server = MockBukkit.mock()
+    server = MockBukkit.mock(AliasesServerMock())
     spm = SimplePluginManager(server, SimpleCommandMap(server, mutableMapOf()))
     paperManager = MinimalEnableManager.plantIn(spm, server.pluginManager)
 
@@ -56,9 +60,7 @@ class InnerPluginHostFullLoadTest {
     val probe = ReflectionProbe.probe(fakeServer)
     val dependencies =
         Dependencies(fakeServer, Logger.getLogger("dependencies"), waiting, wait = true)
-    File(waiting, "plugins.json")
-        .apply { parentFile.mkdirs() }
-        .writeText("""[{"name":"Trains","jar":"Trains.jar"}]""")
+    listAsWaiting(waiting, "Trains")
     dependencies.serverStarted(MockBukkit.createMockPlugin("Companion"))
     host =
         InnerPluginHost(
@@ -155,7 +157,7 @@ class InnerPluginHostFullLoadTest {
     val classes = File(tempDir, "classes")
     val target = File(classes, TestInnerPlugin::class.java.name.replace('.', '/') + ".class")
     target.parentFile.mkdirs()
-    target.writeBytes(readClassBytes(TestInnerPlugin::class.java))
+    target.writeBytes(classBytes(TestInnerPlugin::class.java))
     val resources = File(tempDir, "resources").apply { mkdirs() }
     File(resources, "plugin.yml")
         .writeText("name: FromDirs\nmain: ${TestInnerPlugin::class.java.name}\nversion: 1.0\n")
@@ -347,17 +349,7 @@ class InnerPluginHostFullLoadTest {
       extraYml: String = "",
       main: Class<*> = TestInnerPlugin::class.java,
   ): HostLoadRequest {
-    val jar = File(tempDir, "$pluginName.jar")
-    JarOutputStream(jar.outputStream()).use { jos ->
-      // Under its actual binary name: DevPluginClassLoader is child-first, so it loads the class
-      // from this JAR before falling back to the parent classloader.
-      jos.putNextEntry(JarEntry(main.name.replace('.', '/') + ".class"))
-      jos.write(readClassBytes(main))
-      jos.closeEntry()
-      jos.putNextEntry(JarEntry("plugin.yml"))
-      jos.write("name: $pluginName\nmain: ${main.name}\nversion: 1.0\n$extraYml".toByteArray())
-      jos.closeEntry()
-    }
+    val jar = pluginJar(File(tempDir, "$pluginName.jar"), pluginName, extraYml, main)
     return HostLoadRequest("r-$pluginName", jar.absolutePath, pluginName)
   }
 
@@ -386,11 +378,6 @@ class InnerPluginHostFullLoadTest {
         jarPath = jar.absolutePath,
         pluginName = pluginName,
     )
-  }
-
-  private fun readClassBytes(cls: Class<*>): ByteArray {
-    val resourceName = cls.name.replace('.', '/') + ".class"
-    return cls.classLoader.getResourceAsStream(resourceName)!!.use { it.readAllBytes() }
   }
 
   @Suppress("UNCHECKED_CAST")

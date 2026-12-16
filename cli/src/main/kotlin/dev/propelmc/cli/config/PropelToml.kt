@@ -142,6 +142,8 @@ data class SnapshotSpec(
     val maxAge: HumanDuration? = null,
     val debugExec: Boolean? = null,
     val warmupJoin: Boolean? = null,
+    /** Whether the server always starts once before the start that the snapshot is of. */
+    val bake: Boolean? = null,
 )
 
 /** A console line to run before the snapshot, and the output to wait for. */

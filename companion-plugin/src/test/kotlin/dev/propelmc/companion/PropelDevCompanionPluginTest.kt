@@ -2,6 +2,7 @@ package dev.propelmc.companion
 
 import dev.propelmc.companion.testing.FakeMetadataService
 import dev.propelmc.companion.testing.WorldsServerMock
+import dev.propelmc.companion.testing.listAsWaiting
 import java.io.BufferedReader
 import java.io.File
 import java.net.InetAddress
@@ -176,8 +177,7 @@ class PropelDevCompanionPluginTest {
     metadata.publish(version = 1)
     val directory =
         File(plugin.dataFolder.absoluteFile.parentFile.parentFile, ".propel-dev/waiting")
-    directory.mkdirs()
-    File(directory, "plugins.json").writeText("""[{"name":"Trains","jar":"Trains.jar"}]""")
+    listAsWaiting(directory, "Trains")
 
     server.pluginManager.callEvent(ServerLoadEvent(ServerLoadEvent.LoadType.STARTUP))
 

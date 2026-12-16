@@ -40,7 +40,7 @@ class WorldSyncHandler(
   /** Both run a task later, on the thread they are named after. */
   class Threads(val main: (() -> Unit) -> Unit, val background: (() -> Unit) -> Unit)
 
-  private val state = File(serverRoot, ".propel-dev")
+  private val state = File(serverRoot, PropelDevCompanionPlugin.STATE_DIR)
   private val operators = Operators(server)
   private val layout: WorldLayout
     get() = WorldLayout.of(server, serverRoot)
@@ -349,13 +349,16 @@ class WorldSyncHandler(
   }
 
   /**
-   * Disables the developer's plugin [name] and then the ones it builds on, so that the `onDisable`
-   * of each saves what it only has in memory. The CLI asks for the files when this server is about
-   * to go, and it goes without a shutdown: Propel just stops the VM.
+   * Disables the developer's plugin [name] and the ones it builds on, each before those it needs
+   * itself, so that the `onDisable` of each saves what it only has in memory. The CLI asks for the
+   * files when this server is about to go, and it goes without a shutdown: Propel just stops the
+   * VM.
    */
   private fun stopPlugins(name: String) {
     val deadline = System.currentTimeMillis() + LAST_TASKS_MS
-    (listOf(name) + dependencies.names.reversed()).forEach { stopPlugin(it, deadline) }
+    // Natively Paper loads the plugin itself, and others may build on it.
+    val known = dependencies.names.reversed()
+    (if (name in known) known else listOf(name) + known).forEach { stopPlugin(it, deadline) }
   }
 
   private fun stopPlugin(name: String, deadline: Long) {

@@ -25,14 +25,14 @@ import dev.propelmc.companion.testing.FakeServerWithSpm
 import dev.propelmc.companion.testing.MinimalEnableManager
 import dev.propelmc.companion.testing.WorldsServerMock
 import dev.propelmc.companion.testing.freePort
+import dev.propelmc.companion.testing.listAsWaiting
+import dev.propelmc.companion.testing.pluginJar
 import java.io.DataOutputStream
 import java.io.File
 import java.io.OutputStream
 import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
-import java.util.jar.JarEntry
-import java.util.jar.JarOutputStream
 import java.util.logging.Logger
 import java.util.zip.GZIPOutputStream
 import org.bukkit.command.SimpleCommandMap
@@ -271,9 +271,7 @@ class StateTransferLoopbackTest {
   @Test
   fun `the plugins it builds on get their data, and a name that leads elsewhere is none`() {
     session.close()
-    File(root, ".propel-dev/waiting/plugins.json")
-        .apply { parentFile.mkdirs() }
-        .writeText("""[{"name":"Trains"},{"name":"../up"},{"name":"a/b"}]""")
+    listAsWaiting(File(root, ".propel-dev/waiting"), "Trains", "../up", "a/b")
     session = Session()
     assertEquals(listOf("Trains"), client.dependencies)
     aProject()
@@ -295,15 +293,7 @@ class StateTransferLoopbackTest {
   @Test
   fun `a plugin's jar is pushed and loaded`() {
     aProject()
-    val jar = File(temp, "sample-1.0.jar")
-    JarOutputStream(jar.outputStream()).use { out ->
-      val main = TestInnerPlugin::class.java.name
-      val classFile = main.replace('.', '/') + ".class"
-      out.putNextEntry(JarEntry(classFile))
-      out.write(javaClass.classLoader.getResourceAsStream(classFile)!!.use { it.readBytes() })
-      out.putNextEntry(JarEntry("plugin.yml"))
-      out.write("name: Sample\nmain: $main\nversion: 1.0\n".toByteArray())
-    }
+    val jar = pluginJar(File(temp, "sample-1.0.jar"), "Sample", main = TestInnerPlugin::class.java)
 
     ok(sync.push(scope, build = mapOf("plugin.jar" to jar.toPath())))
     refresh()

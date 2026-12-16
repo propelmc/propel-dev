@@ -70,6 +70,7 @@ class PropelTomlReaderTest {
                     maxAge = HumanDuration(604_800_000),
                     debugExec = true,
                     warmupJoin = true,
+                    bake = false,
                 ),
         ),
         PropelTomlReader.read(resource("annotated.toml")),

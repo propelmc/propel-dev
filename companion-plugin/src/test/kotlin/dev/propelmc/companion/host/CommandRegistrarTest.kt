@@ -2,10 +2,10 @@
 
 package dev.propelmc.companion.host
 
-import java.util.logging.Handler
-import java.util.logging.LogRecord
-import java.util.logging.Logger
+import dev.propelmc.companion.testing.AliasesServerMock
+import dev.propelmc.companion.testing.recordingLogger
 import org.bukkit.command.PluginCommand
+import org.bukkit.command.SimpleCommandMap
 import org.bukkit.help.GenericCommandHelpTopic
 import org.bukkit.plugin.PluginDescriptionFile
 import org.bukkit.plugin.java.JavaPlugin
@@ -13,6 +13,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -29,21 +30,9 @@ class CommandRegistrarTest {
 
   @BeforeEach
   fun setUp() {
-    server = MockBukkit.mock()
+    server = MockBukkit.mock(AliasesServerMock())
     plugin = MockBukkit.createMockPlugin("MyPlugin")
-    val logger = Logger.getAnonymousLogger().apply { useParentHandlers = false }
-    logger.addHandler(
-        object : Handler() {
-          override fun publish(record: LogRecord) {
-            warnings += record.message
-          }
-
-          override fun flush() = Unit
-
-          override fun close() = Unit
-        }
-    )
-    registrar = CommandRegistrar(server, logger)
+    registrar = CommandRegistrar(server, recordingLogger(warnings))
   }
 
   @AfterEach
@@ -117,6 +106,21 @@ class CommandRegistrarTest {
     val topic = server.helpMap.getHelpTopic("/fly")
     assertInstanceOf(GenericCommandHelpTopic::class.java, topic)
     assertEquals("Toggle flight", topic!!.shortText)
+  }
+
+  @Test
+  fun `an alias that the server has dropped, as its command was not there, works now`() {
+    MockBukkit.unmock()
+    server = MockBukkit.mock(AliasesServerMock(mapOf("up" to arrayOf("fly"))))
+    plugin = MockBukkit.createMockPlugin("MyPlugin")
+    val commands = server.commandMap as SimpleCommandMap
+    commands.registerServerAliases()
+    assertNull(commands.getCommand("up"))
+
+    CommandRegistrar(server, recordingLogger(warnings))
+        .register(plugin, description("fly" to emptyMap()))
+
+    assertNotNull(commands.getCommand("up"))
   }
 
   private fun description(vararg commands: Pair<String, Map<String, Any>>): PluginDescriptionFile {

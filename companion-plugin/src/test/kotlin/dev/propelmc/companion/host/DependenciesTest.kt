@@ -2,10 +2,9 @@ package dev.propelmc.companion.host
 
 import dev.propelmc.companion.testing.JarServer
 import dev.propelmc.companion.testing.SampleLog
+import dev.propelmc.companion.testing.pluginJar
+import dev.propelmc.companion.testing.recordingLogger
 import java.io.File
-import java.util.logging.Handler
-import java.util.logging.LogRecord
-import java.util.logging.Logger
 import org.bukkit.event.HandlerList
 import org.bukkit.plugin.Plugin
 import org.junit.jupiter.api.AfterEach
@@ -27,21 +26,7 @@ class DependenciesTest {
 
   @TempDir lateinit var root: File
   private val logged = mutableListOf<String>()
-  private val logger =
-      Logger.getAnonymousLogger().apply {
-        useParentHandlers = false
-        addHandler(
-            object : Handler() {
-              override fun publish(record: LogRecord) {
-                logged += record.message
-              }
-
-              override fun flush() = Unit
-
-              override fun close() = Unit
-            }
-        )
-      }
+  private val logger = recordingLogger(logged)
   private lateinit var server: JarServer
   private val waiting
     get() = File(root, ".propel-dev/waiting")
@@ -69,11 +54,11 @@ class DependenciesTest {
       File(root, "plugins/$plugin/data.txt").apply { parentFile.mkdirs() }.writeText(text)
 
   /** Starts the server with [order], the companion last, and stops it as Propel does. */
-  private fun firstStart(vararg order: String, wait: Boolean = true) {
+  private fun firstStart(vararg order: String) {
     server.start(*order, "Companion")
-    val dependencies = dependencies(wait)
+    val dependencies = dependencies()
     dependencies.serverStarted(companion)
-    assertEquals(emptyList<String>(), if (wait) dependencies.names else emptyList())
+    assertEquals(emptyList<String>(), dependencies.names)
     SampleLog.events.clear()
     dependencies.setAside(companion)
   }
@@ -177,6 +162,28 @@ class DependenciesTest {
     assertEquals(listOf("load Trains with nothing"), SampleLog.events)
   }
 
+  @Test
+  fun `their commands are in the help, which Paper has filled by then`() {
+    server.install("Trains", "commands:\n  Train:\n    description: Runs one\n")
+    server.install("Companion", "softdepend: [Trains]\n")
+    firstStart("Trains")
+
+    secondStart().start()
+
+    assertEquals("Runs one", server.helpMap.getHelpTopic("/train")?.shortText)
+  }
+
+  @Test
+  fun `one that asks to be loaded before another counts as that one's softdepend`() {
+    server.install("Trains", "loadbefore: [Shops]\n")
+    server.install("Shops")
+    server.install("Companion", "softdepend: [Trains]\n")
+
+    firstStart("Trains", "Shops")
+
+    assertEquals(listOf("Trains", "Shops"), secondStart().names, "Shops must not start without it")
+  }
+
   // ── Who stays ───────────────────────────────────────────────────────
 
   @Test
@@ -221,7 +228,7 @@ class DependenciesTest {
     server.install("Companion", "softdepend: [Trains]\n")
     val translated = File(server.pluginsFolder, ".paper-remapped/Trains.jar")
     translated.parentFile.mkdirs()
-    JarServer.sampleJar(translated, "Trains")
+    pluginJar(translated, "Trains")
     server.pluginManager.loadPlugin(translated)
     File(server.pluginsFolder, "Trains.jar").writeText("as it was before")
 
@@ -291,7 +298,7 @@ class DependenciesTest {
     server.install("Companion", "softdepend: [Maps, Trains, Broken]\n")
     firstStart("Maps", "Trains", "Broken")
     val dependencies = secondStart()
-    JarServer.sampleJar(File(waiting, "Broken.jar"), "Broken", "version: unloadable\n")
+    pluginJar(File(waiting, "Broken.jar"), "Broken", "version: unloadable\n")
 
     dependencies.start()
 
@@ -302,6 +309,31 @@ class DependenciesTest {
     assertEquals("Broken", dependencies.failedOf(listOf("Maps", "Broken")))
     assertNull(dependencies.failedOf(listOf("Maps", "Missing")))
     assertEquals(listOf("Could not load Broken"), logged)
+  }
+
+  @Test
+  fun `one that fails is known by every name it goes by`() {
+    server.install("OtherVault", "version: failing\nprovides: [Vault]\n")
+    server.install("Companion", "softdepend: [vault]\n")
+    firstStart("OtherVault")
+    val disabled = secondStart().apply { start() }
+    assertEquals("OtherVault", disabled.failedOf(listOf("vault")))
+
+    File(waiting, "OtherVault.jar").delete()
+    val missing = secondStart().apply { start() }
+    assertEquals("OtherVault", missing.failedOf(listOf("vault")))
+  }
+
+  @Test
+  fun `one that started with the server and failed is known, too`() {
+    server.install("Early", "version: failing\nload: STARTUP\n")
+    server.install("Companion", "softdepend: [Early]\n")
+    firstStart("Early")
+
+    val dependencies = secondStart("Early").apply { start() }
+
+    assertEquals("Early", dependencies.failedOf(listOf("Early")))
+    assertFalse("Early" in dependencies.names, "its data is nobody's to start over")
   }
 
   @Test
@@ -334,7 +366,11 @@ class DependenciesTest {
 
     dependencies.serverStarted(companion)
 
-    assertEquals(listOf("Trains", "Coasters"), dependencies.names)
+    assertEquals(
+        listOf("Core", "Trains", "Coasters", "Chat"),
+        dependencies.names,
+        "also one with an early start, as its data is there before it",
+    )
     assertTrue(dependencies.haveStarted)
     assertTrue(dependencies.cameUp("Coasters"))
     assertFalse(dependencies.cameUp("Trains"))
@@ -363,6 +399,6 @@ class DependenciesTest {
         SampleLog.events.toSet(),
     )
     assertEquals(3, SampleLog.events.size)
-    assertEquals(listOf("Deaf failed as the server loaded"), logged)
+    assertEquals(listOf("Could not pass ServerLoadEvent to Deaf"), logged)
   }
 }

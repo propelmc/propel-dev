@@ -362,6 +362,39 @@ internal class ReloadLoopTest : SessionTestBase() {
   }
 
   @Test
+  fun `d after an r that came to nothing still starts the world over`() {
+    beginWithTrains()
+    round(WAITING) { host.live!!.end() }
+    gradle.compiles = false
+    round(WAITING) { press('r') }
+    round(WAITING) { press('d') }
+    gradle.compiles = true
+    round(WATCHING) { save(1, "added") }
+    assertEquals(
+        setOf("world/level.dat", "plugins/Shop/config.yml", "plugins/Trains/config.yml"),
+        stateOf(),
+    )
+  }
+
+  @Test
+  fun `d where the companion does not run leaves what another mode keeps`() {
+    write("build/libs/shop-1.0.jar", "a jar")
+    write("propel.toml", RECIPE.replace("paper@", "folia@"))
+    val kept = write(".propel/native/dev-world/@plugins/Trains/trains.yml", "a train")
+    beginAndWatch()
+    round(WATCHING) { press('d') }
+    assertEquals("a train", kept.readText())
+  }
+
+  @Test
+  fun `warmup commands that the plugins they are for cannot hear are named`() {
+    gradle.nextMetadataFast = shop.copy(softdepend = listOf("Trains"))
+    write("propel.toml", RECIPE + "[snapshot]\nwarmup = [{ line = \"trains new\" }]\n")
+    beginWithTrains()
+    assertSaid("The warmup commands ran without Trains")
+  }
+
+  @Test
   fun `d where there is nothing to start over says so`() {
     beginAndWatch()
     round(WATCHING) { press('d') }

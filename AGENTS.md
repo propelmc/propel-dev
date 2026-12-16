@@ -20,7 +20,7 @@ server process, a Paper download or a plugin registry client here.
 ./gradlew test detekt ktfmtCheck :cli:shadowJar   # the gate: run it before calling anything done
 ./gradlew ktfmtFormat                             # formats Kotlin and the build scripts
 ./gradlew :cli:test --tests "*.RecipeSynthesizerTest"
-./gradlew :cli:liveTest [-PlivePaper=1.21.11]     # a whole session on a real Propel; needs a running one
+./gradlew :cli:liveTest [-PlivePaper=1.21.11] [-PliveEgress=nat]  # a whole session on a real, running Propel
 ./propel-dev dev --help                           # runs the CLI jar built by :cli:shadowJar
 ./gradlew :gradle-plugin:publishToMavenLocal      # lets a created project find the Gradle plugin
 ```
@@ -92,7 +92,8 @@ could not be given any. In dynamic mode these plugins are therefore not in the s
 starts a server twice for one: as the first start ends, the companion moves their jars from
 `plugins/` to `.propel-dev/waiting/`, and in a restored server `Dependencies` loads them from there,
 right before the developer's plugin and after the files and the world have come. `RecipeSynthesizer`
-asks for it with a system property, and drops `ready` and the warmups' `expect`, which may wait for
+asks for it with a system property and `snapshot.bake`, without which Propel starts a server with
+network access only once, and drops `ready` and the warmups' `expect`, which may wait for
 what they say.
 
 They are what `CompanionJarRewriter` made the companion's `softdepend`, what those build on, and

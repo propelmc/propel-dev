@@ -5,7 +5,11 @@ import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.logging.Logger
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
+import org.bukkit.Bukkit
+import org.bukkit.event.EventHandler
+import org.bukkit.event.Listener
 import org.bukkit.event.player.AsyncPlayerPreLoginEvent
 import org.bukkit.event.player.AsyncPlayerPreLoginEvent.Result.ALLOWED
 import org.bukkit.event.player.AsyncPlayerPreLoginEvent.Result.KICK_OTHER
@@ -25,6 +29,14 @@ class DeployLoginLatchTest {
   }
 
   @AfterEach fun tearDown() = MockBukkit.unmock()
+
+  private fun latch(refresh: () -> Unit = {}, timeoutMs: Long = DeployLoginLatch.TIMEOUT_MS) =
+      DeployLoginLatch(
+          Bukkit.getPluginManager(),
+          Logger.getLogger("latch"),
+          refresh,
+          timeoutMs,
+      )
 
   private fun login(latch: DeployLoginLatch, name: String = "Alice"): AsyncPlayerPreLoginEvent {
     @Suppress("DEPRECATION") // The others want a connection, too.
@@ -49,7 +61,7 @@ class DeployLoginLatchTest {
 
   @Test
   fun `nobody waits when nothing was announced`() {
-    val latch = DeployLoginLatch()
+    val latch = latch()
     assertEquals(ALLOWED, login(latch).loginResult)
 
     latch.observe(1, pending = false)
@@ -58,7 +70,7 @@ class DeployLoginLatchTest {
 
   @Test
   fun `every login waits until the deploy is complete, and then joins`() {
-    val latch = DeployLoginLatch()
+    val latch = latch()
     latch.observe(1, pending = true)
     val logins = List(20) { loginLater(latch, "Player$it") }
     awaitHeld(latch, 20)
@@ -73,7 +85,7 @@ class DeployLoginLatchTest {
 
   @Test
   fun `a failed deploy turns away who waits, and who comes later at once`() {
-    val latch = DeployLoginLatch()
+    val latch = latch()
     latch.observe(1, pending = true)
     val waiting = loginLater(latch)
     awaitHeld(latch, 1)
@@ -91,7 +103,7 @@ class DeployLoginLatchTest {
 
   @Test
   fun `a deploy that completes after it failed opens the door again`() {
-    val latch = DeployLoginLatch()
+    val latch = latch()
     latch.observe(1, pending = true)
     latch.fail()
 
@@ -102,7 +114,7 @@ class DeployLoginLatchTest {
 
   @Test
   fun `a login waits no longer than the limit`() {
-    val latch = DeployLoginLatch(timeoutMs = 200)
+    val latch = latch(timeoutMs = 200)
     latch.observe(1, pending = true)
     val start = System.nanoTime()
 
@@ -115,13 +127,13 @@ class DeployLoginLatchTest {
     awaitHeld(latch, 1)
     latch.complete()
     assertEquals(ALLOWED, next.result())
-    assertEquals(15_000, DeployLoginLatch.TIMEOUT_MS)
+    assertTrue(DeployLoginLatch.TIMEOUT_MS < 30_000, "Minecraft gives a login up by then")
   }
 
   @Test
   fun `Propel's warmup join never waits, nor asks for the metadata`() {
     val refreshes = AtomicInteger()
-    val latch = DeployLoginLatch({ refreshes.incrementAndGet() })
+    val latch = latch({ refreshes.incrementAndGet() })
     latch.observe(1, pending = true)
 
     assertEquals(ALLOWED, login(latch, "PropelWarmup").loginResult)
@@ -132,7 +144,7 @@ class DeployLoginLatchTest {
 
   @Test
   fun `a new version arms it again`() {
-    val latch = DeployLoginLatch()
+    val latch = latch()
     latch.observe(1, pending = true)
     latch.complete()
     latch.observe(1, pending = true)
@@ -151,12 +163,41 @@ class DeployLoginLatchTest {
   @Test
   fun `the login itself finds out about a deploy`() {
     var latch: DeployLoginLatch? = null
-    latch = DeployLoginLatch({ latch!!.observe(4, pending = true) })
+    latch = latch({ latch!!.observe(4, pending = true) })
 
     val waiting = loginLater(latch)
 
     awaitHeld(latch, 1)
     latch.complete()
     assertEquals(ALLOWED, waiting.result())
+  }
+
+  /** A plugin that loads a player's data as they log in. */
+  class Profiles(private val loaded: MutableList<String>) : Listener {
+    @EventHandler
+    fun onPreLogin(event: AsyncPlayerPreLoginEvent) {
+      loaded += event.name
+    }
+  }
+
+  @Test
+  fun `a plugin that came while a login was held hears of it, and one that was there only once`() {
+    val (early, late) = mutableListOf<String>() to mutableListOf<String>()
+    val manager = Bukkit.getPluginManager()
+    val plugin = MockBukkit.createMockPlugin("Profiles")
+    manager.registerEvents(Profiles(early), plugin)
+    val latch = latch()
+    latch.observe(1, pending = true)
+    val waiting = loginLater(latch)
+    awaitHeld(latch, 1)
+
+    manager.registerEvents(Profiles(late), plugin)
+    latch.complete()
+
+    assertEquals(ALLOWED, waiting.result())
+    assertEquals(listOf("Alice"), late)
+    assertEquals(emptyList<String>(), early, "Bukkit calls this one")
+    login(latch, "Bob")
+    assertEquals(listOf("Alice"), late, "Bukkit has it on the list by now")
   }
 }

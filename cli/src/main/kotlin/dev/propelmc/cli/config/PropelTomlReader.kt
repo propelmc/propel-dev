@@ -261,6 +261,7 @@ object PropelTomlReader {
           maxAge = duration("max_age"),
           debugExec = boolean("debug_exec"),
           warmupJoin = boolean("warmup_join"),
+          bake = boolean("bake"),
       )
 
   private fun TomlTableReader.warmup(): Warmup? {

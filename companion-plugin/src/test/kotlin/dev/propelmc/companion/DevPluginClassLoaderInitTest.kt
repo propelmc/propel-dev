@@ -1,9 +1,8 @@
 package dev.propelmc.companion
 
+import dev.propelmc.companion.testing.pluginJar
 import java.io.File
 import java.lang.reflect.InvocationTargetException
-import java.util.jar.JarEntry
-import java.util.jar.JarOutputStream
 import org.bukkit.plugin.PluginDescriptionFile
 import org.bukkit.plugin.java.JavaPlugin
 import org.junit.jupiter.api.AfterEach
@@ -50,33 +49,8 @@ class DevPluginClassLoaderInitTest {
 
   // ── helpers ─────────────────────────────────────────────────────────
 
-  /** JAR containing [InitFixturePlugin]'s compiled class + a matching plugin.yml. */
-  private fun makeFixtureJar(pluginName: String): File {
-    val jar = File(tempDir, "$pluginName.jar")
-    val classBytes =
-        InitFixturePlugin::class
-            .java
-            .classLoader
-            .getResourceAsStream(InitFixturePlugin::class.java.name.replace('.', '/') + ".class")!!
-            .use { it.readAllBytes() }
-    JarOutputStream(jar.outputStream()).use { jos ->
-      jos.putNextEntry(JarEntry(InitFixturePlugin::class.java.name.replace('.', '/') + ".class"))
-      jos.write(classBytes)
-      jos.closeEntry()
-      jos.putNextEntry(JarEntry("plugin.yml"))
-      jos.write(
-          """
-          name: $pluginName
-          main: ${InitFixturePlugin::class.java.name}
-          version: 1.0
-          """
-              .trimIndent()
-              .toByteArray()
-      )
-      jos.closeEntry()
-    }
-    return jar
-  }
+  private fun makeFixtureJar(pluginName: String): File =
+      pluginJar(File(tempDir, "$pluginName.jar"), pluginName, main = InitFixturePlugin::class.java)
 
   private fun descriptionFor(jar: File): PluginDescriptionFile =
       java.util.jar.JarFile(jar).use { jf ->

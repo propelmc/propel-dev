@@ -3,6 +3,7 @@
 package dev.propelmc.companion.testing
 
 import org.bukkit.Server
+import org.bukkit.event.HandlerList
 import org.bukkit.plugin.Plugin
 import org.bukkit.plugin.PluginManager
 import org.bukkit.plugin.SimplePluginManager
@@ -29,7 +30,7 @@ internal class FakeServerWithSpm(
  */
 internal class MinimalEnableManager(mock: PluginManager) : PluginManager by mock {
   /** Resolved by the probe via generic signature — same shape as Paper's instance manager. */
-  val lookupNames: MutableMap<String, Plugin> = HashMap()
+  val lookupNames: MutableMap<String, Plugin> = mutableMapOf()
 
   // JavaPlugin.setEnabled internally calls onEnable / onDisable on transition. We only need to
   // flip the flag — Paper's manager would also fire PluginEnable/DisableEvent, but the host
@@ -44,7 +45,9 @@ internal class MinimalEnableManager(mock: PluginManager) : PluginManager by mock
   }
 
   override fun disablePlugin(plugin: Plugin) {
-    if (plugin is JavaPlugin && plugin.isEnabled) plugin.isEnabled = false
+    if (plugin !is JavaPlugin || !plugin.isEnabled) return
+    plugin.isEnabled = false
+    HandlerList.unregisterAll(plugin)
   }
 
   override fun getPlugin(name: String): Plugin? = lookupNames[name.lowercase()]
@@ -55,7 +58,7 @@ internal class MinimalEnableManager(mock: PluginManager) : PluginManager by mock
    * `paperPluginManager` — which is this object — so inheriting the `by spm` delegation would
    * bounce the two off each other until the stack overflows.
    */
-  override fun getPlugins(): Array<Plugin> = lookupNames.values.toTypedArray()
+  override fun getPlugins(): Array<Plugin> = lookupNames.values.distinct().toTypedArray()
 
   companion object {
     /** Puts a new one where Paper's [SimplePluginManager] keeps the manager it delegates to. */

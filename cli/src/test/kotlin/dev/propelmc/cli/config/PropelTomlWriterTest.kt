@@ -90,6 +90,7 @@ class PropelTomlWriterTest {
                     maxAge = HumanDuration(86_400_000),
                     debugExec = false,
                     warmupJoin = false,
+                    bake = true,
                 ),
         )
     )

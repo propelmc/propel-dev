@@ -37,8 +37,8 @@ internal enum class LoadStatus {
 }
 
 /**
- * The companion's answer to a [LoadRequest] (`report`). Every field has a default, so a document of
- * another shape decodes instead of throwing.
+ * The companion's answer to a [LoadRequest] (`report`). Mirror of its `HostLoadReport`. Every field
+ * has a default, so a document of another shape decodes instead of throwing.
  */
 internal data class LoadReport(
     val requestId: String = "",

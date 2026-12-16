@@ -252,7 +252,7 @@ internal class PropelDevSession(
   private fun hint(dependencies: List<String>) {
     if (!prompts.isInteractive) return
     val (swap, reset) = Key.SWAP.howTo to Key.RESET_WORLD.howTo
-    ui.status("$swap: fresh server   $reset: new world   Ctrl-C: stop")
+    ui.status("$swap: fresh server   $reset: new world and data   Ctrl-C: stop")
     if (dependencies.isEmpty()) return
     val whose = dependencies.singleOrNull() ?: "the ${dependencies.size} plugins yours builds on"
     ui.status("${Key.RESET_DEPENDENCIES.howTo}: new data for $whose")

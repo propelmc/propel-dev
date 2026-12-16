@@ -176,7 +176,7 @@ internal object CompanionWire {
       (get(name)?.takeIf { it.isJsonArray }?.asJsonArray ?: JsonArray())
           .filter { it.isJsonPrimitive }
           .map { it.asString }
-          .filter { SyncPaths.isSafe(it) && '/' !in it }
+          .filter(SyncPaths::isName)
 
   /**
    * The redefine capability enum, or [RedefineCapability.NONE] for an absent/unknown value — a

@@ -4,13 +4,11 @@ import dev.propelmc.companion.DevPluginClassLoader
 import dev.propelmc.companion.PluginInitContext
 import dev.propelmc.companion.host.Dependencies
 import java.io.File
-import java.util.jar.JarEntry
 import java.util.jar.JarFile
-import java.util.jar.JarOutputStream
 import java.util.logging.Logger
 import org.bukkit.Server
+import org.bukkit.command.PluginCommandYamlParser
 import org.bukkit.event.EventHandler
-import org.bukkit.event.HandlerList
 import org.bukkit.event.Listener
 import org.bukkit.event.server.ServerLoadEvent
 import org.bukkit.plugin.InvalidPluginException
@@ -26,7 +24,8 @@ import org.bukkit.plugin.java.JavaPlugin
  */
 internal class JarServer(private val delegate: Server, private val root: File) :
     Server by delegate {
-  private val manager = JarPluginManager(delegate.pluginManager)
+  private val plugins = MinimalEnableManager(delegate.pluginManager)
+  private val manager = JarPluginManager(plugins)
 
   override fun getPluginManager(): PluginManager = manager
 
@@ -41,20 +40,15 @@ internal class JarServer(private val delegate: Server, private val root: File) :
 
   /** Makes the jar of a [SamplePlugin]. */
   fun install(name: String, yml: String = "", paperPlugin: Boolean = false): File =
-      sampleJar(File(pluginsFolder, "$name.jar"), name, yml, paperPlugin)
+      pluginJar(File(pluginsFolder, "$name.jar"), name, yml, paperPlugin = paperPlugin)
 
   /** Puts [plugin] in the place of the one of that name, as some do with themselves. */
   fun register(name: String, plugin: Plugin) {
-    manager.byName[name] = plugin
+    plugins.lookupNames[name.lowercase()] = plugin
   }
 
-  private inner class JarPluginManager(mock: PluginManager) : PluginManager by mock {
-    val byName = linkedMapOf<String, Plugin>()
-
-    override fun getPlugin(name: String): Plugin? = byName[name]
-
-    override fun getPlugins(): Array<Plugin> = byName.values.toTypedArray()
-
+  private inner class JarPluginManager(private val plugins: MinimalEnableManager) :
+      PluginManager by plugins {
     override fun loadPlugin(file: File): Plugin {
       @Suppress("DEPRECATION") // As older Papers have it.
       val description =
@@ -73,45 +67,17 @@ internal class JarServer(private val delegate: Server, private val root: File) :
           )
       val plugin =
           loader.loadClass(description.main).getDeclaredConstructor().newInstance() as JavaPlugin
-      byName[plugin.name] = plugin
+      register(plugin.name, plugin)
+      plugin.description.provides.forEach { register(it, plugin) }
       plugin.onLoad()
       return plugin
     }
 
     override fun enablePlugin(plugin: Plugin) {
-      if (plugin !is JavaPlugin || plugin.isEnabled) return
-      try {
-        plugin.isEnabled = true
-      } catch (_: IllegalStateException) {
-        plugin.isEnabled = false // As Paper does: log, and leave the plugin disabled.
+      if (!plugin.isEnabled) {
+        commandMap.registerAll(plugin.name, PluginCommandYamlParser.parse(plugin))
       }
-    }
-
-    override fun disablePlugin(plugin: Plugin) {
-      if (plugin !is JavaPlugin || !plugin.isEnabled) return
-      plugin.isEnabled = false
-      HandlerList.unregisterAll(plugin)
-    }
-  }
-
-  companion object {
-    fun sampleJar(
-        jar: File,
-        name: String,
-        yml: String = "",
-        paperPlugin: Boolean = false,
-    ): File {
-      val main = SamplePlugin::class.java
-      val classFile = main.name.replace('.', '/') + ".class"
-      JarOutputStream(jar.outputStream()).use { out ->
-        out.putNextEntry(JarEntry(classFile))
-        out.write(main.classLoader.getResourceAsStream(classFile)!!.use { it.readBytes() })
-        out.putNextEntry(JarEntry("plugin.yml"))
-        val version = if ("version:" in yml) "" else "version: 1\n"
-        out.write("name: $name\nmain: ${main.name}\n$version$yml".toByteArray())
-        if (paperPlugin) out.putNextEntry(JarEntry("paper-plugin.yml"))
-      }
-      return jar
+      plugins.enablePlugin(plugin)
     }
   }
 }
