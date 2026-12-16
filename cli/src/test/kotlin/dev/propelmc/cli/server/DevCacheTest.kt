@@ -5,10 +5,15 @@ import dev.propelmc.cli.propel.ResolvedPlugin
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.FileTime
+import java.time.Duration
+import java.time.Instant
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
@@ -62,6 +67,37 @@ class DevCacheTest {
     assertNull(cache.blobs.find(digest))
     cache.blobs.get(digest) { it.write(jar) }
     assertEquals("a jar", Files.readString(file))
+  }
+
+  @Test
+  fun `one that cannot be read is downloaded again`() {
+    val file = cache.blobs.get(digest) { it.write(jar) }
+    assumeTrue(file.toFile().setReadable(false) && !Files.isReadable(file))
+    assertNull(cache.blobs.find(digest))
+    cache.blobs.get(digest) { it.write(jar) }
+    assertEquals("a jar", Files.readString(file))
+  }
+
+  @Test
+  fun `what nobody remembers goes after a month`() {
+    cache.tidy() // There is no directory yet.
+    fun add(text: String, days: Long): Pair<String, Path> {
+      val digest = Blob.of(text.toByteArray()).sha256
+      val file = cache.blobs.get(digest) { it.write(text.toByteArray()) }
+      Files.setLastModifiedTime(file, FileTime.from(Instant.now().minus(Duration.ofDays(days))))
+      return digest to file
+    }
+    val (known, remembered) = add("in use", days = 100)
+    val (_, recent) = add("from last week", days = 7)
+    val (_, old) = add("from an old version", days = 31)
+    val unfinished = directory.resolve("blobs/unfinished1.tmp")
+    Files.copy(old, unfinished, StandardCopyOption.COPY_ATTRIBUTES)
+    cache.resolvedPlugins.remember("a", listOf(ResolvedPlugin("A.jar", "sha256:$known")))
+
+    cache.tidy()
+
+    val left = listOf(remembered, recent).map { "blobs/${it.fileName}" } + "plugins.json"
+    assertEquals(left.toSet(), files().toSet())
   }
 
   @Test

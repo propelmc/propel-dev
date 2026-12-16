@@ -11,6 +11,8 @@ import dev.propelmc.cli.propel.PropelUnreachableException
 import dev.propelmc.cli.propel.Snapshot
 import dev.propelmc.cli.server.BaseSnapshot
 import dev.propelmc.cli.testing.shopMetadata
+import java.io.ByteArrayOutputStream
+import java.io.PrintStream
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
@@ -69,6 +71,21 @@ class EarlyStartTest {
     assertEquals("digest", early.found()!!.digest)
     assertNull(early.server())
     assertTrue(early.cancel())
+  }
+
+  @Test
+  fun `an error ends it as quietly as anything else`() {
+    val printed = ByteArrayOutputStream()
+    val stderr = System.err
+    System.setErr(PrintStream(printed))
+    try {
+      val early = early({ throw OutOfMemoryError("a jar of nothing but jars") }) { error("no") }
+      assertNull(early.found())
+      assertFalse(early.cancel())
+    } finally {
+      System.setErr(stderr)
+    }
+    assertEquals("", printed.toString())
   }
 
   @Test

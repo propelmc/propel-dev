@@ -32,8 +32,6 @@ internal class ResolvePluginsRequest(
     val plugins: List<Any>,
     /** The text of a `propel.lock`. What it pins is taken as pinned. */
     val lock: String? = null,
-    /** Whether to do without the network, with [lock] and what Propel has. */
-    val offline: Boolean = false,
 ) {
   companion object {
     fun of(serverType: String, plugins: List<PluginSource.Remote>, lock: String? = null) =
@@ -68,11 +66,10 @@ internal data class ResolvedPlugin(
 
   /** Whether both are what Propel promises: a plain file name, and a digest. */
   val isSound: Boolean
-    get() = JAR_NAME.matches(filename) && DIGEST.matches(digest)
+    get() = JAR_NAME.matches(filename) && Blob.isDigest(digest)
 
   private companion object {
     val JAR_NAME = Regex("""[^./\\:\p{Cntrl}][^/\\:\p{Cntrl}]*\.jar""", RegexOption.IGNORE_CASE)
-    val DIGEST = Regex("[0-9a-f]{64}")
   }
 }
 

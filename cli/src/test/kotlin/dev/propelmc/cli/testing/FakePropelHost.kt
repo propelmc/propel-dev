@@ -39,6 +39,10 @@ internal class FakePropelHost : AutoCloseable {
   @Volatile var removeProblem: Problem? = null
   @Volatile var killProblem: Problem? = null
   @Volatile var resolveProblem: Problem? = null
+  @Volatile var blobProblem: Problem? = null
+
+  /** Whether a server that is ended is still there when that is answered. */
+  @Volatile var isSlowToKill = false
 
   /** How many of the next blobs are gone by the time that somebody asks for them. */
   @Volatile var missingBlobs = 0
@@ -51,6 +55,9 @@ internal class FakePropelHost : AutoCloseable {
 
   /** Holds builds back until it is opened. */
   @Volatile var buildGate = CountDownLatch(0)
+
+  /** Holds back whether a snapshot is there. */
+  @Volatile var lookGate = CountDownLatch(0)
 
   /** Holds back the answer that a server is there, which it is by then. */
   @Volatile var spawnAnswerGate = CountDownLatch(0)
@@ -127,6 +134,7 @@ internal class FakePropelHost : AutoCloseable {
   /** Ends the daemon, and its servers with it. */
   override fun close() {
     buildGate.countDown()
+    lookGate.countDown()
     spawnAnswerGate.countDown()
     servers.forEach { it.end() }
     daemon.close()
@@ -217,6 +225,9 @@ internal class FakePropelHost : AutoCloseable {
   }
 
   private fun blob(digest: String): Reply {
+    blobProblem?.let {
+      return problem(it)
+    }
     val jar =
         published.values
             .map { it.second }
@@ -226,6 +237,7 @@ internal class FakePropelHost : AutoCloseable {
   }
 
   private fun look(id: String): Reply {
+    lookGate.await()
     val input = synchronized(snapshots) { snapshots[id] } ?: return notFound(id)
     return json("""{"id":"$id","eligible":${input.isNotEmpty()}}""")
   }
@@ -247,9 +259,17 @@ internal class FakePropelHost : AutoCloseable {
     expired(snapshot)?.let {
       return it
     }
+    val name = request.get("name").asString
+    find(name)?.let { holder ->
+      if (request.get("replace")?.asBoolean != true) {
+        return problem(Problem("name_conflict", "instance name \\\"$name\\\" is already in use"))
+      }
+      events += "replace"
+      holder.end()
+    }
     val metadata = request.get("metadata")?.takeIf { it.isJsonObject }?.asJsonObject
     events += "spawn $snapshot"
-    val server = start(request.get("name").asString, snapshot, metadata)
+    val server = start(name, snapshot, metadata)
     spawnAnswerGate.await()
     return json(describe(server))
   }
@@ -276,7 +296,7 @@ internal class FakePropelHost : AutoCloseable {
     }
     find(id)?.let {
       events += "kill"
-      it.end()
+      if (!isSlowToKill) it.end()
     }
     return json("""{"id":"$id","state":"gone"}""")
   }

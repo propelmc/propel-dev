@@ -222,6 +222,7 @@ class PropelTomlRulesTest {
             "-XX:G1PeriodicGCInterval=1",
             "-Djava.security.properties=x",
             "-javaagent:/x/propel-guard-agent.jar",
+            "-javaagent:/x/propel-renew-agent.jar=/run/a.sock",
             "foo",
         )) {
       assertNotNull(JavaArgs.problem(flag), flag)

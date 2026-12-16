@@ -89,18 +89,18 @@ abstract class PropelClientPluginsContract : PropelClientTestBase() {
       assertEquals("POST /v1/plugins/resolve", "$sent")
       val expected =
           """{"server_type":"paper@26.3","plugins":["modrinth:luckperms@5.5.71",
-             {"url":"${via.url}","sha256":"8c3d"}],"lock":"version = 1","offline":false}"""
+             {"url":"${via.url}","sha256":"8c3d"}],"lock":"version = 1"}"""
       assertEquals(JsonParser.parseString(expected), JsonParser.parseString(sent.text))
     }
   }
 
   @Test
-  fun `a request without a lock has none, and one can do without the network`() {
+  fun `a request without a lock has none`() {
     withClient({ json("""{"plugins":[]}""") }) { client, daemon ->
-      client.resolvePlugins(ResolvePluginsRequest("paper", emptyList(), offline = true))
+      client.resolvePlugins(ResolvePluginsRequest.of("paper", emptyList()))
 
       assertEquals(
-          JsonParser.parseString("""{"server_type":"paper","plugins":[],"offline":true}"""),
+          JsonParser.parseString("""{"server_type":"paper","plugins":[]}"""),
           JsonParser.parseString(daemon.requests.single().text),
       )
     }

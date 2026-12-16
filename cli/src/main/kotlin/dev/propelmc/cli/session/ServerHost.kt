@@ -146,7 +146,14 @@ internal class ServerHost(
   fun discardEarly() {
     val mayRun = early?.cancel() ?: return
     early = null
-    if (mayRun) end(listOf(name))
+    if (!mayRun) return
+    try {
+      client.killInstance(name)
+    } catch (_: PropelUnreachableException) {
+      // No server survives its daemon, and nobody has heard of this one.
+    } catch (e: PropelException) {
+      sayItStays(e)
+    }
   }
 
   // ── Snapshots and servers ───────────────────────────────────────────
@@ -355,13 +362,15 @@ internal class ServerHost(
       try {
         client.killInstance(id)
       } catch (e: PropelException) {
-        // One that is gone already is no error, so something else is wrong.
-        ui.warning("Could not stop the server: ${e.message}")
+        sayItStays(e)
         return false
       }
     }
     return true
   }
+
+  /** One that is gone already is no error, so something else is wrong. */
+  private fun sayItStays(e: PropelException) = ui.warning("Could not stop the server: ${e.message}")
 
   /** Runs [call], and once more when the daemon has gone to sleep or has been replaced. */
   private fun <T> reconnecting(call: (PropelClient) -> T): T =

@@ -1,6 +1,5 @@
 package dev.propelmc.cli.testing
 
-import com.google.gson.Gson
 import dev.propelmc.cli.commands.DevOptions
 import dev.propelmc.cli.config.PropelTomlReader
 import dev.propelmc.cli.config.RequestedMode
@@ -107,6 +106,7 @@ internal abstract class SessionTestBase {
   @AfterEach
   fun endSessions() {
     host.buildGate.countDown()
+    host.lookGate.countDown()
     host.spawnAnswerGate.countDown()
     sessions.forEach { it.stop() }
     host.close()
@@ -145,9 +145,7 @@ internal abstract class SessionTestBase {
   }
 
   /** Leaves what Gradle writes about a build, which an early server goes by. */
-  protected fun leaveBuildOf(metadata: ProjectMetadata) {
-    write("build/propel/metadata.json", Gson().toJson(metadata))
-  }
+  protected fun leaveBuildOf(metadata: ProjectMetadata) = leaveBuild(project, metadata)
 
   // ── The server ──────────────────────────────────────────────────────
 

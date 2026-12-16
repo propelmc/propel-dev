@@ -130,6 +130,24 @@ internal class ParallelStartTest : SessionTestBase() {
     assertOneServer()
   }
 
+  @Test
+  fun `and one that still has the name when its end was answered makes way`() {
+    runOnce()
+    val running = beginAndWatch()
+    host.killProblem = Problem("internal", "it will not go")
+    running.stop()
+    host.killProblem = null
+    val left = host.live!!
+    forget()
+    host.isSlowToKill = true
+    whileItStarts()
+    beginAndWatch()
+    assertEquals(listOf("kill", "replace", "spawn snp_1"), host.events.take(3))
+    assertFalse(left.isUp)
+    assertOneServer()
+    host.isSlowToKill = false
+  }
+
   // ── Plugins that wait ───────────────────────────────────────────────
 
   private val onOthers by lazy { shop.copy(softdepend = listOf("Vault", "LuckPerms")) }
@@ -270,6 +288,44 @@ internal class ParallelStartTest : SessionTestBase() {
     running.stop()
     assertNull(running.failure)
     assertNull(host.live)
+  }
+
+  @Test
+  fun `nor one while Propel is asked for the snapshot, and none comes after it`() {
+    runOnce()
+    host.lookGate = CountDownLatch(1)
+    val building = CountDownLatch(1)
+    gradle.duringBuild = {
+      awaiting("look") { "GET /v1/snapshots/snp_1" in host.calls }
+      building.countDown()
+      awaiting("cancel") { "cancel" in gradle.calls }
+    }
+    val running = begin()
+    building.await()
+    running.stop()
+    host.lookGate.countDown()
+    assertNull(running.failure)
+    assertEquals(emptyList<String>(), servers())
+    assertTrue(host.calls.none { it == "POST /v1/instances" }, host.calls.toString())
+  }
+
+  @Test
+  fun `a Propel that goes with the early server is none of the user's worries`() {
+    runOnce()
+    gradle.compiles = false
+    whileItStarts { host.close() }
+    round(WAITING) { begin() }
+    assertTrue(drawn.none { "Could not stop the server" in it }, screen.raw)
+  }
+
+  @Test
+  fun `but a server that it will not end is said`() {
+    runOnce()
+    gradle.compiles = false
+    whileItStarts { host.killProblem = Problem("internal", "it will not go") }
+    round(WAITING) { begin() }
+    host.killProblem = null
+    assertTrue(drawn.any { "Could not stop the server: it will not go" in it }, screen.raw)
   }
 
   // ── What does not work early ────────────────────────────────────────

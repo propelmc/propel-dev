@@ -5,14 +5,14 @@ import com.google.gson.JsonParseException
 import com.google.gson.reflect.TypeToken
 import dev.propelmc.cli.propel.Blob
 import dev.propelmc.cli.propel.ResolvedPlugin
+import dev.propelmc.cli.util.replaceFile
 import dev.propelmc.cli.util.rethrowInterrupt
 import java.io.IOException
 import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption.ATOMIC_MOVE
-import java.nio.file.StandardCopyOption.REPLACE_EXISTING
-import kotlin.io.path.deleteIfExists
+import java.time.Duration
+import java.time.Instant
 
 /**
  * What Propel Dev keeps for all of a user's projects. Nothing in it is ever missed: it can be
@@ -28,18 +28,29 @@ internal class DevCache(directory: Path) {
   /** Which jars a request came to. */
   val resolvedPlugins = ResolvedPluginCache(directory.resolve("plugins.json"))
 
+  /** Removes the jars that have been here for long, and that no request it knows of came to. */
+  fun tidy() = blobs.tidy(keep = resolvedPlugins.digests())
+
   companion object {
     fun ofThisUser() = DevCache(Path.of(System.getProperty("user.home"), ".propel", "dev-cache"))
   }
 }
 
+/** What a request goes by here: another digest for whatever may get another answer. */
+internal fun digestOf(request: Any): String = Blob.of(Gson().toJson(request).toByteArray()).sha256
+
 /** Files by the SHA-256 of their content. One that is here never changes. */
 internal class BlobCache(private val directory: Path) {
 
-  /** The file with this digest, if it is here and still is what it was. */
+  /** The file with this digest, if it is here, can be read and still is what it was. */
   fun find(sha256: String): Path? {
     val file = fileOf(sha256)
-    return file.takeIf { Files.isRegularFile(it) && Blob.of(it).sha256 == sha256 }
+    return try {
+      file.takeIf { Files.isRegularFile(it) && Blob.of(it).sha256 == sha256 }
+    } catch (e: IOException) {
+      e.rethrowInterrupt()
+      null
+    }
   }
 
   /**
@@ -51,7 +62,7 @@ internal class BlobCache(private val directory: Path) {
       return it
     }
     val target = fileOf(sha256)
-    replace(target) { unfinished ->
+    replaceFile(target) { unfinished ->
       Files.newOutputStream(unfinished).use(download)
       val actual = Blob.of(unfinished).sha256
       if (actual != sha256) throw IOException("expected sha256:$sha256, but got sha256:$actual")
@@ -59,13 +70,28 @@ internal class BlobCache(private val directory: Path) {
     return target
   }
 
+  /**
+   * Removes what is older than [KEPT], but for the files with the digests in [keep]. That long, as
+   * another session may be about to read a file that nobody remembers yet, or to finish one.
+   */
+  fun tidy(keep: Set<String>) {
+    val kept = keep.map { fileOf(it).fileName.toString() }.toSet()
+    val limit = Instant.now().minus(KEPT).toEpochMilli()
+    directory
+        .toFile()
+        .listFiles()
+        .orEmpty()
+        .filter { it.name !in kept && it.lastModified() < limit }
+        .forEach { it.delete() } // What cannot be deleted stays for the next time.
+  }
+
   private fun fileOf(sha256: String): Path {
-    require(DIGEST.matches(sha256)) { "not a SHA-256 digest" } // Or it might be any path.
+    require(Blob.isDigest(sha256)) { "not a SHA-256 digest" } // Or it might be any path.
     return directory.resolve("$sha256.jar")
   }
 
   private companion object {
-    val DIGEST = Regex("[0-9a-f]{64}")
+    val KEPT: Duration = Duration.ofDays(30)
   }
 }
 
@@ -91,13 +117,18 @@ internal class ResolvedPluginCache(file: Path) {
   private val hints = HintFile(file)
 
   /** In the order of the request. */
-  fun find(digest: String): List<ResolvedPlugin>? {
-    val plugins =
-        hints.find(digest)?.lines()?.map {
-          ResolvedPlugin(filename = it.substringAfter(' '), sha256 = it.substringBefore(' '))
-        }
-    return plugins?.takeIf { all -> all.all { it.isSound } }
-  }
+  fun find(digest: String): List<ResolvedPlugin>? = hints.find(digest)?.let(::parse)
+
+  /** Those of the jars that all the requests came to. */
+  fun digests(): Set<String> = hints.all().flatMap { parse(it).orEmpty() }.map { it.digest }.toSet()
+
+  private fun parse(hint: String): List<ResolvedPlugin>? =
+      hint
+          .lines()
+          .map {
+            ResolvedPlugin(filename = it.substringAfter(' '), sha256 = it.substringBefore(' '))
+          }
+          .takeIf { all -> all.all { it.isSound } }
 
   fun remember(digest: String, plugins: List<ResolvedPlugin>) =
       hints.remember(digest, plugins.joinToString("\n") { "${it.sha256} ${it.filename}" })
@@ -108,13 +139,17 @@ private class HintFile(private val file: Path) {
 
   fun find(digest: String): String? = read()[digest]?.takeIf { it.isNotBlank() }
 
+  fun all(): List<String> = read().values.filterNotNull()
+
   fun remember(digest: String, hint: String) {
     val known = read()
     if (known[digest] == hint) return
     // The newest last, and the oldest goes first.
     val entries = (known - digest).toList() + (digest to hint)
     try {
-      replace(file) { Files.writeString(it, Gson().toJson(entries.takeLast(MAX_HINTS).toMap())) }
+      replaceFile(file) {
+        Files.writeString(it, Gson().toJson(entries.takeLast(MAX_HINTS).toMap()))
+      }
     } catch (e: IOException) {
       e.rethrowInterrupt() // Otherwise there is none next time.
     }
@@ -134,17 +169,5 @@ private class HintFile(private val file: Path) {
     /** A project seldom has more than a few. */
     const val MAX_HINTS = 64
     val HINTS = object : TypeToken<Map<String, String?>>() {}
-  }
-}
-
-/** Has [write] make the whole file, as another session may read [target] at any time. */
-private fun replace(target: Path, write: (Path) -> Unit) {
-  Files.createDirectories(target.parent)
-  val unfinished = Files.createTempFile(target.parent, "unfinished", ".tmp")
-  try {
-    write(unfinished)
-    Files.move(unfinished, target, ATOMIC_MOVE, REPLACE_EXISTING)
-  } finally {
-    unfinished.deleteIfExists()
   }
 }

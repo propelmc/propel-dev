@@ -1,6 +1,5 @@
 package dev.propelmc.cli.session
 
-import com.google.gson.Gson
 import dev.propelmc.cli.config.ModeSelection
 import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.ReloadMode
@@ -11,6 +10,7 @@ import dev.propelmc.cli.config.UnsupportedRecipeException
 import dev.propelmc.cli.gradle.MetadataResult
 import dev.propelmc.cli.gradle.ProjectMetadata
 import dev.propelmc.cli.testing.FakeGradleBridge
+import dev.propelmc.cli.testing.leaveBuild
 import dev.propelmc.cli.testing.shopMetadata
 import dev.propelmc.cli.ui.RecordingTerminal
 import dev.propelmc.cli.ui.TerminalUI
@@ -100,23 +100,17 @@ class PlanTest {
 
   // ── Before the build ────────────────────────────────────────────────
 
-  private fun leave(metadata: ProjectMetadata) =
-      File(project, "build/propel/metadata.json").run {
-        parentFile.mkdirs()
-        writeText(Gson().toJson(metadata))
-      }
-
   @Test
   fun `the last build tells which server the next one is likely to need`() {
     assertNull(planner(RequestedMode.AUTO).foresee(), "there was none")
-    leave(shop)
+    leaveBuild(project, shop)
     assertTrue(plan().canStartFromBaseOf(planner(RequestedMode.AUTO).foresee()!!))
     assertEquals(emptyList<String>(), gradle.calls.toList())
   }
 
   @Test
   fun `nobody foresees a server that takes the plugin's jar, or that there cannot be`() {
-    leave(shop)
+    leaveBuild(project, shop)
     assertNull(planner(RequestedMode.NATIVE).foresee())
     assertNull(planner(RequestedMode.AUTO, "velocity").foresee())
   }

@@ -1,13 +1,12 @@
 package dev.propelmc.cli.server
 
-import com.google.gson.Gson
 import dev.propelmc.cli.config.PluginSource
 import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.RemoteJar
-import dev.propelmc.cli.propel.Blob
 import dev.propelmc.cli.propel.PropelApiException
 import dev.propelmc.cli.propel.PropelClient
 import dev.propelmc.cli.propel.PropelException
+import dev.propelmc.cli.propel.PropelProtocolException
 import dev.propelmc.cli.propel.ResolvePluginsRequest
 import dev.propelmc.cli.propel.ResolvedPlugin
 import dev.propelmc.cli.util.rethrowInterrupt
@@ -38,6 +37,8 @@ internal class RemoteJars(private val cache: DevCache) {
       e.rethrowInterrupt()
       when {
         e is PropelApiException && e.isAboutPlugins -> remembered(recipe, lock)
+        // A jar's name, say, that Propel takes and Propel Dev doesn't.
+        e is PropelProtocolException -> remembered(recipe, lock)
         e is PropelException -> throw e
         else -> null // This machine's disk does not take them.
       }
@@ -72,11 +73,10 @@ internal class RemoteJars(private val cache: DevCache) {
       client.resolvePlugins(request).also { cache.resolvedPlugins.remember(digestOf(request), it) }
 
   private fun download(client: PropelClient, plugins: List<ResolvedPlugin>): List<RemoteJar> =
-      plugins.map { plugin ->
-        val file = cache.blobs.get(plugin.digest) { client.downloadBlob(plugin.digest, it) }
-        RemoteJar(plugin.filename, file)
-      }
-
-  private fun digestOf(request: ResolvePluginsRequest): String =
-      Blob.of(Gson().toJson(request).toByteArray()).sha256
+      plugins
+          .map { plugin ->
+            val file = cache.blobs.get(plugin.digest) { client.downloadBlob(plugin.digest, it) }
+            RemoteJar(plugin.filename, file)
+          }
+          .also { cache.tidy() }
 }

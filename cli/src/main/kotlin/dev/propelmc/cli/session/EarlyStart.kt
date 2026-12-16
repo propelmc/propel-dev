@@ -30,7 +30,12 @@ internal class EarlyStart(
   private val stage = AtomicReference(Stage.LOOKING)
   private val found = CompletableFuture<Found?>()
   private val server = CompletableFuture<Instance?>()
-  private val thread = Thread(::run, "early-start").apply { isDaemon = true }
+  private val thread =
+      Thread(::run, "early-start").apply {
+        isDaemon = true
+        // Java would print even an error, right into what the session draws.
+        setUncaughtExceptionHandler { _, _ -> }
+      }
 
   fun begin() = also { thread.start() }
 
@@ -61,11 +66,11 @@ internal class EarlyStart(
    * server, which is the caller's to end: the call that starts one may have been through.
    */
   fun cancel(): Boolean {
-    val mayRun = !stage.compareAndSet(Stage.LOOKING, Stage.CANCELLED)
+    stage.compareAndSet(Stage.LOOKING, Stage.CANCELLED)
     thread.interrupt()
     // Every call to Propel ends at once then. What else may take long does not start a server.
     thread.join(CANCEL_MS)
-    return mayRun && stage.get() != Stage.CANCELLED
+    return stage.get() == Stage.SPAWNING
   }
 
   companion object {

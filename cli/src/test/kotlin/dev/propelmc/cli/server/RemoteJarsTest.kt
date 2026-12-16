@@ -11,8 +11,10 @@ import dev.propelmc.cli.testing.FakePropelHost
 import dev.propelmc.cli.testing.FakePropelHost.Problem
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
@@ -101,6 +103,12 @@ class RemoteJarsTest {
   }
 
   @Test
+  fun `nor does a name that Propel takes and nobody else could keep the session from starting`() {
+    host.published["modrinth:luckperms@5.5.71"] = "Luck: Perms.jar" to "lp".toByteArray()
+    assertNull(get())
+  }
+
+  @Test
   fun `one that cannot be looked up today is what it was yesterday`() {
     get()
     host.resolveProblem = Problem("download_failed", "Modrinth does not answer")
@@ -126,8 +134,29 @@ class RemoteJarsTest {
     host.resolveProblem = Problem("in_use", "somebody prunes")
     val e = assertThrows(PropelApiException::class.java) { get() }
     assertEquals("in_use", e.code)
+    host.resolveProblem = null
+    host.blobProblem = Problem("internal", "its disk is broken")
+    val broken = assertThrows(PropelApiException::class.java) { get() }
+    assertEquals("internal", broken.code)
     host.close()
     assertThrows(PropelUnreachableException::class.java) { get() }
+  }
+
+  @Test
+  fun `a jar that nobody asks for any more goes with time`() {
+    get()
+    val old = home.resolve("cache/blobs/${"0".repeat(64)}.jar")
+    Files.writeString(old, "an old version")
+    Files.setLastModifiedTime(old, FileTime.fromMillis(0))
+    get()
+    assertFalse(Files.exists(old))
+    assertEquals(all, remembered())
+  }
+
+  @Test
+  fun `who breaks it off gets out of it`() {
+    Thread.currentThread().interrupt()
+    assertThrows(InterruptedException::class.java) { get() }
   }
 
   @Test

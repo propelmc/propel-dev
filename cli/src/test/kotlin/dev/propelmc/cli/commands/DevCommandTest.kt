@@ -54,6 +54,7 @@ class DevCommandTest : RenderTestBase() {
     assertTrue(options.instant)
     assertNull(options.port)
     assertEquals(300, options.debounceMs)
+    assertTrue(options.parallelStart)
     t.assertEmittedInOrder("Propel Dev", "paper@1.21.11", "arena")
     t.assertViewClosed()
   }

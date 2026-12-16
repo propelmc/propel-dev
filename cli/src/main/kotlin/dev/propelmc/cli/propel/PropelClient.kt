@@ -195,14 +195,7 @@ internal class PropelClient(
   }
 
   /** A server that lives, or null when there is none of that id any more. */
-  fun getInstance(id: String): Instance? =
-      exchange(request("GET", instance(id))) { response ->
-        when {
-          response.status == HTTP_NOT_FOUND -> null
-          response.isSuccess -> read<Instance>(response.body.readBytes().decodeToString())
-          else -> throw errorFrom(response)
-        }
-      }
+  fun getInstance(id: String): Instance? = find(instance(id))
 
   /** Stops a server. One that is gone already is fine. */
   fun killInstance(id: String) {
@@ -210,14 +203,7 @@ internal class PropelClient(
   }
 
   /** The snapshot of that id, usable or not, or null when there is none. */
-  fun getSnapshot(id: String): Snapshot? =
-      exchange(request("GET", "/v1/snapshots/${encode(id)}")) { response ->
-        when {
-          response.status == HTTP_NOT_FOUND -> null
-          response.isSuccess -> read<Snapshot>(response.body.readBytes().decodeToString())
-          else -> throw errorFrom(response)
-        }
-      }
+  fun getSnapshot(id: String): Snapshot? = find("/v1/snapshots/${encode(id)}")
 
   /** Removes a snapshot that no server runs from any more. One that is gone already is fine. */
   fun removeSnapshot(id: String) =
@@ -287,6 +273,16 @@ internal class PropelClient(
       exchange(request) { response ->
         if (!response.isSuccess) throw errorFrom(response)
         response.body.readBytes().decodeToString()
+      }
+
+  /** What is at [path], or null when there is nothing. */
+  private inline fun <reified T : Any> find(path: String): T? =
+      exchange(request("GET", path)) { response ->
+        when {
+          response.status == HTTP_NOT_FOUND -> null
+          response.isSuccess -> read<T>(response.body.readBytes().decodeToString())
+          else -> throw errorFrom(response)
+        }
       }
 
   private fun <T> exchange(request: TransportRequest, handle: (TransportResponse) -> T): T =
