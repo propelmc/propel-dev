@@ -30,6 +30,9 @@ object PluginClassifier {
     return PluginSplit(staying = early, waiting = late)
   }
 
+  /** [plugins], each after those it builds on. */
+  fun inLoadOrder(plugins: List<PluginJar>): List<PluginJar> = Plugins(plugins).inLoadOrder()
+
   private fun List<String>.hasTwins() = distinctBy { it.lowercase() }.size != size
 
   private class Plugins(private val all: List<PluginJar>) {

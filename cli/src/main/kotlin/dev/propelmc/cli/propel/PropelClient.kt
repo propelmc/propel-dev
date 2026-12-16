@@ -202,8 +202,29 @@ internal class PropelClient(
     call("DELETE", "${instance(id)}?ignore_missing=true")
   }
 
-  /** The snapshot of that id, usable or not, or null when there is none. */
-  fun getSnapshot(id: String): Snapshot? = find("/v1/snapshots/${encode(id)}")
+  /**
+   * Takes a snapshot of a server as it is, under [name], and has the server go on from it. That one
+   * has a new id; the old one is gone.
+   */
+  fun checkpointInstance(
+      id: String,
+      name: String,
+      timeoutMs: Long = SpawnRequest.DEFAULT_READY_TIMEOUT_MS,
+  ): Checkpoint {
+    val body =
+        JsonObject().apply {
+          addProperty("name", name)
+          addProperty("timeout_ms", timeoutMs)
+        }
+    val budget = CHECKPOINT_STEPS * timeoutMs
+    return read(call(jsonRequest("POST", "${instance(id)}/checkpoint", body, budgetMs = budget)))
+  }
+
+  /**
+   * The snapshot of that id, usable or not, or null when there is none. By a name, it is the newest
+   * usable one of those that have it, if there is one.
+   */
+  fun getSnapshot(idOrName: String): Snapshot? = find("/v1/snapshots/${encode(idOrName)}")
 
   /** Removes a snapshot that no server runs from any more. One that is gone already is fine. */
   fun removeSnapshot(id: String) =
@@ -350,9 +371,6 @@ internal class PropelClient(
     )
   }
 
-  private fun JsonObject.primitive(name: String): String? =
-      get(name)?.takeIf { it.isJsonPrimitive }?.asString
-
   private inline fun <reified T> read(json: String): T =
       try {
         gson.fromJson(json, T::class.java)
@@ -370,6 +388,9 @@ internal class PropelClient(
     private const val HTTP_NOT_FOUND = 404
     private const val COPY_BUFFER = 1 shl 16
     private const val BUDGET_MARGIN_MS = 60_000L
+
+    /** A checkpoint may wait for room and for its server as a reset does, and for the disk. */
+    private const val CHECKPOINT_STEPS = 3
     private const val MAX_ERROR_BYTES = 1 shl 20
 
     private val gson: Gson =
@@ -379,3 +400,6 @@ internal class PropelClient(
             .create()
   }
 }
+
+private fun JsonObject.primitive(name: String): String? =
+    get(name)?.takeIf { it.isJsonPrimitive }?.asString

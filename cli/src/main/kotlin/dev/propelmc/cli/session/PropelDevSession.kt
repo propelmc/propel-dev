@@ -5,7 +5,7 @@ import dev.propelmc.cli.config.SnapshotTuning
 import dev.propelmc.cli.gradle.GradleBridge
 import dev.propelmc.cli.propel.PropelClient
 import dev.propelmc.cli.propel.PropelConnection
-import dev.propelmc.cli.server.BaseSnapshotPreparer
+import dev.propelmc.cli.server.BaseSnapshots
 import dev.propelmc.cli.server.DevCache
 import dev.propelmc.cli.server.EmbeddedJars
 import dev.propelmc.cli.ui.InteractivePrompts
@@ -222,11 +222,12 @@ internal class PropelDevSession(
             options.projectDir,
             ui,
             services.limits,
-            BaseSnapshotPreparer(
+            BaseSnapshots(
                 options.projectDir.toPath(),
                 services.embedded,
-                services.cache,
+                if (options.refreshBase) services.cache.withoutSnapshots() else services.cache,
                 services.tuning,
+                options.layered,
             ),
             relay,
             open,

@@ -10,6 +10,7 @@ import java.nio.file.attribute.FileTime
 import java.time.Duration
 import java.time.Instant
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -70,6 +71,16 @@ class DevCacheTest {
   }
 
   @Test
+  fun `whoever has a file from here can ask whether it is still the one`() {
+    val file = cache.blobs.get(digest) { it.write(jar) }
+    assertTrue(cache.blobs.isSound(file))
+    Files.writeString(file, "something else")
+    assertFalse(cache.blobs.isSound(file))
+    Files.delete(file)
+    assertFalse(cache.blobs.isSound(file))
+  }
+
+  @Test
   fun `one that cannot be read is downloaded again`() {
     val file = cache.blobs.get(digest) { it.write(jar) }
     assumeTrue(file.toFile().setReadable(false) && !Files.isReadable(file))
@@ -118,6 +129,19 @@ class DevCacheTest {
     val next = DevCache(directory).snapshotIds
     assertEquals(listOf("snp_3", "snp_2", null), listOf("a", "b", "c").map(next::find))
     assertEquals(listOf("snapshots.json"), files())
+  }
+
+  @Test
+  fun `one that trusts no earlier session knows its own alone, and leaves them to the next`() {
+    cache.snapshotIds.remember("a", "snp_1")
+    cache.snapshotIds.remember("b", "snp_2")
+    val fresh = cache.withoutSnapshots()
+    assertNull(fresh.snapshotIds.find("a"))
+    fresh.snapshotIds.remember("a", "snp_3")
+    assertEquals("snp_3", fresh.snapshotIds.find("a"))
+    val next = DevCache(directory).snapshotIds
+    assertEquals(listOf("snp_3", "snp_2"), listOf("a", "b").map(next::find))
+    assertEquals(cache.blobs.get(digest) { it.write(jar) }, fresh.blobs.find(digest))
   }
 
   @Test

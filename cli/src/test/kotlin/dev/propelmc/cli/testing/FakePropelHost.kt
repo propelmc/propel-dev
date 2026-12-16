@@ -40,6 +40,14 @@ internal class FakePropelHost : AutoCloseable {
   @Volatile var killProblem: Problem? = null
   @Volatile var resolveProblem: Problem? = null
   @Volatile var blobProblem: Problem? = null
+  @Volatile var checkpointProblem: Problem? = null
+  @Volatile var metadataProblem: Problem? = null
+
+  /** For how many servers there is room at once. */
+  @Volatile var room = Int.MAX_VALUE
+
+  /** Snapshots that are no use, and that Propel calls usable all the same. */
+  val seemUsable = CopyOnWriteArrayList<String>()
 
   /** Whether a server that is ended is still there when that is answered. */
   @Volatile var isSlowToKill = false
@@ -65,7 +73,7 @@ internal class FakePropelHost : AutoCloseable {
   /** What the recipes name by where it is published: each jar by the name it installs under. */
   val published = ConcurrentHashMap<String, Pair<String, ByteArray>>()
 
-  /** Whether it is a Propel from before it resolved plugins. */
+  /** Whether it is a Propel from before it resolved plugins and took checkpoints. */
   @Volatile var isOld = false
 
   /** Every call, as `GET /v1/health`. */
@@ -87,11 +95,21 @@ internal class FakePropelHost : AutoCloseable {
       val snapshot: String,
       metadata: JsonObject?,
   ) {
-    val token: String? = metadata?.get("dev_token")?.asString
-    val metadata: JsonObject? = metadata
+    @Volatile
+    var metadata: JsonObject? = metadata
+      private set
+
+    val token: String?
+      get() = metadata?.get("dev_token")?.asString
+
     val companion: FakeCompanion? = token?.let { FakeCompanion(it, events, behavior) }
     val gamePort = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
     private val log = CopyOnWriteArrayList<String>()
+
+    fun tell(metadata: JsonObject) {
+      this.metadata = metadata
+      token?.let { companion?.expect(it) }
+    }
 
     @Volatile
     var isUp = true
@@ -116,6 +134,9 @@ internal class FakePropelHost : AutoCloseable {
   }
 
   private val snapshots = mutableMapOf<String, String>()
+
+  /** The newest snapshot of each name. Only a checkpoint has one here. */
+  private val namesOfSnapshots = mutableMapOf<String, String>()
   private val daemon = FakePropelDaemon.unix(::answer)
 
   fun client() = PropelClient(daemon.target, token = null)
@@ -162,6 +183,8 @@ internal class FakePropelHost : AutoCloseable {
       when {
         path == "instances" -> spawn(body(request))
         path.endsWith("/reset") -> reset(id)
+        path.endsWith("/checkpoint") -> if (isOld) notFound(path) else checkpoint(id, body(request))
+        path.endsWith("/metadata") -> tell(id, body(request))
         path.endsWith("/logs") -> logs(id, from = request.path.substringAfter("from=", "0").toInt())
         request.method == "DELETE" -> kill(id)
         else -> find(id)?.let { json(describe(it)) } ?: notFound(id)
@@ -236,10 +259,12 @@ internal class FakePropelHost : AutoCloseable {
     return jar?.let { raw(it) } ?: json(Problem("not_found", "no such blob").json, NOT_FOUND)
   }
 
-  private fun look(id: String): Reply {
+  /** As Propel, which also has one that is no use any more. */
+  private fun look(idOrName: String): Reply {
     lookGate.await()
+    val id = synchronized(snapshots) { namesOfSnapshots[idOrName] } ?: idOrName
     val input = synchronized(snapshots) { snapshots[id] } ?: return notFound(id)
-    return json("""{"id":"$id","eligible":${input.isNotEmpty()}}""")
+    return json("""{"id":"$id","eligible":${input.isNotEmpty() || id in seemUsable}}""")
   }
 
   private fun removeSnapshot(id: String): Reply {
@@ -252,14 +277,13 @@ internal class FakePropelHost : AutoCloseable {
   }
 
   private fun spawn(request: JsonObject): Reply {
-    spawnProblem?.let {
-      return problem(it)
-    }
     val snapshot = request.get("snapshot").asString
-    expired(snapshot)?.let {
+    val name = request.get("name").asString
+    val isFull = servers.count { it.isUp && it.name != name } >= room
+    val full = Problem("capacity_exhausted", "no memory").takeIf { isFull }
+    (spawnProblem?.let(::problem) ?: expired(snapshot) ?: full?.let(::problem))?.let {
       return it
     }
-    val name = request.get("name").asString
     find(name)?.let { holder ->
       if (request.get("replace")?.asBoolean != true) {
         return problem(Problem("name_conflict", "instance name \\\"$name\\\" is already in use"))
@@ -288,6 +312,37 @@ internal class FakePropelHost : AutoCloseable {
     events += "reset"
     old.end()
     return json(describe(start(old.name, old.snapshot, old.metadata)))
+  }
+
+  /** The server goes on under another id, with its name and its metadata. */
+  private fun checkpoint(id: String, request: JsonObject): Reply {
+    checkpointProblem?.let {
+      return problem(it)
+    }
+    val old = find(id) ?: return notFound(id)
+    val name = request.get("name").asString
+    val snapshot =
+        synchronized(snapshots) {
+          "snp_${snapshots.size + 1}"
+              .also {
+                snapshots[it] = "checkpoint $name"
+                namesOfSnapshots[name] = it
+              }
+        }
+    events += "checkpoint $snapshot"
+    old.end()
+    val successor = describe(start(old.name, snapshot, old.metadata))
+    return json("""{"snapshot":{"id":"$snapshot","name":"$name"},"instance":$successor}""", CREATED)
+  }
+
+  private fun tell(id: String, metadata: JsonObject): Reply {
+    metadataProblem?.let {
+      return problem(it)
+    }
+    val server = find(id) ?: return notFound(id)
+    server.tell(metadata)
+    events += "metadata"
+    return json("""{"version":2}""")
   }
 
   private fun kill(id: String): Reply {
@@ -348,6 +403,7 @@ internal class FakePropelHost : AutoCloseable {
     const val GAME = 25_565
     const val COMPANION = 7_173
     const val EXTRA = 8_123
+    const val CREATED = 201
     const val NOT_FOUND = 404
     const val CONFLICT = 409
     const val UNPROCESSABLE = 422

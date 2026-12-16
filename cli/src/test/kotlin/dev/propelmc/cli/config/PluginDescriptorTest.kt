@@ -118,6 +118,37 @@ class PluginDescriptorTest {
   }
 
   @Test
+  fun `a Paper plugin that has a plugin yml as well is one of Bukkit's to a running server`() {
+    val bukkits = "plugin.yml" to "name: Lib\nsoftdepend: [Vault]\nlibraries: ['a:b:1']"
+    val both = read(bukkits, "paper-plugin.yml" to "name: Lib\nload: STARTUP")!!
+    assertTrue(both.isPaperPlugin)
+    assertFalse(both.downloads)
+    val running = both.whenRunning!!
+    assertFalse(running.isPaperPlugin)
+    assertFalse(running.startsEarly)
+    assertTrue(running.downloads)
+    assertEquals(listOf("Vault"), running.softdepend)
+
+    val plain = bukkit("name: Lib")
+    assertEquals(plain, plain.whenRunning)
+  }
+
+  @Test
+  fun `but not if that would leave a part of it out, or is of another one`() {
+    val bukkits = "plugin.yml" to "name: Lib"
+    for (part in listOf("bootstrapper: a.Boot", "loader: a.Loader")) {
+      assertNull(read(bukkits, "paper-plugin.yml" to "name: Lib\n$part")!!.whenRunning, part)
+    }
+    val paper = "paper-plugin.yml" to "name: Lib"
+    assertNull(read(paper)!!.whenRunning, "there is none")
+    for (yml in listOf("name: Old", "- a list", "name: [Lib")) {
+      val read = read("plugin.yml" to yml, paper)!!
+      assertEquals("Lib", read.name, "which Paper never reads")
+      assertNull(read.whenRunning, yml)
+    }
+  }
+
+  @Test
   fun `knows the dependencies that Paper's had at first`() {
     val descriptor =
         read(

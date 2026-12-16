@@ -1,0 +1,325 @@
+package dev.propelmc.cli.config
+
+import dev.propelmc.cli.gradle.ProjectMetadata
+import dev.propelmc.cli.testing.pluginJar
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+/** What [RecipeSynthesizer.layers] makes of a recipe, and why it refuses others. */
+class LayeringTest {
+
+  /** Brings the plugins that were put in it, and downloads for those that say so. */
+  private class Jars(private val plugins: Map<PluginSource, PluginDescriptor>) : LocalJars {
+    override fun inDirectory(path: String): List<String>? = null
+
+    override fun pluginName(path: String) = plugins[PluginSource.Path(path)]?.name
+
+    override fun pluginsOf(source: PluginSource) =
+        plugins[source]?.let { listOf(pluginJar(it, source = source)) }
+
+    override fun downloads(plugin: PluginJar) = plugin.descriptor.downloads
+  }
+
+  private val metadata =
+      ProjectMetadata(
+          jarPath = "build/libs/shop.jar",
+          paperApiVersion = "26.3",
+          mainClass = "com.acme.shop.Shop",
+          pluginName = "Shop",
+          projectDir = "/p",
+          version = "1.0.0",
+          depend = listOf("Carts"),
+      )
+  private val dynamic = ModeSelection(ReloadMode.DYNAMIC, null, instant = true)
+  private val paper = ServerSpec("paper", ServerSource.Managed("26.3"), eula = true)
+
+  private val lib = PluginSource.Modrinth("lib", "2.0")
+  private val carts = PluginSource.Path("libs/Carts.jar")
+  private val chat = PluginSource.Path("libs/Chat.jar")
+
+  /** As BKCommonLib is: for Paper, but for Bukkit's servers as well. */
+  private val ofLib = PluginDescriptor("Lib", startsEarly = true)
+  private val forBoth = ofLib.copy(isPaperPlugin = true, isMojangMapped = true, forBukkit = ofLib)
+  private val ofCarts = PluginDescriptor("Carts", softdepend = listOf("Lib"))
+  private val installed =
+      mapOf(lib to forBoth, carts to ofCarts, chat to PluginDescriptor("Chat", listOf("Talk")))
+  private val recipe =
+      PropelToml(paper, name = "shop", plugins = listOf(carts, chat, lib), world = "seed")
+
+  private fun layering(
+      recipe: PropelToml = this.recipe,
+      plugins: Map<PluginSource, PluginDescriptor> = installed,
+      metadata: ProjectMetadata = this.metadata,
+      selection: ModeSelection = dynamic,
+      tuning: SnapshotTuning = SnapshotTuning(vcpus = 6),
+  ) = RecipeSynthesizer(Jars(plugins), tuning).layers(recipe, metadata, selection)
+
+  private fun layers(
+      recipe: PropelToml = this.recipe,
+      plugins: Map<PluginSource, PluginDescriptor> = installed,
+      metadata: ProjectMetadata = this.metadata,
+  ): Layering.Layers {
+    val layering = layering(recipe, plugins, metadata)
+    return layering as? Layering.Layers ?: error((layering as Layering.Refused).reason.orEmpty())
+  }
+
+  private fun assertRefused(
+      reason: String,
+      recipe: PropelToml = this.recipe,
+      plugins: Map<PluginSource, PluginDescriptor> = installed,
+  ) = assertEquals(reason, (layering(recipe, plugins) as Layering.Refused).reason)
+
+  private fun List<PluginJar>.names() = map { it.descriptor.name }
+
+  // ── The bottom layer ────────────────────────────────────────────────
+
+  @Test
+  fun `the server knows nothing of the project`() {
+    val server = layers().server
+
+    assertNull(server.name)
+    assertNull(server.world)
+    assertEquals(listOf(PluginSource.Path(RecipeSynthesizer.COMPANION_JAR)), server.plugins)
+    assertEquals(listOf(RecipeSynthesizer.AGENT_DEST), server.files.map { it.dest })
+    assertEquals(
+        listOf("-javaagent:/srv/server/.propel-dev/propel-dev-agent.jar=-"),
+        server.java.args,
+        "the agent hears later what to record",
+    )
+    assertEquals(VmSpec(memoryMib = 1536, vcpus = 6), server.vm)
+    assertEquals(
+        SnapshotSpec(settle = HumanDuration(0), prep = false, bake = false),
+        server.snapshot,
+        "and the first player's wait is left to Propel, so it is paid here, once",
+    )
+  }
+
+  @Test
+  fun `two projects with the same server have the same one, to the letter`() {
+    val properties = listOf("motd" to "Shop", "max-players" to 5, "level-name" to "market")
+    fun withServer(recipe: PropelToml, properties: Map<String, Any>) =
+        recipe.copy(server = paper.copy(properties = properties))
+    val one = withServer(recipe, properties.toMap())
+    val other =
+        withServer(
+            PropelToml(paper, files = listOf(FileCopy("a", "plugins/Else/a.yml"))),
+            (properties.dropLast(1).reversed() + ("level-name" to "arena")).toMap(),
+        )
+    val another = metadata.copy(pluginName = "Else", mainClass = "a.Else", depend = emptyList())
+
+    assertEquals(
+        PropelTomlWriter.write(layers(one).server),
+        PropelTomlWriter.write(layers(other, metadata = another).server),
+    )
+    assertEquals("market", layers(one).devWorld.name)
+    assertEquals("arena", layers(other).devWorld.name)
+  }
+
+  @Test
+  fun `what the recipe says about the server itself is the server's`() {
+    val files =
+        listOf(FileCopy("b", "config/b.yml"), FileCopy("a", "bukkit.yml"), FileCopy("c", "c/d"))
+    val server =
+        layers(
+                recipe.copy(
+                    files = files,
+                    vm = VmSpec(memoryMib = 2048),
+                    java = JavaSpec(args = listOf("-Da=b")),
+                    network = NetworkSpec(ports = listOf(8123)),
+                    snapshot = SnapshotSpec(warmupJoin = false, settle = HumanDuration(0)),
+                )
+            )
+            .server
+
+    assertEquals(
+        listOf(
+            "bukkit.yml",
+            "c/d",
+            "config/b.yml",
+            RecipeSynthesizer.AGENT_DEST,
+        ),
+        server.files.map { it.dest },
+        "in one order, whatever the recipe's",
+    )
+    assertEquals(2048, server.vm.memoryMib)
+    assertEquals("-Da=b", server.java.args.first())
+    assertEquals(listOf(8123L, 7173L), server.network.ports)
+    assertEquals(false, server.snapshot.warmupJoin)
+  }
+
+  @Test
+  fun `and it is held to Propel's rules`() {
+    val tight = recipe.copy(network = NetworkSpec(ports = (1L..64L).toList()))
+    assertTrue(
+        runCatching { layering(tight) }.exceptionOrNull() is PropelTomlException,
+        "there is no room for the companion's port",
+    )
+  }
+
+  // ── Who goes where ──────────────────────────────────────────────────
+
+  @Test
+  fun `who waits comes with the project's plugin, and the others before`() {
+    val layers = layers()
+    assertEquals(listOf("Carts"), layers.waiting.names())
+    assertEquals(listOf("Chat", "Lib"), layers.staying.names())
+    assertFalse(layers.staying.any { it.descriptor.isPaperPlugin }, "to a running server")
+  }
+
+  @Test
+  fun `those that stay load after what they build on, as Bukkit sees them`() {
+    val api = PluginSource.Path("libs/Zapi.jar")
+    // Paper would have loaded them the other way around.
+    val forPaper = ofLib.copy(loadbefore = listOf("Zapi"), isPaperPlugin = true)
+    val plugins =
+        installed +
+            (api to PluginDescriptor("Zapi")) +
+            (lib to
+                forPaper.copy(
+                    isMojangMapped = true,
+                    forBukkit = PluginDescriptor("Lib", depend = listOf("Zapi")),
+                ))
+    val layers = layers(recipe.copy(plugins = recipe.plugins + api), plugins)
+    assertEquals(listOf("Chat", "Zapi", "Lib"), layers.staying.names())
+  }
+
+  @Test
+  fun `each file goes with whom it is for`() {
+    val mine =
+        listOf(
+            FileCopy("lines.yml", "plugins/Shop/lines.yml"),
+            FileCopy("carts.yml", "./plugins//Carts/config.yml"),
+        )
+    val others =
+        listOf(
+            FileCopy("lib.yml", "plugins/Lib/config.yml"),
+            FileCopy("stats.yml", "plugins/bStats/config.yml"),
+            FileCopy("shared.yml", "plugins/shared.yml"),
+            FileCopy("shops.yml", "plugins/Shops/config.yml"),
+        )
+    val layers = layers(recipe.copy(files = mine + others + FileCopy("b", "bukkit.yml")))
+
+    assertEquals(others, layers.files)
+    assertEquals(
+        listOf("bukkit.yml", RecipeSynthesizer.AGENT_DEST),
+        layers.server.files.map { it.dest },
+    )
+  }
+
+  @Test
+  fun `the project's own plugin is nowhere`() {
+    val own = PluginSource.Path(metadata.jarPath)
+    val published = PluginSource.Modrinth("shop", "0.9")
+    val layers =
+        layers(
+            recipe.copy(plugins = recipe.plugins + own + published),
+            installed + (published to PluginDescriptor("Shop")),
+        )
+    assertEquals(setOf("Carts", "Chat", "Lib"), (layers.staying + layers.waiting).names().toSet())
+  }
+
+  // ── Who needs a server of their own ─────────────────────────────────
+
+  @Test
+  fun `natively everything is in the snapshot, and nobody asks why`() {
+    val native = ModeSelection(ReloadMode.NATIVE, "reason", instant = true)
+    assertNull((layering(selection = native) as Layering.Refused).reason)
+  }
+
+  @Test
+  fun `the project's own server jar starts with everything`() {
+    val own = paper.copy(source = ServerSource.Jar("paper.jar"))
+    // By its version, nobody could tell whether it translates either.
+    val mapped = installed.mapValues { it.value.copy(isMojangMapped = true) }
+    assertRefused("the server's jar is the project's own", recipe.copy(server = own), mapped)
+  }
+
+  @Test
+  fun `so does a server whose start the recipe describes`() {
+    for (snapshot in
+        listOf(
+            SnapshotSpec(warmup = listOf(Warmup("lp sync"))),
+            SnapshotSpec(ready = "log:Done"),
+            SnapshotSpec(settle = HumanDuration(1)),
+            SnapshotSpec(prep = true),
+        )) {
+      assertRefused(
+          "[snapshot] in propel.toml says how the server starts",
+          recipe.copy(snapshot = snapshot),
+      )
+    }
+    assertRefused(
+        "propel.toml asks for a first start (snapshot.bake)",
+        recipe.copy(snapshot = SnapshotSpec(bake = true)),
+    )
+    val harmless = SnapshotSpec(settle = HumanDuration(0), prep = false, warmupJoin = true)
+    assertEquals(true, layers(recipe.copy(snapshot = harmless)).server.snapshot.warmupJoin)
+  }
+
+  @Test
+  fun `and one that takes files as it starts`() {
+    assertRefused(
+        "only a starting server takes what is in plugins/update/",
+        recipe.copy(files = listOf(FileCopy("a.jar", "plugins/update/Lib.jar"))),
+    )
+    assertRefused(
+        "propel.toml copies a plugin's jar into plugins/",
+        recipe.copy(files = listOf(FileCopy("a.jar", "plugins/More.jar"))),
+    )
+  }
+
+  @Test
+  fun `a plugin that only a starting server loads is named`() {
+    assertRefused(
+        "only a starting server can load Lib.jar",
+        plugins = installed + (lib to forBoth.copy(forBukkit = null)),
+    )
+    assertRefused(
+        "it takes a server to tell which plugins there are",
+        plugins = installed - lib,
+    )
+  }
+
+  @Test
+  fun `so is one that Paper translates`() {
+    val older = recipe.copy(server = paper.copy(source = ServerSource.Managed("1.21.11")))
+    val mapped = installed.mapValues { it.value.copy(isMojangMapped = true) }
+    assertEquals(listOf("Carts"), layers(older, mapped).waiting.names())
+
+    assertRefused(
+        "Paper first has to translate Carts.jar",
+        older,
+        mapped + (carts to ofCarts),
+    )
+    assertRefused(
+        "Paper would translate Lib.jar once the server runs",
+        older,
+        mapped + (lib to forBoth.copy(isMojangMapped = false)),
+    )
+    // Loaded as it is, and translated before the snapshot.
+    val stays = mapped + (chat to PluginDescriptor("Chat"))
+    assertEquals(listOf("Chat", "Lib"), layers(older, stays).staying.names())
+  }
+
+  @Test
+  fun `and one that downloads, unless there is a network or nobody needs it`() {
+    val only = "may download what it needs as it first starts"
+    val bukkits = ofLib.copy(downloads = true)
+    for ((who, plugins) in
+        mapOf(
+            "Carts.jar" to installed + (carts to ofCarts.copy(downloads = true)),
+            "Chat.jar" to installed + (chat to PluginDescriptor("Chat", downloads = true)),
+            // What its plugin.yml asks for, which Paper would not have read.
+            "Lib.jar" to installed + (lib to forBoth.copy(forBukkit = bukkits)),
+        )) {
+      assertRefused("$who $only", plugins = plugins)
+      val online = recipe.copy(network = NetworkSpec(egress = "nat"))
+      assertTrue(layering(online, plugins) is Layering.Layers, who)
+      val told = recipe.copy(snapshot = SnapshotSpec(bake = false))
+      assertTrue(layering(told, plugins) is Layering.Layers, who)
+    }
+  }
+}

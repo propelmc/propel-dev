@@ -4,7 +4,7 @@ import dev.propelmc.cli.config.PluginSource
 import dev.propelmc.cli.config.ProjectJars
 import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.ServerSource
-import dev.propelmc.cli.server.BaseSnapshotPreparer
+import dev.propelmc.cli.server.ProjectServers
 import java.io.File
 
 /** What a dev session watches in a project: everything a save can change the server through. */
@@ -44,7 +44,7 @@ internal object WatchRoots {
             .filterIsInstance<PluginSource.Path>()
             .flatMap { jars.inDirectory(it.path) ?: listOf(it.path) }
     val paths =
-        listOf(PropelToml.FILE_NAME, BaseSnapshotPreparer.LOCK_FILE) +
+        listOf(PropelToml.FILE_NAME, ProjectServers.LOCK_FILE) +
             recipe?.files.orEmpty().map { it.src } +
             plugins +
             listOfNotNull(

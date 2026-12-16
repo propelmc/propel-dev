@@ -313,7 +313,7 @@ internal class ReloadLoopTest : SessionTestBase() {
     beginWithTrains()
     assertTrue("reset" in eventsOf { save(1, "added") })
     assertEquals(everything, stateOf())
-    assertTrue("kill" in eventsOf { write("propel.toml", RECIPE + "[vm]\nvcpus = 2\n") })
+    assertTrue("kill" in eventsOf { write("propel.toml", RECIPE + "[vm]\nvcpus = 3\n") })
     assertEquals(everything, stateOf())
     assertEquals("a train", serverHas()["plugins/Trains/trains.yml"])
   }
@@ -492,10 +492,26 @@ internal class ReloadLoopTest : SessionTestBase() {
 
   @Test
   fun `a dependency that comes with a save gets a snapshot that has it`() {
-    beginAndWatch()
+    beginAndWatch(layered = false)
     gradle.nextMetadataFast = shop.copy(depend = listOf("Vault"))
     val events = eventsOf { save(body = 2) }
     assertTrue("kill" in events && "instantSwap" !in events && "reset" !in events, "$events")
+  }
+
+  @Test
+  fun `in layers the same one will do, as it knows nothing of the plugin`() {
+    beginAndWatch()
+    gradle.nextMetadataFast = shop.copy(depend = listOf("Vault"))
+    val events = eventsOf { save(body = 2) }
+    assertTrue("reset" in events && "instantSwap" !in events, "$events")
+    assertEquals(1, host.recipes.size)
+  }
+
+  @Test
+  fun `a recipe that comes to the same server keeps its players, too`() {
+    beginAndWatch()
+    val events = eventsOf { write("propel.toml", "# a word\n$RECIPE") }
+    assertTrue("reset" in events && "kill" !in events, "$events")
   }
 
   @Test

@@ -13,20 +13,31 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * What Propel Dev keeps for all of a user's projects. Nothing in it is ever missed: it can be
  * deleted at any time, and what is wrong with it only costs the time it would have saved.
  */
-internal class DevCache(directory: Path) {
+internal class DevCache(
+    private val directory: Path,
+    /**
+     * Whether to start from snapshots that earlier sessions had built. If not, Propel is asked for
+     * each again, and so for the newest build of Paper. It is asked once in a session all the same.
+     */
+    trustsSnapshots: Boolean = true,
+) {
   /** The jars of plugins from elsewhere. */
   val blobs = BlobCache(directory.resolve("blobs"))
 
   /** Which snapshot a request came to. */
-  val snapshotIds = SnapshotIdCache(directory.resolve("snapshots.json"))
+  val snapshotIds = SnapshotIdCache(directory.resolve("snapshots.json"), trustsSnapshots)
 
   /** Which jars a request came to. */
   val resolvedPlugins = ResolvedPluginCache(directory.resolve("plugins.json"))
+
+  /** The same cache, but for the snapshots that earlier sessions had built. */
+  fun withoutSnapshots() = DevCache(directory, trustsSnapshots = false)
 
   /** Removes the jars that have been here for long, and that no request it knows of came to. */
   fun tidy() = blobs.tidy(keep = resolvedPlugins.digests())
@@ -52,6 +63,9 @@ internal class BlobCache(private val directory: Path) {
       null
     }
   }
+
+  /** Whether [file], which came from here, is still what it was. */
+  fun isSound(file: Path): Boolean = find(file.fileName.toString().removeSuffix(SUFFIX)) == file
 
   /**
    * The file with this digest, which [download] gets if it is not here. It is put in its place only
@@ -87,10 +101,11 @@ internal class BlobCache(private val directory: Path) {
 
   private fun fileOf(sha256: String): Path {
     require(Blob.isDigest(sha256)) { "not a SHA-256 digest" } // Or it might be any path.
-    return directory.resolve("$sha256.jar")
+    return directory.resolve("$sha256$SUFFIX")
   }
 
   private companion object {
+    const val SUFFIX = ".jar"
     val KEPT: Duration = Duration.ofDays(30)
   }
 }
@@ -101,12 +116,17 @@ internal class BlobCache(private val directory: Path) {
  *
  * Only a hint: whoever reads an id here asks Propel whether a server can still start from it.
  */
-internal class SnapshotIdCache(file: Path) {
+internal class SnapshotIdCache(file: Path, private val trustsEarlier: Boolean = true) {
   private val hints = HintFile(file)
+  private val learned = ConcurrentHashMap.newKeySet<String>()
 
-  fun find(digest: String): String? = hints.find(digest)
+  fun find(digest: String): String? =
+      if (trustsEarlier || digest in learned) hints.find(digest) else null
 
-  fun remember(digest: String, snapshot: String) = hints.remember(digest, snapshot)
+  fun remember(digest: String, snapshot: String) {
+    learned += digest
+    hints.remember(digest, snapshot)
+  }
 }
 
 /**

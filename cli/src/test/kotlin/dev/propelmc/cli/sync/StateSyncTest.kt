@@ -136,6 +136,22 @@ class StateSyncTest {
   }
 
   @Test
+  fun `a server that has none of what the recipe copies gets it all`() {
+    write("dev-world/@plugins/Shop/config.yml", "theirs")
+    val files =
+        mapOf(
+            "plugins/Shop/config.yml" to write("c.yml", "declared"),
+            "plugins/Trains/trains.yml" to write("t.yml", "a train"),
+        )
+    val trains = scope.copy(dependencies = listOf("Trains"))
+    answering({ sync.push(trains, declared = files, isBare = true) }, pushOk, after = 3)
+    assertEquals(
+        mapOf("plugins/Shop/config.yml" to "declared", "plugins/Trains/trains.yml" to "a train"),
+        pushed(),
+    )
+  }
+
+  @Test
   fun `a pull asks with what is here and applies what comes`() {
     write("dev-world/dev/level.dat", "level")
     val bundle = ByteArrayOutputStream()

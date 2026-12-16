@@ -1,6 +1,8 @@
 package dev.propelmc.cli.server
 
 import dev.propelmc.cli.config.FileCopy
+import dev.propelmc.cli.config.PluginDescriptor
+import dev.propelmc.cli.config.PluginJar
 import dev.propelmc.cli.config.PluginSource
 import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.ServerSource
@@ -9,6 +11,7 @@ import dev.propelmc.cli.propel.Blob
 import dev.propelmc.cli.propel.RequestBody
 import dev.propelmc.cli.propel.UploadedFile
 import dev.propelmc.cli.propel.UploadedInputs
+import dev.propelmc.cli.testing.pluginJar
 import java.nio.file.Files
 import java.nio.file.Path
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -141,6 +144,20 @@ class LocalInputsTest {
         ),
         collected.inputs,
     )
+  }
+
+  @Test
+  fun `a plugin's jar is the project's own, or wherever Propel Dev has put it`() {
+    write("libs/a.jar", "a")
+    val inputs = LocalInputs(project)
+    assertEquals(sha256("a"), inputs.jarOf(pluginJar(PluginDescriptor("a"))).sha256)
+    val elsewhere = Files.writeString(temp.resolve("cached.jar"), "c")
+    val source = PluginSource.Modrinth("c", "1")
+    val cached = PluginJar(source, "c.jar", elsewhere, PluginDescriptor("c"))
+    assertEquals(sha256("c"), inputs.jarOf(cached).sha256)
+    val gone = pluginJar(PluginDescriptor("gone"))
+    val problem = assertThrows(LocalInputException::class.java) { inputs.jarOf(gone) }.message
+    assertEquals("plugins: \"libs/gone.jar\" does not exist", problem)
   }
 
   // ── Refusals ────────────────────────────────────────────────────────

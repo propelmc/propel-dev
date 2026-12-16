@@ -41,7 +41,19 @@ data class PluginDescriptor(
     val downloads: Boolean = false,
     /** Whether it is compiled against Mojang's names, so that no Paper has to translate it. */
     val isMojangMapped: Boolean = false,
+    /**
+     * Of a Paper plugin, what the `plugin.yml` says that it has for Bukkit's servers. Null without
+     * one, and where that would leave a part of the plugin out.
+     */
+    val forBukkit: PluginDescriptor? = null,
 ) {
+  /**
+   * What the plugin is to a server that has started. Such a one loads no Paper plugin, but the
+   * companion can take it for Bukkit's. Null for one that only a starting server can load.
+   */
+  val whenRunning: PluginDescriptor?
+    get() = if (isPaperPlugin) forBukkit else this
+
   companion object {
     private const val PLUGIN_YML = "plugin.yml"
     private const val PAPER_PLUGIN_YML = "paper-plugin.yml"
@@ -49,6 +61,12 @@ data class PluginDescriptor(
     /** What names a plugin's loader: in a `paper-plugin.yml`, and in a `plugin.yml`. */
     private const val PAPER_LOADER = "loader"
     private const val BUKKIT_LOADER = "paper-plugin-loader"
+
+    /**
+     * What of a Paper plugin only a starting server runs. Mirror of the companion's
+     * `PluginInstaller.BOOT_ONLY`.
+     */
+    private val BOOT_ONLY = listOf("bootstrapper", PAPER_LOADER)
 
     /** Far more than any descriptor has, and nothing to fill the memory with. */
     private const val MAX_YML_BYTES = 1 shl 20
@@ -72,9 +90,26 @@ data class PluginDescriptor(
         }
 
     private fun read(jar: JarFile): PluginDescriptor? {
-      val paper = jar.yaml(PAPER_PLUGIN_YML)
       // Where there are both, Paper goes by its own and by nothing in the other.
-      val main = paper ?: jar.yaml(PLUGIN_YML) ?: return null
+      val paper = jar.yaml(PAPER_PLUGIN_YML) ?: return describe(jar, jar.yaml(PLUGIN_YML), null)
+      return describe(jar, paper, paper)?.let { it.copy(forBukkit = forBukkit(jar, paper, it)) }
+    }
+
+    private fun forBukkit(jar: JarFile, paper: Map<*, *>, plugin: PluginDescriptor) =
+        try {
+          jar.takeIf { BOOT_ONLY.none(paper::containsKey) }
+              ?.yaml(PLUGIN_YML)
+              ?.let { describe(jar, it, null) }
+              ?.takeIf { it.name == plugin.name }
+        } catch (_: IOException) {
+          null // Paper does not read it, so it is no reason to refuse the plugin.
+        } catch (_: YAMLException) {
+          null
+        }
+
+    /** What [main] says, which is [paper] if that is not null. */
+    private fun describe(jar: JarFile, main: Map<*, *>?, paper: Map<*, *>?): PluginDescriptor? {
+      if (main == null) return null
       val name = main["name"]?.toString()?.takeIf(VALID_NAME::matches) ?: return null
       val ofPaper = paper?.let(::paperDependencies)
       return PluginDescriptor(

@@ -1,0 +1,69 @@
+package dev.propelmc.cli.server
+
+import dev.propelmc.cli.config.PropelToml
+import dev.propelmc.cli.config.PropelTomlWriter
+import dev.propelmc.cli.config.RecipeSynthesizer
+import dev.propelmc.cli.propel.BuildProgress
+import dev.propelmc.cli.propel.CreateSnapshotRequest
+import dev.propelmc.cli.propel.PropelClient
+import dev.propelmc.cli.propel.RequestBody
+import dev.propelmc.cli.propel.Snapshot
+import dev.propelmc.cli.util.Platform
+import java.nio.file.Path
+
+/** What Propel is asked for, and the [blobs] that it has to have for it. */
+internal class SnapshotOrder(
+    private val request: CreateSnapshotRequest,
+    private val blobs: List<LocalInputs.Named>,
+) {
+  /**
+   * Another one for whatever can change about the snapshot on this side: the recipe, the lock and
+   * the content of every file, which the companion and the agent are among.
+   */
+  val digest: String by lazy { digestOf(request) }
+
+  /** Has Propel build it. [onProgress] hears of each upload (phase [UPLOAD]) and of each step. */
+  fun build(client: PropelClient, onProgress: (BuildProgress) -> Unit): Snapshot {
+    for (input in blobs) {
+      if (client.hasBlob(input.blob.sha256)) continue
+      val size = Platform.formatSize(input.blob.body.length)
+      onProgress(BuildProgress(UPLOAD, "${input.name} ($size)"))
+      client.uploadBlob(input.blob.sha256, input.blob.body)
+    }
+    return client.createSnapshot(request, onProgress)
+  }
+
+  companion object {
+    /** The phase of an upload, beside the ones Propel reports. */
+    const val UPLOAD = "upload"
+
+    /**
+     * For [recipe], which names the companion and the agent by where [RecipeSynthesizer] says that
+     * they are. [provided] has whatever else is no file in the project.
+     */
+    fun of(
+        projectDir: Path,
+        recipe: PropelToml,
+        lock: String?,
+        companion: ByteArray,
+        agent: ByteArray,
+        provided: Map<String, RequestBody> = emptyMap(),
+    ): SnapshotOrder {
+      val embedded =
+          mapOf(
+              RecipeSynthesizer.COMPANION_JAR to RequestBody.of(companion),
+              RecipeSynthesizer.AGENT_JAR to RequestBody.of(agent),
+          )
+      val local = LocalInputs(projectDir, embedded + provided).collect(recipe)
+      val request =
+          CreateSnapshotRequest(
+              recipe = PropelTomlWriter.write(recipe),
+              lock = lock,
+              locked = false,
+              origin = PropelToml.FILE_NAME,
+              inputs = local.inputs,
+          )
+      return SnapshotOrder(request, local.blobs)
+    }
+  }
+}
