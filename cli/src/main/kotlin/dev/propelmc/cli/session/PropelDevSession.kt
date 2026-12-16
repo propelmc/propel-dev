@@ -139,7 +139,7 @@ internal class PropelDevSession(
     readKeys()
     // Before anything else goes, the world is saved and the server ended.
     AutoCloseable(loop::close).closedAtTheEnd()
-    ui.phase { loop.start().also { hint() } }
+    ui.phase { loop.start().also { hint(loop.dependencies) } }
     while (true) turn(loop)
   }
 
@@ -160,12 +160,19 @@ internal class PropelDevSession(
     val changes = Changes(paths, sorted.changesServer, force = Key.SWAP in keys)
     ui.phase {
       if (isChange) change("Change detected: ${shown(paths)}")
-      if (Key.RESET_WORLD in keys) {
-        change("Starting the world over")
-        loop.resetWorld(changes)
-      } else {
-        if (changes.force) change("Reloading on a fresh server")
-        loop.reload(changes)
+      when {
+        Key.RESET_WORLD in keys -> {
+          change("Starting the world over")
+          loop.startOver(StartOver.EVERYTHING, changes)
+        }
+        Key.RESET_DEPENDENCIES in keys -> {
+          change("Starting the other plugins' data over")
+          loop.startOver(StartOver.DEPENDENCIES, changes)
+        }
+        else -> {
+          if (changes.force) change("Reloading on a fresh server")
+          loop.reload(changes)
+        }
       }
     }
   }
@@ -242,10 +249,12 @@ internal class PropelDevSession(
     KeyReader(prompts::readTyped) { events += Event.Pressed(it) }.closedAtTheEnd()
   }
 
-  private fun hint() {
-    if (prompts.isInteractive) {
-      val (swap, reset) = Key.SWAP.howTo to Key.RESET_WORLD.howTo
-      ui.status("$swap: fresh server   $reset: new world   Ctrl-C: stop")
-    }
+  private fun hint(dependencies: List<String>) {
+    if (!prompts.isInteractive) return
+    val (swap, reset) = Key.SWAP.howTo to Key.RESET_WORLD.howTo
+    ui.status("$swap: fresh server   $reset: new world   Ctrl-C: stop")
+    if (dependencies.isEmpty()) return
+    val whose = dependencies.singleOrNull() ?: "the ${dependencies.size} plugins yours builds on"
+    ui.status("${Key.RESET_DEPENDENCIES.howTo}: new data for $whose")
   }
 }

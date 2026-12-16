@@ -22,7 +22,18 @@ import org.objectweb.asm.Opcodes
  * }
  * ```
  *
- * So it fails without its world, and shows whether its world and its data are kept.
+ * So it fails without its world, and shows whether its world and its data are kept. It depends on
+ * another one, which reads its data as early as a plugin can:
+ * ```java
+ * public void onLoad() {
+ *   getLogger().info("The library knew ".concat(String.valueOf(getConfig().get("enabled"))));
+ * }
+ *
+ * public void onEnable() {
+ *   getConfig().set("enabled", "yes");
+ *   saveConfig();
+ * }
+ * ```
  */
 internal object LivePlugin {
   const val NAME = "LiveTest"
@@ -30,44 +41,79 @@ internal object LivePlugin {
   const val FOUND = "The block was "
   const val NETHER = "_propel_void_nether"
   const val FOUND_IN_NETHER = "The nether's block was "
-  private const val CLASS = "dev/propelmc/live/LiveTest"
+  const val LIBRARY = "LiveLibrary"
+  const val LIBRARY_KNEW = "The library knew "
+  private const val CONFIG = "org/bukkit/configuration/file/FileConfiguration"
   private const val PLUGIN = "org/bukkit/plugin/java/JavaPlugin"
   private const val BLOCK = "org/bukkit/block/Block"
   private const val MATERIAL = "org/bukkit/Material"
 
-  fun write(jar: Path): Path {
+  fun write(jar: Path): Path =
+      write(jar, NAME, "depend: [$LIBRARY]\n") {
+        method("onEnable") {
+          swapBlock(WORLD, FOUND)
+          swapBlock(NETHER, FOUND_IN_NETHER)
+          saveThatItWasEnabled()
+        }
+      }
+
+  fun writeLibrary(jar: Path): Path =
+      write(jar, LIBRARY) {
+        method("onLoad") {
+          ownCall("getLogger", "()Ljava/util/logging/Logger;")
+          visitLdcInsn(LIBRARY_KNEW)
+          ownCall("getConfig", "()L$CONFIG;")
+          visitLdcInsn("enabled")
+          call(CONFIG, "get", "(Ljava/lang/String;)Ljava/lang/Object;")
+          val valueOf = "(Ljava/lang/Object;)Ljava/lang/String;"
+          visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/String", "valueOf", valueOf, false)
+          logBoth()
+        }
+        method("onEnable") { saveThatItWasEnabled() }
+      }
+
+  fun mainClassOf(name: String) = "dev.propelmc.live.$name"
+
+  private fun write(jar: Path, name: String, yml: String = "", body: ClassWriter.() -> Unit): Path {
     Files.createDirectories(jar.parent)
     JarOutputStream(Files.newOutputStream(jar)).use { out ->
-      out.putNextEntry(JarEntry("$CLASS.class"))
-      out.write(classFile())
-      out.putNextEntry(JarEntry("plugin.yml"))
-      val yml =
-          "name: $NAME\nmain: ${CLASS.replace('/', '.')}\nversion: '1.0'\napi-version: '1.21'\n"
-      out.write(yml.toByteArray())
+      fun entry(name: String, content: ByteArray) {
+        // At the same time in every run, or each would need another snapshot.
+        out.putNextEntry(JarEntry(name).apply { time = 0 })
+        out.write(content)
+      }
+      entry("${mainClassOf(name).replace('.', '/')}.class", classFile(name, body))
+      val start = "name: $name\nmain: ${mainClassOf(name)}\nversion: '1.0'\napi-version: '1.21'\n"
+      entry("plugin.yml", (start + yml).toByteArray())
     }
     return jar
   }
 
-  private fun classFile(): ByteArray {
+  private fun classFile(name: String, body: ClassWriter.() -> Unit): ByteArray {
     val writer = ClassWriter(ClassWriter.COMPUTE_MAXS)
-    writer.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, CLASS, null, PLUGIN, null)
+    val internalName = mainClassOf(name).replace('.', '/')
+    writer.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, internalName, null, PLUGIN, null)
     writer.method("<init>") {
       visitVarInsn(Opcodes.ALOAD, 0)
       visitMethodInsn(Opcodes.INVOKESPECIAL, PLUGIN, "<init>", "()V", false)
     }
-    writer.method("onEnable") {
-      swapBlock(WORLD, FOUND)
-      swapBlock(NETHER, FOUND_IN_NETHER)
-
-      val config = "org/bukkit/configuration/file/FileConfiguration"
-      ownCall("getConfig", "()L$config;")
-      visitLdcInsn("enabled")
-      visitLdcInsn("yes")
-      call(config, "set", "(Ljava/lang/String;Ljava/lang/Object;)V")
-      ownCall("saveConfig", "()V")
-    }
+    writer.body()
     writer.visitEnd()
     return writer.toByteArray()
+  }
+
+  private fun MethodVisitor.saveThatItWasEnabled() {
+    ownCall("getConfig", "()L$CONFIG;")
+    visitLdcInsn("enabled")
+    visitLdcInsn("yes")
+    call(CONFIG, "set", "(Ljava/lang/String;Ljava/lang/Object;)V")
+    ownCall("saveConfig", "()V")
+  }
+
+  /** Logs the two strings on the stack as one, with the logger that is below them. */
+  private fun MethodVisitor.logBoth() {
+    call("java/lang/String", "concat", "(Ljava/lang/String;)Ljava/lang/String;")
+    call("java/util/logging/Logger", "info", "(Ljava/lang/String;)V")
   }
 
   /** Says which block is at one place in [world], and puts gold there. */
@@ -86,8 +132,7 @@ internal object LivePlugin {
     visitVarInsn(Opcodes.ALOAD, 1)
     apiCall(BLOCK, "getType", "()L$MATERIAL;")
     call("java/lang/Object", "toString", "()Ljava/lang/String;")
-    call("java/lang/String", "concat", "(Ljava/lang/String;)Ljava/lang/String;")
-    call("java/util/logging/Logger", "info", "(Ljava/lang/String;)V")
+    logBoth()
 
     visitVarInsn(Opcodes.ALOAD, 1)
     visitFieldInsn(Opcodes.GETSTATIC, MATERIAL, "GOLD_BLOCK", "L$MATERIAL;")
@@ -105,7 +150,7 @@ internal object LivePlugin {
 
   private fun MethodVisitor.ownCall(name: String, descriptor: String) {
     visitVarInsn(Opcodes.ALOAD, 0)
-    call(CLASS, name, descriptor)
+    call(PLUGIN, name, descriptor)
   }
 
   private fun MethodVisitor.call(owner: String, name: String, descriptor: String) =

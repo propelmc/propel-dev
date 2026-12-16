@@ -92,6 +92,11 @@ internal class CompanionClient(
   override var capability: RedefineCapability = RedefineCapability.NONE
     private set
 
+  /** The plugins that the developer's builds on, whose data this server takes and gives back. */
+  @Volatile
+  var dependencies: List<String> = emptyList()
+    private set
+
   private val saveCompletions = LinkedBlockingQueue<Unit>()
   private val reports = LinkedBlockingQueue<LoadReport>()
   private val instantReports = LinkedBlockingQueue<InstantSwapReport>()
@@ -147,6 +152,7 @@ internal class CompanionClient(
         // so setting it afterwards leaves a window where another thread sees a live connection
         // whose capability still reads NONE.
         capability = welcome.capability
+        dependencies = welcome.dependencies
         connected = true
       }
       readerThread =

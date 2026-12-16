@@ -172,6 +172,20 @@ class PropelDevCompanionPluginTest {
   }
 
   @Test
+  fun `the CLI hears whose data it keeps`() {
+    metadata.publish(version = 1)
+    val directory =
+        File(plugin.dataFolder.absoluteFile.parentFile.parentFile, ".propel-dev/waiting")
+    directory.mkdirs()
+    File(directory, "plugins.json").writeText("""[{"name":"Trains","jar":"Trains.jar"}]""")
+
+    server.pluginManager.callEvent(ServerLoadEvent(ServerLoadEvent.LoadType.STARTUP))
+
+    assertTrue(handshake("secret")!!.contains("\"dependencies\":[\"Trains\"]"))
+    directory.deleteRecursively()
+  }
+
+  @Test
   fun `warmup-world runs the warmup and prints the line the recipe waits for`() {
     val console = server.consoleSender
     assertTrue(server.dispatchCommand(console, "propeldev warmup-world"))

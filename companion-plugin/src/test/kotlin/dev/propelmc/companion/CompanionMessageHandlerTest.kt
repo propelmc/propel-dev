@@ -12,6 +12,7 @@ import dev.propelmc.companion.host.ReflectionProbe
 import dev.propelmc.companion.host.UnsupportedPaperVersionException
 import dev.propelmc.companion.testing.FakeServerWithSpm
 import dev.propelmc.companion.testing.WorldsServerMock
+import dev.propelmc.companion.testing.noDependencies
 import java.io.File
 import java.util.logging.Logger
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
@@ -718,7 +719,14 @@ class CompanionMessageHandlerTest {
       server: Server,
       cl: ClassLoader,
       probe: ReflectionProbe,
-  ) : InnerPluginHost(server, cl, probe, Logger.getLogger("RecordingHost")) {
+  ) :
+      InnerPluginHost(
+          server,
+          cl,
+          probe,
+          Logger.getLogger("RecordingHost"),
+          noDependencies(server),
+      ) {
     var dispatches: Int = 0
     var lastRequest: HostLoadRequest? = null
     var nextResult: HostLoadResult = HostLoadResult.Ok("Sample", 5)

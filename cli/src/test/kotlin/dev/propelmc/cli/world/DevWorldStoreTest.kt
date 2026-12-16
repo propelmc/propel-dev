@@ -210,6 +210,62 @@ class DevWorldStoreTest {
     assertEquals(mapOf("dev-world/@plugins/Shop/cache" to "a file"), tree())
   }
 
+  // ── The plugins it builds on ────────────────────────────────────────
+
+  private val withVault = SyncScope("dev", "Shop", listOf("Vault"))
+
+  @Test
+  fun `the data of the plugins it builds on is kept beside its own`() {
+    aState()
+    val files = mapOf("plugins/Vault/money.yml" to "rich")
+
+    store().apply(withVault, bundle(files).inputStream())
+
+    assertEquals("rich", tree()["dev-world/@plugins/Vault/money.yml"])
+    assertTrue("plugins/Vault/money.yml" in store().files(withVault))
+    assertFalse("plugins/Vault/money.yml" in store().files(scope), "nobody asked for it")
+    assertEquals(setOf("Shop", "Vault"), store().pluginsWithData())
+  }
+
+  @Test
+  fun `only the plugins that are named lose their data`() {
+    aState()
+    write("dev-world/@plugins/Vault/money.yml", "rich")
+    write("dev-world/@plugins/Perms/groups.yml", "admin")
+    val before = tree()
+
+    assertEquals(setOf("Vault"), store().forget(listOf("Vault", "Never")))
+
+    assertEquals(before - "dev-world/@plugins/Vault/money.yml", tree())
+    assertEquals(setOf("Perms", "Shop"), store().pluginsWithData())
+    assertEquals(emptySet<String>(), store().forget(listOf("Vault")))
+  }
+
+  @Test
+  fun `a project without state has no plugin's data to lose`() {
+    assertEquals(emptySet<String>(), store().pluginsWithData())
+    assertEquals(emptySet<String>(), store().forget(listOf("Vault")))
+    assertTrue(tree().isEmpty())
+  }
+
+  @Test
+  fun `a complete delta with their data is finished as well`() {
+    write("dev-world/@plugins/Vault/old.yml", "x")
+    write("dev-world/@incoming/files/plugins/Vault/money.yml", "rich")
+    val commit =
+        mapOf(
+            "world" to "dev",
+            "plugin" to "Shop",
+            "dependencies" to listOf("Vault"),
+            "deleted" to listOf("plugins/Vault/old.yml"),
+        )
+    write("dev-world/@incoming/COMMIT", Gson().toJson(commit))
+
+    store()
+
+    assertEquals(mapOf("dev-world/@plugins/Vault/money.yml" to "rich"), tree())
+  }
+
   // ── Refusals ────────────────────────────────────────────────────────
 
   @Test

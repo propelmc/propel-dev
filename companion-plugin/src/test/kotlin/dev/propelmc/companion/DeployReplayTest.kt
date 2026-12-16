@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /**
- * Replays what a real CLI sent in a deploy to Paper 26.3 at protocol 7,
+ * Replays what a real CLI sent in a deploy to Paper 26.3 at protocol 8,
  * `fixtures/protocol-log-deploy.ndjson`, into a live [CompanionSocketServer]. Only its token was
  * replaced. A log has no payloads, so zeros of the same length stand in for them. The CLI module's
  * twin replays the other direction.
@@ -77,11 +77,12 @@ class DeployReplayTest {
     assertEquals(listOf("push", "refresh", "load", "complete", "pull", "pull"), order.toList())
     val (push, size) = pushes.single()
     assertEquals("world" to "LiveTest", push.worldName to push.pluginName)
-    assertEquals(999, size)
+    assertEquals(1_240, size)
     assertEquals(mapOf("level-type" to "minecraft:flat"), refreshes.single().generation)
     assertEquals("/srv/server/.propel-dev/build/plugin.jar", loads.single().jarPath)
     assertEquals(setOf("ops.json"), pulls[0].manifest.keys)
-    assertEquals(18, pulls[1].manifest.size)
+    assertEquals(35, pulls[1].manifest.size)
+    assertTrue("plugins/LiveLibrary/config.yml" in pulls[1].manifest)
     val region = pulls[1].manifest.getValue("world/region/r.0.0.mca")
     assertTrue(region.size > 0 && region.crc32 > 0)
   }

@@ -241,6 +241,40 @@ class RecipeSynthesizerTest {
     assertEquals("seeded", kept.snapshot.warmup.first().expect)
   }
 
+  // ── The plugins it builds on ────────────────────────────────────────
+
+  private val waits = "-Dpropel-dev.dependencies-wait=true"
+  private val withDependency = metadata.copy(softdepend = listOf("LuckPerms"))
+
+  @Test
+  fun `the plugins it builds on wait, and so nobody waits for what they say`() {
+    val recipe =
+        full.copy(
+            plugins = listOf(luckperms),
+            snapshot =
+                SnapshotSpec(
+                    ready = "log:LuckPerms enabled",
+                    warmup = listOf(Warmup("lp sync", expect = "synced")),
+                ),
+        )
+
+    val synthesized = synthesize(recipe, metadata = withDependency).recipe
+
+    assertTrue(waits in synthesized.java.args, synthesized.java.args.toString())
+    assertTrue("-Da=b" in synthesized.java.args, "the project's own stay")
+    assertTrue(luckperms in synthesized.plugins, "they are in the bake")
+    assertNull(synthesized.snapshot.ready)
+    assertEquals(Warmup("lp sync", expect = null), synthesized.snapshot.warmup.first())
+  }
+
+  @Test
+  fun `where nobody waits, the server is not told to`() {
+    assertFalse(waits in synthesize(full).recipe.java.args, "it builds on none")
+    val natively = synthesize(full, native, metadata = withDependency).recipe
+    assertFalse(waits in natively.java.args, "they start with the server")
+    assertEquals(full.snapshot, natively.snapshot)
+  }
+
   @Test
   fun `a recipe that uses the companion port is refused with the reason`() {
     val recipe = PropelToml(paper, network = NetworkSpec(ports = listOf(7173)))

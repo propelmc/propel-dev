@@ -239,6 +239,18 @@ class CompanionClientTest {
   }
 
   @Test
+  fun `the plugins that the welcome names are known once connected`() {
+    FakeCompanionSocket(dependencies = listOf("Vault")).use { companion ->
+      companion.start()
+      CompanionClient({ companion.endpoint }).use { client ->
+        assertEquals(emptyList<String>(), client.dependencies)
+        connectOrFail(client)
+        assertEquals(listOf("Vault"), client.dependencies)
+      }
+    }
+  }
+
+  @Test
   fun `a welcome without a capability leaves the client at NONE`() {
     FakeCompanionSocket(capability = null).use { companion ->
       companion.start()

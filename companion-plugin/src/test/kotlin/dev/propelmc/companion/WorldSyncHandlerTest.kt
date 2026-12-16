@@ -1,5 +1,6 @@
 package dev.propelmc.companion
 
+import dev.propelmc.companion.host.Dependencies
 import dev.propelmc.companion.sync.BundleReader
 import dev.propelmc.companion.sync.BundleWriter
 import dev.propelmc.companion.sync.FileStamp
@@ -41,6 +42,7 @@ class WorldSyncHandlerTest {
   private lateinit var server: WorldsServerMock
   private lateinit var others: OtherDimensions
   private lateinit var sync: WorldSyncHandler
+  private lateinit var dependencies: Dependencies
   private val ipc = RecordingIpc()
   private val alice = UUID(1, 1)
   private val level
@@ -87,6 +89,13 @@ class WorldSyncHandlerTest {
     server.playerList.addOfflinePlayer(OfflinePlayerMock(alice, "Alice"))
     others = OtherDimensions(server)
     val now = { task: () -> Unit -> task() }
+    dependencies =
+        Dependencies(
+            server,
+            Logger.getLogger("sync").apply { useParentHandlers = false },
+            file(".propel-dev/waiting"),
+            wait = false,
+        )
     sync =
         WorldSyncHandler(
             server,
@@ -95,7 +104,23 @@ class WorldSyncHandlerTest {
             ipc,
             WorldSyncHandler.Threads(main = now, background = now),
             others,
+            dependencies,
         )
+  }
+
+  /** As a server restored from a snapshot has them: [names] are set aside and not started. */
+  private fun dependenciesWait(vararg names: String) {
+    val list = names.joinToString(",", "[", "]") { """{"name":"$it","jar":"$it.jar"}""" }
+    write(".propel-dev/waiting/plugins.json", list)
+    dependencies.serverStarted(MockBukkit.createMockPlugin("Companion"))
+  }
+
+  /** As in native mode, where [plugins] run from the start. */
+  private fun dependenciesRun(vararg plugins: JavaPlugin) {
+    val names = plugins.map { it.name }
+    val yml = "name: Companion\nmain: x\nversion: 1\nsoftdepend: $names\n"
+    val description = PluginDescriptionFile(yml.reader())
+    dependencies.serverStarted(MockBukkit.loadWith(Busy::class.java, description))
   }
 
   @AfterEach fun tearDown() = MockBukkit.unmock()
@@ -656,6 +681,77 @@ class WorldSyncHandlerTest {
     pullLevel()
 
     assertEquals("never imported", ipc.files["world/DIM-1/region/r.0.0.mca"])
+  }
+
+  // ── The plugins it builds on ────────────────────────────────────────
+
+  @Test
+  fun `their data goes in while they wait, each by itself`() {
+    dependenciesWait("Trains", "Economy")
+    write("plugins/Trains/old.yml", "from the first start")
+    write("plugins/Economy/old.yml", "from the first start")
+
+    val report = push("plugins/MyPlugin/a.yml" to "a", "plugins/Trains/trains.yml" to "t")
+
+    assertEquals(HostTransferStatus.OK, report.status, report.message)
+    assertEquals("t", file("plugins/Trains/trains.yml").readText())
+    assertFalse(file("plugins/Trains/old.yml").exists())
+    assertTrue(file("plugins/Economy/old.yml").exists(), "there was nothing for this one")
+  }
+
+  @Test
+  fun `one that is not among them gets no files, and neither does one that runs`() {
+    dependenciesWait("Trains")
+    assertTrue(push("plugins/Chat/a.yml" to "a").message!!.contains("no place for"))
+    assertTrue(push("plugins/Trains" to "a").message!!.contains("no place for"))
+
+    dependencies.start()
+    write("plugins/Trains/a.yml", "its own")
+    val late = push("plugins/Trains/a.yml" to "a", "plugins/MyPlugin/a.yml" to "a")
+
+    assertTrue(late.message!!.startsWith("'Trains' runs already"), late.message)
+    assertEquals("its own", file("plugins/Trains/a.yml").readText())
+    assertFalse(file("plugins/MyPlugin").exists(), "a refusal has changed nothing")
+  }
+
+  @Test
+  fun `their data comes back once they have stopped, in the opposite order`() {
+    val order = mutableListOf<String>()
+    fun busy(name: String) =
+        MockBukkit.loadWith(Busy::class.java, PluginDescriptionFile(name, "1", "x")).apply {
+          onDisabled = {
+            order += name
+            write("plugins/$name/data.yml", "saved by $name")
+          }
+        }
+    val economy = busy("Economy")
+    val trains = busy("Trains")
+    busy("MyPlugin")
+    dependenciesRun(economy, trains)
+
+    pull("plugins/Economy/kept.yml" to "x")
+
+    assertEquals(listOf("MyPlugin", "Trains", "Economy"), order)
+    assertEquals(
+        listOf("MyPlugin", "Trains").associate { "plugins/$it/data.yml" to "saved by $it" },
+        ipc.files.filterKeys { it.startsWith("plugins/") },
+        "this server was never given what is kept for Economy, so its own does not replace that",
+    )
+    assertEquals(emptyList<String>(), ipc.deleted)
+  }
+
+  @Test
+  fun `what one left that did not start does not replace what is kept`() {
+    dependenciesWait("Trains")
+    push("plugins/Trains/a.yml" to "a", "plugins/MyPlugin/a.yml" to "a")
+    dependencies.start()
+    write("plugins/Trains/a.yml", "broken")
+    file("plugins/MyPlugin/a.yml").delete()
+
+    pull("plugins/Trains/a.yml" to "a", "plugins/MyPlugin/a.yml" to "a")
+
+    assertFalse(ipc.files.keys.any { it.startsWith("plugins/Trains") }, "${ipc.files.keys}")
+    assertEquals(listOf("plugins/MyPlugin/a.yml"), ipc.deleted)
   }
 
   // ── The plugin ──────────────────────────────────────────────────────

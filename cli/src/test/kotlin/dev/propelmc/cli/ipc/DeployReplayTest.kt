@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /**
- * Replays what a real companion answered in a deploy to Paper 26.3 at protocol 7,
+ * Replays what a real companion answered in a deploy to Paper 26.3 at protocol 8,
  * `fixtures/protocol-log-deploy.ndjson`. Only its token was replaced. A log has no payloads, so
  * zeros of the same length stand in for them. The companion's twin replays the other direction.
  */
@@ -47,15 +47,16 @@ class DeployReplayTest {
     val welcome = assertInstanceOf(CompanionEvent.Welcome::class.java, events.first())
     assertEquals(CompanionWire.PROTOCOL_VERSION, welcome.protocolVersion)
     assertTrue(welcome.serverReady)
+    assertEquals(listOf("LiveLibrary"), welcome.dependencies)
     val pushed = events.filterIsInstance<CompanionEvent.PushReport>().single().report
     assertEquals(TransferStatus.OK, pushed.status)
-    assertEquals(2 to 1_067L, pushed.files to pushed.bytes)
+    assertEquals(2 to 1_162L, pushed.files to pushed.bytes)
     val world = events.filterIsInstance<CompanionEvent.WorldOpReport>().single().report
     assertEquals(WorldOp.REFRESH to WorldOpStatus.OK, world.op to world.status)
     val load = events.filterIsInstance<CompanionEvent.Report>().single().report
     assertEquals(LoadStatus.OK, load.status)
     val deltas = events.filterIsInstance<CompanionEvent.Delta>().map { it.header }
-    assertEquals(listOf(18, 0), deltas.map { it.changed })
-    assertEquals(listOf(172_801, 21), bundles.values.toList())
+    assertEquals(listOf(35, 5), deltas.map { it.changed })
+    assertEquals(listOf(385_243, 663), bundles.values.toList())
   }
 }

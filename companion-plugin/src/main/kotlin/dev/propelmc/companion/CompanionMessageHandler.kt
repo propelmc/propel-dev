@@ -393,6 +393,7 @@ class CompanionMessageHandler(
                 durationMs = result.durationMs,
                 pluginName = request.pluginName,
                 message = result.message,
+                failedDependency = result.failedDependency,
             )
       }
 

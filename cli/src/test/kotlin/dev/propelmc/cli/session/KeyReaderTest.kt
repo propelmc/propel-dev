@@ -30,7 +30,10 @@ class KeyReaderTest {
 
   @Test
   fun `a letter and Enter is a key, in either case`() {
-    assertEquals(listOf(Key.SWAP, Key.RESET_WORLD, Key.SWAP), keysOf("s\nr\r S \n"))
+    assertEquals(
+        listOf(Key.SWAP, Key.RESET_WORLD, Key.RESET_DEPENDENCIES, Key.SWAP),
+        keysOf("s\nr\rd\n S \n"),
+    )
   }
 
   @Test

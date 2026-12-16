@@ -47,13 +47,13 @@ internal class Deployer(
   }
 
   private fun push(build: BuildFiles): Failure? {
-    val data = "${SyncPaths.PLUGINS}/$plugin/"
+    val scope = state.scopeWith(companion.dependencies)
     val declared =
         plan.recipe.files
             .mapNotNull { file -> RecipePaths.normalize(file.dest)?.let { it to file.src } }
-            .filter { (dest) -> dest.startsWith(data) }
+            .filter { (dest) -> scope.plugins.any { dest.startsWith("${SyncPaths.PLUGINS}/$it/") } }
             .associate { (dest, src) -> dest to File(projectDir, src).toPath() }
-    return when (val result = sync.push(state.scope, build.files(), declared)) {
+    return when (val result = sync.push(scope, build.files(), declared)) {
       is TransferResult.Ok -> null
       is TransferResult.Failed -> Failure("The server did not take the files: ${result.message}")
       TransferResult.TimedOut -> Failure("Sending the world and the plugin took too long")
@@ -87,7 +87,11 @@ internal class Deployer(
           LoadWaitResult.TimedOut -> "$plugin did not load in time"
           LoadWaitResult.ServerExited -> "$plugin stopped the server as it loaded"
         }
-    return Failure(problem, loadFailureHint(result))
+    val failed = (result as? LoadWaitResult.Failed)?.report?.failedDependency
+    val hint = failed?.let {
+      "If its data is the reason, ${Key.RESET_DEPENDENCIES.howTo} starts it over"
+    }
+    return Failure(problem, hint ?: loadFailureHint(result))
   }
 
   private companion object {

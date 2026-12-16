@@ -1,5 +1,6 @@
 package dev.propelmc.companion
 
+import dev.propelmc.companion.host.Dependencies
 import dev.propelmc.companion.host.InnerPluginHost
 import dev.propelmc.companion.host.ReflectionProbe
 import java.io.File
@@ -21,6 +22,9 @@ open class PropelDevCompanionPlugin : JavaPlugin() {
   private var messageHandler: CompanionMessageHandler? = null
   private var socketServer: CompanionSocketServer? = null
   private var worldSync: WorldSyncHandler? = null
+  private val dependencies by lazy {
+    Dependencies(server, logger, File(serverRoot(), ".propel-dev/${Dependencies.DIRECTORY}"))
+  }
 
   override fun onEnable() {
     val loginLatch = DeployLoginLatch(refresh = { metadata?.refresh() })
@@ -33,7 +37,13 @@ open class PropelDevCompanionPlugin : JavaPlugin() {
         CompanionMessageHandler(
             this,
             hostProvider = {
-              InnerPluginHost(server, javaClass.classLoader, ReflectionProbe.probe(server), logger)
+              InnerPluginHost(
+                  server,
+                  javaClass.classLoader,
+                  ReflectionProbe.probe(server),
+                  logger,
+                  dependencies,
+              )
             },
             ipc = socket,
             loginLatch = loginLatch,
@@ -49,6 +59,7 @@ open class PropelDevCompanionPlugin : JavaPlugin() {
             ipc = socket,
             WorldSyncHandler.Threads(main = ::runOnMainThread, background = ::runInBackground),
             otherDimensions,
+            dependencies,
         )
 
     server.pluginManager.registerEvents(ErrorCatcher(this), this)
@@ -64,6 +75,7 @@ open class PropelDevCompanionPlugin : JavaPlugin() {
         object : Listener {
           @EventHandler
           fun onServerLoad(@Suppress("UNUSED_PARAMETER") event: ServerLoadEvent) {
+            dependencies.serverStarted(this@PropelDevCompanionPlugin)
             socket.markServerReady()
           }
         },
@@ -109,6 +121,7 @@ open class PropelDevCompanionPlugin : JavaPlugin() {
     } finally {
       socketServer?.close()
       socketServer = null
+      dependencies.setAside(this)
     }
   }
 
@@ -120,6 +133,7 @@ open class PropelDevCompanionPlugin : JavaPlugin() {
       CompanionSocketServer(
           logger,
           tokenProvider = { metadata.refresh().devToken },
+          dependencies = { dependencies.names },
           messages =
               CompanionMessages(
                   onStatus = onMainThread(CompanionMessageHandler::handleStatus),

@@ -4,6 +4,7 @@ package dev.propelmc.companion.host
 
 import dev.propelmc.companion.testing.FakeServerWithSpm
 import dev.propelmc.companion.testing.MinimalEnableManager
+import dev.propelmc.companion.testing.noDependencies
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.jar.JarEntry
@@ -42,6 +43,8 @@ class InnerPluginHostFullLoadTest {
   private lateinit var paperManager: MinimalEnableManager
   private lateinit var fakeServer: Server
   private lateinit var host: InnerPluginHost
+  private val waiting
+    get() = File(tempDir, "waiting")
 
   @BeforeEach
   fun setUp() {
@@ -51,12 +54,19 @@ class InnerPluginHostFullLoadTest {
 
     fakeServer = FakeServerWithSpm(server, spm)
     val probe = ReflectionProbe.probe(fakeServer)
+    val dependencies =
+        Dependencies(fakeServer, Logger.getLogger("dependencies"), waiting, wait = true)
+    File(waiting, "plugins.json")
+        .apply { parentFile.mkdirs() }
+        .writeText("""[{"name":"Trains","jar":"Trains.jar"}]""")
+    dependencies.serverStarted(MockBukkit.createMockPlugin("Companion"))
     host =
         InnerPluginHost(
             fakeServer,
             javaClass.classLoader,
             probe,
             Logger.getLogger("InnerPluginHostFullLoadTest"),
+            dependencies,
         )
     TestInnerPluginCounters.reset()
   }
@@ -270,6 +280,25 @@ class InnerPluginHostFullLoadTest {
     assertNull(host.current())
   }
 
+  // ── What it builds on ───────────────────────────────────────────────
+
+  @Test
+  fun `without a plugin it depends on that waited and failed, it does not run`() {
+    val result = host.handleRequest(makeLoadRequest("Needy", extraYml = "depend: [Trains]\n"))
+
+    val failure = result as HostLoadResult.Failed
+    assertEquals("Trains", failure.failedDependency)
+    assertTrue(failure.message.startsWith("'Trains', which it depends on, did not start"))
+    assertEquals(0, TestInnerPluginCounters.enableCount.get())
+  }
+
+  @Test
+  fun `one that it only uses may fail`() {
+    val result = host.handleRequest(makeLoadRequest("Easy", extraYml = "softdepend: [Trains]\n"))
+
+    assertTrue(result is HostLoadResult.Ok, "$result")
+  }
+
   // ── Brigadier lifecycle-command orchestration ───────────────────────
 
   private inner class FireRecordingHost :
@@ -278,6 +307,7 @@ class InnerPluginHostFullLoadTest {
           javaClass.classLoader,
           ReflectionProbe.probe(fakeServer),
           Logger.getLogger("FireRecordingHost"),
+          noDependencies(fakeServer),
       ) {
     /** How many onEnables had run at each fire. */
     val fires = mutableListOf<Int>()

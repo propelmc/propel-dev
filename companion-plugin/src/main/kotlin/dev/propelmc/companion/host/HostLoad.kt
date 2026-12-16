@@ -35,6 +35,8 @@ data class HostLoadReport(
     val durationMs: Long,
     val pluginName: String,
     val message: String? = null,
+    /** The plugin it builds on that is the reason, as that one did not start. */
+    val failedDependency: String? = null,
 )
 
 /** What [InnerPluginHost.handleRequest] came to. */
@@ -43,5 +45,9 @@ sealed class HostLoadResult {
 
   data class Ok(val pluginName: String, override val durationMs: Long) : HostLoadResult()
 
-  data class Failed(val message: String, override val durationMs: Long) : HostLoadResult()
+  data class Failed(
+      val message: String,
+      override val durationMs: Long,
+      val failedDependency: String? = null,
+  ) : HostLoadResult()
 }

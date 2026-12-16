@@ -5,8 +5,9 @@ import dev.propelmc.cli.sync.FileStamp
 
 /**
  * Announces files for the server (`pushFiles`): the dev world [worldName], its players, the data of
- * [pluginName], the operators and the plugin's build. A bundle follows as `chunk`s. Every root that
- * the bundle has files for replaces the server's; the others are left alone.
+ * [pluginName] and of the plugins it builds on, the operators and the plugin's build. A bundle
+ * follows as `chunk`s. Every root that the bundle has files for replaces the server's; the others
+ * are left alone.
  *
  * This comes before the [WorldRefreshRequest] and the [LoadRequest] that use the files, and the
  * world's are refused once the world is loaded. Mirror of the companion's `HostPushFilesRequest`.

@@ -16,6 +16,7 @@ import dev.propelmc.cli.sync.StateSync
 import dev.propelmc.cli.world.AppliedDelta
 import dev.propelmc.cli.world.DevWorldStore
 import dev.propelmc.cli.world.SyncScope
+import dev.propelmc.companion.host.Dependencies
 import dev.propelmc.companion.host.InnerPluginHost
 import dev.propelmc.companion.host.ReflectionProbe
 import dev.propelmc.companion.host.TestInnerPlugin
@@ -103,6 +104,8 @@ class StateTransferLoopbackTest {
       val spm = SimplePluginManager(server, SimpleCommandMap(server, mutableMapOf()))
       MinimalEnableManager.plantIn(spm, server.pluginManager)
       val paper = FakeServerWithSpm(server, spm)
+      val dependencies = Dependencies(paper, logger, File(root, ".propel-dev/waiting"), wait = true)
+      dependencies.serverStarted(MockBukkit.createMockPlugin("Companion"))
       lateinit var handler: CompanionMessageHandler
       lateinit var files: WorldSyncHandler
       val socket =
@@ -116,12 +119,19 @@ class StateTransferLoopbackTest {
                   onPullDelta = { main.execute { files.handlePull(it) } },
               ),
               port = freePort(),
+              dependencies = { dependencies.names },
           )
       handler =
           CompanionMessageHandler(
               MockBukkit.createMockPlugin("PropelDev"),
               {
-                InnerPluginHost(paper, javaClass.classLoader, ReflectionProbe.probe(paper), logger)
+                InnerPluginHost(
+                    paper,
+                    javaClass.classLoader,
+                    ReflectionProbe.probe(paper),
+                    logger,
+                    dependencies,
+                )
               },
               socket,
               root,
@@ -131,7 +141,16 @@ class StateTransferLoopbackTest {
               main = { task -> main.execute(task) },
               background = { task -> background.execute(task) },
           )
-      files = WorldSyncHandler(server, root, logger, socket, threads, OtherDimensions(server))
+      files =
+          WorldSyncHandler(
+              server,
+              root,
+              logger,
+              socket,
+              threads,
+              OtherDimensions(server),
+              dependencies,
+          )
       return socket
     }
 
@@ -247,6 +266,28 @@ class StateTransferLoopbackTest {
 
     assertEquals(AppliedDelta(0, 0, 0), ok(sync.pull(scope)).changes)
     assertEquals(before, store.manifest(scope))
+  }
+
+  @Test
+  fun `the plugins it builds on get their data, and a name that leads elsewhere is none`() {
+    session.close()
+    File(root, ".propel-dev/waiting/plugins.json")
+        .apply { parentFile.mkdirs() }
+        .writeText("""[{"name":"Trains"},{"name":"../up"},{"name":"a/b"}]""")
+    session = Session()
+    assertEquals(listOf("Trains"), client.dependencies)
+    aProject()
+    local("dev-world/@plugins/Trains/trains.yml", "t")
+    local("dev-world/@plugins/Chat/chat.yml", "c")
+
+    val all = scope.copy(dependencies = client.dependencies)
+    ok(sync.push(all))
+
+    assertEquals("t", remote("plugins/Trains/trains.yml").readText())
+    assertFalse(remote("plugins/Chat").exists())
+    remote("plugins/Trains/trains.yml").writeText("it never started")
+    assertEquals(0, ok(sync.pull(all)).changes.deleted)
+    assertEquals("t", File(state, "dev-world/@plugins/Trains/trains.yml").readText())
   }
 
   // ── The build ───────────────────────────────────────────────────────

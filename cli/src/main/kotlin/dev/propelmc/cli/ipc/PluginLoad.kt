@@ -46,6 +46,8 @@ internal data class LoadReport(
     val durationMs: Long = 0,
     val pluginName: String = "",
     val message: String? = null,
+    /** The plugin it builds on that is the reason, as that one did not start. */
+    val failedDependency: String? = null,
 )
 
 /** Outcome of waiting for a [LoadReport]. */

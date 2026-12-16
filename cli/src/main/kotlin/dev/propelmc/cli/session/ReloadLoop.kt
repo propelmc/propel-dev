@@ -54,7 +54,13 @@ internal class ReloadLoop(
     private val limits: SessionLimits,
 ) {
   private val planner = Planner(ui, options.mode, recipe, build)
-  private val states = StateKeeper(ui, host, limits, startsOver = options.freshWorld)
+  private val states =
+      StateKeeper(
+          ui,
+          host,
+          limits,
+          startOver = if (options.freshWorld) StartOver.EVERYTHING else StartOver.NOTHING,
+      )
 
   /** A snapshot that a server has started from, and what it was made for. */
   private class Base(val plan: Plan, val snapshot: BaseSnapshot)
@@ -97,19 +103,23 @@ internal class ReloadLoop(
     update(current, next, began)
   }
 
-  /** Throws the dev world away, and has a fresh server begin with a new one. */
-  fun resetWorld(changes: Changes): PhaseEnd = round { began ->
+  /** The plugins whose data is kept with the project's own, as the server has told, or none yet. */
+  val dependencies: List<String>
+    get() = states.dependencies.orEmpty()
+
+  /** Throws [what] of the state away, and has a fresh server begin without it. */
+  fun startOver(what: StartOver, changes: Changes): PhaseEnd = round { began ->
     take(changes)
     val current = liveServer()
     // Without a server, whichever comes next is the one that was meant.
-    if (current == null) states.startsOver = true
+    if (current == null) states.startOver = what
     val compiled = compile(current, began) ?: return@round PhaseEnd.Waiting
-    states.startsOver = true
+    states.startOver = what
     try {
       update(current, planner.plan(compiled), began)
     } finally {
-      // It did not come to it, so the world stays until somebody asks again.
-      if (current != null && server === current) states.startsOver = false
+      // It did not come to it, so everything stays until somebody asks again.
+      if (current != null && server === current) states.startOver = StartOver.NOTHING
     }
   }
 
@@ -362,6 +372,7 @@ internal class ReloadLoop(
     val plugin = plan.metadata.pluginName
     val companion =
         checkNotNull(fresh.companion) { "only a server with a companion is deployed to" }
+    states.dependencies = companion.dependencies - plugin
     val failure =
         ui.spin("Loading $plugin...") {
           Deployer(options.projectDir, companion, plan, limits).deploy()

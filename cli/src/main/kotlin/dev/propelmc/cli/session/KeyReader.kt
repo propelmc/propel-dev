@@ -6,6 +6,7 @@ import org.jline.utils.NonBlockingReader
 /** What a key does in a running session. */
 internal enum class Key(val letter: Char) {
   SWAP('s'),
+  RESET_DEPENDENCIES('d'),
   RESET_WORLD('r');
 
   /** What to press, for the user. */

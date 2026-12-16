@@ -15,14 +15,16 @@ propel dev clean       # delete the dev world
 
 `propel dev` builds the plugin, starts a server with it and watches the project. A change inside
 method bodies is patched into the running server. Any other change gets a fresh server, with the world,
-the players and the plugin's data as they were; whoever is online is handed over and stays connected.
+the players and the plugin's data as they were, and the data of the plugins it depends on; whoever is
+online is handed over and stays connected.
 Only a server of another kind, as after a change to `propel.toml`, has to be joined again.
 
-| Key           |                                      |
-|---------------|--------------------------------------|
-| `s` + Enter   | take a fresh server now              |
-| `r` + Enter   | start the dev world over             |
-| Ctrl-C        | save the world and stop the server   |
+| Key         |                                       |
+|-------------|---------------------------------------|
+| `s` + Enter | take a fresh server now               |
+| `d` + Enter | start the other plugins' data over    |
+| `r` + Enter | start the dev world and all data over |
+| Ctrl-C      | save the world and stop the server    |
 
 | Option            |                                                                          |
 |-------------------|--------------------------------------------------------------------------|
@@ -36,6 +38,13 @@ Scoreboards, command storage and maps start over with every fresh server, except
 dev world is loaded under its own name there, after an empty default world: a plugin that takes
 `getWorlds()[0]` for the one that players are in needs `--mode native`. Folia and Fabric only run
 natively, and there the world starts over with every change.
+
+The plugins in your plugin's `depend` and `softdepend` start with it, in every fresh server, and what
+they keep in `plugins/<name>` comes along. Their own start is part of every reload that is not a patch.
+When one of them is stuck with bad data, `d` + Enter gives it new data and keeps your world. A file that
+`propel.toml` copies there always wins over what the last server left. Two kinds start with the server
+instead, without the data of the last one, except in native mode: plugins with `load: STARTUP` and those
+with a `paper-plugin.yml`.
 
 The world is kept in `.propel/`, which belongs in `.gitignore`. Without a `propel.toml` the session asks
 once about the Minecraft EULA; `propel dev init` writes a recipe instead. `propel dev clean` deletes the

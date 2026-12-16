@@ -17,7 +17,8 @@ import java.nio.file.Path
 
 /**
  * Carries the project's persistent state into a fresh server and back out of one that is about to
- * go: the dev world, its players, the plugin's data and the operators.
+ * go: the dev world, its players, the data of the plugin and of those it builds on, and the
+ * operators.
  *
  * In a new server the order is [push], the world refresh, the load, and only then is the deploy
  * complete. Before a server goes, [pull].
@@ -34,16 +35,21 @@ internal class StateSync(
    * Sends the state of [scope] and the files of the plugin's [build], by the name each gets in
    * [guestBuildPath].
    *
-   * [declared] files, by logical path, take the place of the state's: what the recipe copies into
-   * the plugin's data is the project's to say, not the last server's.
+   * [declared] files, by logical path, take the place of the state's: what the recipe copies into a
+   * plugin's data is the project's to say, not the last server's. Where the state has nothing, the
+   * server has them already, beside what the plugin made there itself.
    */
   fun push(
       scope: SyncScope,
       build: Map<String, Path> = emptyMap(),
       declared: Map<String, Path> = emptyMap(),
   ): TransferResult<FilesPushed> {
+    val kept = store.files(scope)
+    val roots = kept.keys.mapTo(mutableSetOf(), SyncPaths::rootOf)
     val files =
-        store.files(scope) + declared + build.mapKeys { (name, _) -> "${SyncPaths.BUILD}/$name" }
+        kept +
+            declared.filterKeys { SyncPaths.rootOf(it) in roots } +
+            build.mapKeys { (name, _) -> "${SyncPaths.BUILD}/$name" }
     val request = PushFilesRequest(newRequestId(), scope.world, scope.plugin)
     return companion.pushFiles(request, timeoutMs) { out ->
       val bundle = BundleWriter(out)

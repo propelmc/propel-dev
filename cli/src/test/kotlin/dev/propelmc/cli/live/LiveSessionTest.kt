@@ -4,6 +4,7 @@ import com.google.gson.JsonObject
 import dev.propelmc.cli.config.DevWorld
 import dev.propelmc.cli.config.JavaSpec
 import dev.propelmc.cli.config.ModeSelection
+import dev.propelmc.cli.config.PluginSource
 import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.RecipeSynthesizer
 import dev.propelmc.cli.config.ReloadMode
@@ -61,7 +62,7 @@ class LiveSessionTest {
   @TempDir lateinit var project: Path
   private val output = File(System.getProperty("propel.live.output"))
   private val log = CopyOnWriteArrayList<String>()
-  private val scope = SyncScope(LivePlugin.WORLD, LivePlugin.NAME)
+  private val scope = SyncScope(LivePlugin.WORLD, LivePlugin.NAME, listOf(LivePlugin.LIBRARY))
   private val operator = UUID(26, 3)
 
   private val recipe =
@@ -73,6 +74,7 @@ class LiveSessionTest {
                   eula = true,
                   properties = mapOf("level-type" to "minecraft:flat", "online-mode" to false),
               ),
+          plugins = listOf(PluginSource.Path("libs/library.jar")),
           // Small, so that it fits beside whatever else runs.
           vm = VmSpec(memoryMib = 1280),
           java = JavaSpec(heap = "640M"),
@@ -82,10 +84,11 @@ class LiveSessionTest {
       ProjectMetadata(
           jarPath = "build/libs/live.jar",
           paperApiVersion = "1.21",
-          mainClass = "dev.propelmc.live.LiveTest",
+          mainClass = LivePlugin.mainClassOf(LivePlugin.NAME),
           pluginName = LivePlugin.NAME,
           projectDir = ".",
           version = "1.0",
+          depend = listOf(LivePlugin.LIBRARY),
       )
 
   private fun <T> timed(step: String, work: () -> T): T {
@@ -131,6 +134,7 @@ class LiveSessionTest {
   }
 
   private fun prepare(propel: PropelClient): BaseSnapshot {
+    LivePlugin.writeLibrary(project.resolve("libs/library.jar"))
     val preparer = BaseSnapshotPreparer(project, propel)
     val mode = ModeSelection(ReloadMode.DYNAMIC, null, instant = true)
     val base =
@@ -175,12 +179,13 @@ class LiveSessionTest {
     assertSame(SeedWorldTracker.State.NEW, SeedWorldTracker(project).prepare(devWorld))
 
     deploy(server, token) { sync ->
+      awaitLog("${LivePlugin.LIBRARY_KNEW}yes") // From the bake, where it ran once.
       awaitLog("${LivePlugin.FOUND}AIR")
       val pulled = timed("pull the new world") { ok(sync.pull(scope)) }
       println("  ${pulled.changes}")
       assertEquals(emptyList<String>(), pulled.skipped)
       val files = DevWorldStore(state).files(scope).keys
-      assertTrue("plugins/${LivePlugin.NAME}/config.yml" in files, "$files")
+      for (plugin in scope.plugins) assertTrue("plugins/$plugin/config.yml" in files, "$files")
       assertTrue(files.any { it.startsWith("world/region/") }, "$files")
       assertTrue(files.any { it.startsWith("nether/") && it.endsWith(".mca") }, "$files")
       assertTrue(files.none { it.startsWith("the_end/") }, "nobody has been there")
@@ -197,8 +202,12 @@ class LiveSessionTest {
     // What region files are to a compressor: nothing to gain.
     val large = state.resolve("dev-world/@plugins/${LivePlugin.NAME}/large.bin")
     Files.write(large, Random(1).nextBytes(LARGE))
+    // No server has said this, so whoever knows it has read it from here.
+    val library = state.resolve("dev-world/@plugins/${LivePlugin.LIBRARY}/config.yml")
+    Files.writeString(library, "enabled: kept\n")
 
     deploy(server, token) { sync ->
+      awaitLog("${LivePlugin.LIBRARY_KNEW}kept")
       awaitLog("${LivePlugin.FOUND}GOLD_BLOCK")
       awaitLog("${LivePlugin.FOUND_IN_NETHER}GOLD_BLOCK")
       val pulled = timed("pull, with ${LARGE shr 20} MB unchanged") { ok(sync.pull(scope)) }
@@ -222,6 +231,7 @@ class LiveSessionTest {
       assertSame(CompanionClient.ConnectOutcome.Connected, connected)
       assertTrue(client.awaitServerReady(10_000))
       assertTrue(client.capability != RedefineCapability.NONE, "the agent runs")
+      assertEquals(listOf(LivePlugin.LIBRARY), client.dependencies)
 
       val sync = StateSync(DevWorldStore(project.resolve(".propel")), client)
       val jar = LivePlugin.write(project.resolve(metadata.jarPath))

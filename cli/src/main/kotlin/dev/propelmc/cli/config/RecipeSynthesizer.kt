@@ -13,7 +13,9 @@ import dev.propelmc.cli.gradle.ProjectMetadata
  * - the companion, the agent and the companion's port are added, where the server can run them;
  * - in [ReloadMode.DYNAMIC] the server's default world becomes an empty one nobody visits, since
  *   the default world is the one world Paper cannot unload. The world the recipe describes becomes
- *   the [DevWorld], which the companion loads beside it.
+ *   the [DevWorld], which the companion loads beside it;
+ * - there the plugins that the project's builds on are not in the snapshot either: they wait for
+ *   their data from the last server.
  */
 class RecipeSynthesizer(private val jars: LocalJars) {
 
@@ -25,8 +27,10 @@ class RecipeSynthesizer(private val jars: LocalJars) {
     val dynamic = selection.mode == ReloadMode.DYNAMIC
     val (withPlugin, strippedOwn) = placePlugin(recipe, metadata, bake = !dynamic)
     val withCompanion = if (selection.instant) addCompanion(withPlugin, metadata) else withPlugin
+    val wait = dynamic && metadata.buildsOn.isNotEmpty()
+    val withWait = if (wait) haveDependenciesWait(withCompanion) else withCompanion
     val synthesized =
-        if (dynamic) useVoidWorld(withCompanion, strippedOwn = strippedOwn) else withCompanion
+        if (dynamic) useVoidWorld(withWait, isMissingSome = strippedOwn || wait) else withWait
 
     val problems = PropelTomlRules.problems(synthesized)
     if (problems.isNotEmpty()) throw PropelTomlException(PropelToml.FILE_NAME, problems)
@@ -100,17 +104,21 @@ class RecipeSynthesizer(private val jars: LocalJars) {
     )
   }
 
+  private fun haveDependenciesWait(recipe: PropelToml): PropelToml =
+      recipe.copy(java = recipe.java.copy(args = recipe.java.args + "-D$WAIT_PROPERTY=true"))
+
   // ── Worlds ──────────────────────────────────────────────────────────
 
-  private fun useVoidWorld(recipe: PropelToml, strippedOwn: Boolean): PropelToml {
+  /** [isMissingSome]: whether the recipe names plugins that do not run in the snapshot. */
+  private fun useVoidWorld(recipe: PropelToml, isMissingSome: Boolean): PropelToml {
     val warmup =
         Warmup(WARMUP_COMMAND, expect = WARMUP_EXPECT, timeout = HumanDuration(WARMUP_TIMEOUT_MS))
-    // When a shared CI recipe's own plugin was stripped for dynamic loading, its ready log line and
-    // warmup expects may wait on output from that plugin that will never appear during base boot.
+    // The ready log line and the expects of a shared CI recipe may wait on output of the project's
+    // own plugin, or of one it builds on. Neither runs while the base boots.
     val existingWarmup =
-        if (strippedOwn) recipe.snapshot.warmup.map { it.copy(expect = null) }
+        if (isMissingSome) recipe.snapshot.warmup.map { it.copy(expect = null) }
         else recipe.snapshot.warmup
-    val ready = if (strippedOwn) null else recipe.snapshot.ready
+    val ready = if (isMissingSome) null else recipe.snapshot.ready
     return recipe.copy(
         server =
             recipe.server.copy(
@@ -142,6 +150,12 @@ class RecipeSynthesizer(private val jars: LocalJars) {
 
     /** In the server directory. `.propel-dev`, as Propel keeps `.propel` for itself. */
     const val AGENT_DEST = ".propel-dev/propel-dev-agent.jar"
+
+    /**
+     * Tells the companion to keep the plugins that the project's builds on waiting. Mirror of its
+     * `Dependencies.WAIT_PROPERTY`.
+     */
+    const val WAIT_PROPERTY = "propel-dev.dependencies-wait"
 
     /** The server's directory in the guest. */
     const val GUEST_SERVER_DIR = "/srv/server"

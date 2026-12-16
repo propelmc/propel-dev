@@ -64,7 +64,7 @@ internal class SeedWorldTracker(
   }
 
   /**
-   * Throws the dev world away, with its players and the plugin's data, and starts it again. Not
+   * Throws the dev world away, with its players and all plugins' data, and starts it again. Not
    * when there is no seed to start it from.
    */
   @OptIn(ExperimentalPathApi::class)

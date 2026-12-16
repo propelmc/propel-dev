@@ -3,6 +3,7 @@
 package dev.propelmc.companion.host
 
 import dev.propelmc.companion.testing.FakeServerWithSpm
+import dev.propelmc.companion.testing.noDependencies
 import java.io.File
 import java.util.logging.Logger
 import org.bukkit.command.SimpleCommandMap
@@ -43,6 +44,7 @@ class InnerPluginHostTest {
             javaClass.classLoader,
             probe,
             Logger.getLogger("InnerPluginHostTest"),
+            noDependencies(fakeServer),
         )
   }
 
