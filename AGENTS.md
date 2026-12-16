@@ -114,7 +114,8 @@ them there in one of two ways:
     in every restored server;
   - `bake = true` in the recipe.
 
-`PluginClassifier` must come to what `Dependencies` would: change both. With either way the snapshot's
+`PluginClassifier` must come to what `Dependencies` would, and `PluginDescriptor` read from a
+`paper-plugin.yml` what `PaperDependencies` does: change both. With either way the snapshot's
 server runs without these plugins, so `ready` and the warmups' `expect`, which may wait for what they
 say, are dropped.
 
@@ -138,7 +139,8 @@ from then on; files put there later would be ignored and overwritten. For the sa
 ### The early server
 
 When a session begins, `build/propel/metadata.json` still has what the last build said. If it says the
-same again, its server can start while Gradle compiles. `Planner.foresee` makes the plan for it,
+same again, its server can start while Gradle compiles. Never natively, where the server takes the new
+jar. `Planner.foresee` makes the plan for it,
 `BaseSnapshotPreparer.remembered` works out the request for its snapshot without Propel, and
 `SnapshotIdCache` knows the id that Propel gave it. Once Gradle is done, the round takes the server
 over if the plan and every file in the snapshot are still the same, and ends it otherwise.
@@ -152,7 +154,7 @@ here has to keep that: a newer Paper, for one, goes unnoticed until the snapshot
 | Variable | |
 |---|---|
 | `PROPEL_DEV_PARALLEL_START=0` | no early server |
-| `PROPEL_DEV_MEMORY_MIB=N` | the server's memory where the recipe has neither `vm.memory_mib` nor `java.heap` (1536) |
+| `PROPEL_DEV_MEMORY_MIB=N` | the server's memory in dynamic mode, where the recipe has neither `vm.memory_mib` nor `java.heap` (1536) |
 | `PROPEL_DEV_WARMUP_WORLD=1` | load a world before the snapshot |
 
 ## Invariants
@@ -185,7 +187,8 @@ here has to keep that: a newer Paper, for one, goes unnoticed until the snapshot
 - **Only Propel knows where plugins are published.** The CLI asks it which jars a recipe means and for
   their bytes, and contacts nobody else.
 - **The cache is never trusted.** `~/.propel/dev-cache` may be deleted, broken or out of date at any
-  time, which costs a session time and nothing else. A jar from it is used only if its digest is right.
+  time, which costs a session time and nothing else. A jar from it is used only if its digest is right,
+  and goes after a month if no request that is remembered came to it.
 - **`warmup_join` is left to the recipe**, and so to Propel's default, which spares the first player
   the wait.
 - **A session removes only snapshots that it had built for one server.** Any other may be the

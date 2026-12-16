@@ -1,6 +1,8 @@
 package dev.propelmc.cli.config
 
+import java.io.IOException
 import java.io.InputStream
+import java.nio.file.Path
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
@@ -33,7 +35,17 @@ internal object StartupDownloads {
       )
   private val ARCHIVES = setOf("jar", "jarinjar")
 
-  fun isIn(jar: ZipFile): Boolean =
+  /** Takes going through all of [jar]. True as well for one that cannot be read to its end. */
+  fun isIn(jar: Path): Boolean =
+      try {
+        ZipFile(jar.toFile()).use(::isIn)
+      } catch (_: IOException) {
+        true
+      } catch (_: IllegalArgumentException) {
+        true // Java 21's word for a name in a nested jar that is not in UTF-8.
+      }
+
+  private fun isIn(jar: ZipFile): Boolean =
       jar.stream().parallel().anyMatch { entry ->
         when {
           entry.isClass -> jar.getInputStream(entry).use { hasAddress(it) }

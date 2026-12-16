@@ -73,6 +73,7 @@ class BaseSnapshotPreparerTest {
           softdepend = listOf("LuckPerms", "Vault"),
       )
   private val dynamic = ModeSelection(ReloadMode.DYNAMIC, null, instant = true)
+  private val native = ModeSelection(ReloadMode.NATIVE, "reason", instant = true)
   private val recipe = PropelToml(ServerSpec("paper", ServerSource.Managed("26.3"), eula = true))
 
   @AfterEach
@@ -261,14 +262,35 @@ class BaseSnapshotPreparerTest {
   }
 
   @Test
-  fun `nobody looks into the jars of a server that starts with them, or twice in any case`() {
+  fun `where the server starts with them, or twice, the jars only tell whose they are, once`() {
     write(metadata.jarPath, "the plugin")
+    publish(jarBytes("plugin.yml" to "name: LuckPerms"))
     val recipe = recipe.copy(plugins = listOf(luckperms))
-    prepare(recipe, ModeSelection(ReloadMode.NATIVE, "reason", instant = true))
+    prepare(recipe, native)
     assertTrue(request().sentRecipe().files.none { it.dest == list })
+    assertTrue(luckperms in request().sentRecipe().plugins)
+    prepare(recipe, native)
     prepare(recipe.copy(snapshot = SnapshotSpec(bake = true)))
 
-    assertTrue(daemon.requests.none { it.path == "/v1/plugins/resolve" })
+    assertEquals(1, daemon.requests.count { it.path == "/v1/plugins/resolve" })
+  }
+
+  @Test
+  fun `the project's own plugin from elsewhere is never there beside its build`() {
+    write(metadata.jarPath, "the plugin")
+    publish(jarBytes("plugin.yml" to "name: Shop"))
+
+    prepare(recipe.copy(plugins = listOf(luckperms)), native)
+
+    assertEquals(PluginSource.Path(metadata.jarPath), request().sentRecipe().plugins.first())
+  }
+
+  @Test
+  fun `a server that starts twice is remembered, whether or not the jars are known`() {
+    val twice = recipe.copy(plugins = listOf(luckperms), snapshot = SnapshotSpec(bake = true))
+    resolved = """{"plugins":[]}""" // Which tells nothing.
+    val base = prepare(twice)
+    assertEquals(base.snapshot.id, remembered(twice)!!.snapshot)
   }
 
   // ── What is known without Propel ────────────────────────────────────
@@ -332,7 +354,7 @@ class BaseSnapshotPreparerTest {
   fun `a native session bakes the plugin in`() {
     write(metadata.jarPath, "the plugin")
 
-    val base = prepare(selection = ModeSelection(ReloadMode.NATIVE, "reason", instant = true))
+    val base = prepare(selection = native)
 
     assertNull(base.devWorld)
     assertTrue(pluginYml(companionSent()).contains("softdepend: [Vault, LuckPerms]"))

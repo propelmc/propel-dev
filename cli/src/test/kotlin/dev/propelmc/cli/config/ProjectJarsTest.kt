@@ -1,10 +1,12 @@
 package dev.propelmc.cli.config
 
+import dev.propelmc.cli.testing.shopMetadata
+import dev.propelmc.cli.testing.writeJar
 import java.io.File
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
@@ -14,15 +16,8 @@ class ProjectJarsTest {
 
   private val jars by lazy { ProjectJars(dir) }
 
-  private fun jar(path: String, vararg entries: Pair<String, String>) {
-    val file = File(dir, path).apply { parentFile.mkdirs() }
-    ZipOutputStream(file.outputStream()).use { zip ->
-      for ((name, text) in entries) {
-        zip.putNextEntry(ZipEntry(name))
-        zip.write(text.toByteArray())
-      }
-    }
-  }
+  private fun jar(path: String, vararg entries: Pair<String, String>) =
+      writeJar(File(dir, path), *entries)
 
   @Test
   fun `lists a directory's jars as Propel takes them`() {
@@ -54,6 +49,31 @@ class ProjectJarsTest {
     assertEquals("My-Plugin", jars.pluginName("quoted.jar"))
     assertEquals("My_Plugin", jars.pluginName("double.jar"))
     assertNull(jars.pluginName("nested.jar"))
+  }
+
+  @Test
+  fun `knows the own plugin by the name that Bukkit gives it`() {
+    jar("own.jar", "plugin.yml" to "\"name\": My Shop\n")
+    jar("other.jar", "plugin.yml" to "name: My\n")
+
+    val metadata = shopMetadata().copy(pluginName = "My Shop")
+
+    assertTrue(jars.isOwnPlugin("own.jar", metadata))
+    assertFalse(jars.isOwnPlugin("other.jar", metadata))
+    assertFalse(jars.isOwnPlugin("missing.jar", metadata))
+  }
+
+  @Test
+  fun `tells who downloads, by the descriptor or by what is in the jar`() {
+    jar("libs/a.jar", "plugin.yml" to "name: A\nlibraries: ['a:b:1']")
+    jar("libs/b.jar", "plugin.yml" to "name: B", "b/B.class" to "https://repo1.maven.org/maven2/")
+    jar("libs/c.jar", "plugin.yml" to "name: C", "c/C.class" to "")
+
+    val plugins = jars.pluginsOf(PluginSource.Path("libs"))!!
+
+    assertEquals(listOf(true, true, false), plugins.map(jars::downloads))
+    jar("libs/c.jar", "plugin.yml" to "name: C", "c/C.class" to "https://jitpack.io")
+    assertTrue(jars.downloads(plugins.last()), "another version of the file")
   }
 
   @Test

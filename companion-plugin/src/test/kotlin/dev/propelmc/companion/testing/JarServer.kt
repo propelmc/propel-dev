@@ -39,8 +39,8 @@ internal class JarServer(private val delegate: Server, private val root: File) :
   }
 
   /** Makes the jar of a [SamplePlugin]. */
-  fun install(name: String, yml: String = "", paperPlugin: Boolean = false): File =
-      pluginJar(File(pluginsFolder, "$name.jar"), name, yml, paperPlugin = paperPlugin)
+  fun install(name: String, yml: String = "", paperYml: String? = null): File =
+      pluginJar(File(pluginsFolder, "$name.jar"), name, yml, paperYml = paperYml)
 
   /** Puts [plugin] in the place of the one of that name, as some do with themselves. */
   fun register(name: String, plugin: Plugin) {

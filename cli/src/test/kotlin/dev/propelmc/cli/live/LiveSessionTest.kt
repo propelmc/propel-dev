@@ -202,8 +202,7 @@ class LiveSessionTest {
     assertSame(SeedWorldTracker.State.NEW, SeedWorldTracker(project).prepare(devWorld))
 
     deploy(server, token) { sync ->
-      // Where Paper would have to translate the library's names, the snapshot's server starts
-      // twice,
+      // Where Paper would have to translate the library's names, the snapshot's server starts twice
       // and the library ran in the first start. Elsewhere it has never run before.
       val ranBefore = System.getProperty("propel.live.paper").startsWith("1.21")
       awaitLog("${LivePlugin.LIBRARY_KNEW}${if (ranBefore) "yes" else "null"}")

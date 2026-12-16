@@ -90,7 +90,10 @@ open class PropelDevCompanionPlugin : JavaPlugin() {
     logger.info("Listening for the propel-dev CLI on port $port")
   }
 
-  /** `/propeldev warmup-world`, which the base snapshot runs as a warmup command. */
+  /**
+   * `/propeldev warmup-world`, which the base snapshot runs as a warmup command where the CLI's
+   * `SnapshotTuning` asks for it.
+   */
   override fun onCommand(
       sender: CommandSender,
       command: Command,

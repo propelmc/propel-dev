@@ -14,7 +14,6 @@ import dev.propelmc.cli.config.RemoteJar
 import dev.propelmc.cli.config.SnapshotTuning
 import dev.propelmc.cli.config.SynthesizedRecipe
 import dev.propelmc.cli.gradle.ProjectMetadata
-import dev.propelmc.cli.propel.Blob
 import dev.propelmc.cli.propel.BuildProgress
 import dev.propelmc.cli.propel.CreateSnapshotRequest
 import dev.propelmc.cli.propel.PropelClient
@@ -23,6 +22,7 @@ import dev.propelmc.cli.propel.Snapshot
 import dev.propelmc.cli.util.Platform
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
 
 /** The snapshot every server of a session is restored from, and the world it plays in. */
 internal data class BaseSnapshot(
@@ -48,6 +48,9 @@ internal class BaseSnapshotPreparer(
   private val remoteJars = RemoteJars(cache)
   private val descriptors = PluginDescriptors()
 
+  /** By the dependencies it takes over. To make one takes longer than all else before a request. */
+  private val companions = ConcurrentHashMap<List<String>, ByteArray>()
+
   /**
    * [onProgress] hears of a look into the plugins, of each upload (phase [UPLOAD]) and then of each
    * step of the build.
@@ -60,14 +63,8 @@ internal class BaseSnapshotPreparer(
       onProgress: (BuildProgress) -> Unit = {},
   ): BaseSnapshot {
     val lock = readLock()
-    val remote =
-        if (RecipeSynthesizer.looksIntoJars(recipe, selection)) {
-          if (recipe.plugins.any { it is PluginSource.Remote }) {
-            onProgress(BuildProgress(RESOLVE, "looking into the plugins"))
-          }
-          remoteJars.get(client, recipe, lock)
-        } else null
-    val order = order(recipe, metadata, selection, remote.orEmpty(), lock)
+    val remote = remote(client, recipe, selection, lock, onProgress)
+    val order = order(recipe, metadata, selection, remote, lock)
     for (input in order.blobs) {
       if (client.hasBlob(input.blob.sha256)) continue
       val size = Platform.formatSize(input.blob.body.length)
@@ -78,6 +75,25 @@ internal class BaseSnapshotPreparer(
     // Natively there is another one for each build, which nobody looks for before it is made.
     if (selection.mode == ReloadMode.DYNAMIC) cache.snapshotIds.remember(order.digest, snapshot.id)
     return BaseSnapshot(snapshot, order.devWorld)
+  }
+
+  /** The published plugins' jars, or none where nobody can tell which they are. */
+  private fun remote(
+      client: PropelClient,
+      recipe: PropelToml,
+      selection: ModeSelection,
+      lock: String?,
+      onProgress: (BuildProgress) -> Unit,
+  ): Map<PluginSource.Remote, RemoteJar> {
+    if (recipe.plugins.none { it is PluginSource.Remote }) return emptyMap()
+    if (!RecipeSynthesizer.dependsOnJars(recipe, selection)) {
+      // Then they only tell whether one is the project's own, for which any that were here will do.
+      remoteJars.remembered(recipe, lock)?.let {
+        return it
+      }
+    }
+    onProgress(BuildProgress(RESOLVE, "looking into the plugins"))
+    return remoteJars.get(client, recipe, lock).orEmpty()
   }
 
   /** What [prepare] came to at another time: the [snapshot] of the request with this [digest]. */
@@ -94,11 +110,9 @@ internal class BaseSnapshotPreparer(
   ): Remembered? {
     if (selection.mode == ReloadMode.NATIVE) return null
     val lock = readLock()
-    val remote =
-        if (RecipeSynthesizer.looksIntoJars(recipe, selection)) {
-          remoteJars.remembered(recipe, lock) ?: return null
-        } else emptyMap()
-    val order = order(recipe, metadata, selection, remote, lock)
+    val remote = remoteJars.remembered(recipe, lock)
+    if (remote == null && RecipeSynthesizer.dependsOnJars(recipe, selection)) return null
+    val order = order(recipe, metadata, selection, remote.orEmpty(), lock)
     return cache.snapshotIds.find(order.digest)?.let {
       Remembered(order.digest, it, order.devWorld)
     }
@@ -114,7 +128,7 @@ internal class BaseSnapshotPreparer(
      * Another one for whatever can change about the snapshot on this side: the recipe, the lock and
      * the content of every file, which the companion and the agent are among.
      */
-    val digest: String by lazy { Blob.of(Gson().toJson(request).toByteArray()).sha256 }
+    val digest: String by lazy { digestOf(request) }
   }
 
   private fun order(
@@ -150,10 +164,9 @@ internal class BaseSnapshotPreparer(
    * The jars of the plugins that wait, but for the project's own ones, and the list of them all.
    */
   private fun waiting(synthesized: SynthesizedRecipe): Map<String, RequestBody> {
-    if (!synthesized.listsWaiting) return emptyMap()
-    val list =
-        synthesized.waiting.map { Waiting(it.descriptor.name, it.fileName, it.descriptor.provides) }
-    return synthesized.waiting
+    val waiting = synthesized.waiting ?: return emptyMap()
+    val list = waiting.map { Waiting(it.descriptor.name, it.fileName, it.descriptor.provides) }
+    return waiting
         .filter { it.source is PluginSource.Remote }
         .associate { RecipeSynthesizer.sourceOf(it) to RequestBody.of(it.file) } +
         (RecipeSynthesizer.WAITING_LIST to RequestBody.of(Gson().toJson(list).toByteArray()))
@@ -167,11 +180,9 @@ internal class BaseSnapshotPreparer(
    */
   private fun companion(metadata: ProjectMetadata): ByteArray {
     if (metadata.buildsOn.isEmpty()) return embedded.companion
-    return CompanionJarRewriter.rewrite(
-        embedded.companion,
-        depend = emptyList(),
-        softdepend = metadata.buildsOn,
-    )
+    return companions.computeIfAbsent(metadata.buildsOn) {
+      CompanionJarRewriter.rewrite(embedded.companion, depend = emptyList(), softdepend = it)
+    }
   }
 
   private fun readLock(): String? {

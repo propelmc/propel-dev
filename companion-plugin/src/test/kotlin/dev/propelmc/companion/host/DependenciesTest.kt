@@ -184,6 +184,17 @@ class DependenciesTest {
     assertEquals(listOf("Trains", "Shops"), secondStart().names, "Shops must not start without it")
   }
 
+  @Test
+  fun `in a circle, each is loaded after its depend`() {
+    server.install("Trains", "softdepend: [Addon]\n")
+    server.install("Addon", "depend: [Trains]\n")
+    server.install("Companion", "softdepend: [Trains]\n")
+
+    firstStart("Addon", "Trains") // As Paper may have them, which loads both at once.
+
+    assertEquals(listOf("Trains", "Addon"), secondStart().names)
+  }
+
   // ── Who stays ───────────────────────────────────────────────────────
 
   @Test
@@ -191,13 +202,37 @@ class DependenciesTest {
     server.install("Economy")
     server.install("Trains", "depend: [Economy]\n")
     server.install("Maps")
-    server.install("Modern", "softdepend: [Trains]\n", paperPlugin = true)
+    server.install("Modern", "softdepend: [Trains]\n", paperYml = "name: Modern\n")
     server.install("Companion", "softdepend: [Maps, Trains]\n")
 
     firstStart("Economy", "Trains", "Maps", "Modern")
 
     assertEquals(listOf("Maps.jar"), jars(waiting))
     assertEquals(listOf("Maps"), secondStart("Economy", "Trains", "Modern").names)
+  }
+
+  @Test
+  fun `also with what Paper's description of it does not tell`() {
+    for (name in listOf("Economy", "Trains", "Maps", "Boot")) server.install(name)
+    server.install(
+        "Modern",
+        paperYml =
+            """
+            name: Modern
+            dependencies:
+              server:
+                Economy: { join-classpath: false }
+                Trains: { required: false, join-classpath: false }
+              bootstrap:
+                Boot: { required: true }
+            """
+                .trimIndent(),
+    )
+    server.install("Companion", "softdepend: [Maps, Economy, Trains, Boot]\n")
+
+    firstStart("Economy", "Trains", "Maps", "Boot", "Modern")
+
+    assertEquals(listOf("Maps.jar"), jars(waiting))
   }
 
   @Test

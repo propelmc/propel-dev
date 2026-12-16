@@ -21,6 +21,8 @@ class RecipeSynthesizerTest {
     override fun pluginName(path: String) = names[path]
 
     override fun pluginsOf(source: PluginSource) = plugins[source]
+
+    override fun downloads(plugin: PluginJar) = plugin.descriptor.downloads
   }
 
   private val metadata =
@@ -356,7 +358,7 @@ class RecipeSynthesizerTest {
     assertTrue(waits in synthesized.recipe.java.args, why)
     assertEquals(true, synthesized.recipe.snapshot.bake, why)
     assertEquals(recipe.plugins + companion, synthesized.recipe.plugins, why)
-    assertTrue(synthesized.waiting.isEmpty() && !synthesized.listsWaiting, why)
+    assertNull(synthesized.waiting, why)
     assertTrue(synthesized.recipe.files.none { "waiting" in it.dest }, why)
   }
 
@@ -378,8 +380,7 @@ class RecipeSynthesizerTest {
     assertEquals(false, synthesized.recipe.snapshot.bake)
     assertFalse(waits in synthesized.recipe.java.args)
     assertNull(synthesized.recipe.snapshot.ready, "nobody says that yet")
-    assertEquals(listOf("LuckPerms", "Vault"), synthesized.waiting.map { it.descriptor.name })
-    assertTrue(synthesized.listsWaiting)
+    assertEquals(listOf("LuckPerms", "Vault"), synthesized.waiting?.map { it.descriptor.name })
     assertEquals(
         listOf(
             FileCopy(".propel/session/waiting/LuckPerms.jar", ".propel-dev/waiting/LuckPerms.jar"),
@@ -429,10 +430,10 @@ class RecipeSynthesizerTest {
 
     assertEquals(listOf(luckperms, companion), synthesized.recipe.plugins)
     assertEquals(false, synthesized.recipe.snapshot.bake)
-    assertTrue(synthesized.waiting.isEmpty() && synthesized.listsWaiting)
+    assertEquals(emptyList<PluginJar>(), synthesized.waiting)
     assertEquals(".propel-dev/waiting/plugins.json", synthesized.recipe.files.first().dest)
     assertEquals("log:LuckPerms enabled", synthesized.recipe.snapshot.ready, "it runs there")
-    assertFalse(synthesize(recipe, jars = early).listsWaiting, "a plugin that builds on none")
+    assertNull(synthesize(recipe, jars = early).waiting, "a plugin that builds on none")
   }
 
   @Test
@@ -477,6 +478,25 @@ class RecipeSynthesizerTest {
   }
 
   @Test
+  fun `nobody goes through the jars where it makes no difference who downloads`() {
+    val jars =
+        object : LocalJars by both {
+          override fun downloads(plugin: PluginJar) = error("it takes a while")
+        }
+    for (recipe in
+        listOf(
+            withPlugins.copy(network = NetworkSpec(egress = "nat")),
+            withPlugins.copy(snapshot = SnapshotSpec(bake = false)),
+            withPlugins.copy(
+                server = paper.copy(source = ServerSource.Managed("1.21.11")),
+                plugins = listOf(vault),
+            ),
+        )) {
+      synthesize(recipe, jars = jars, metadata = metadata.copy(softdepend = listOf("Vault")))
+    }
+  }
+
+  @Test
   fun `and one that would have to translate a waiting plugin for each restored server`() {
     val unmapped = known(luckperms to mapped, vault to PluginDescriptor("Vault"))
     val onVault = metadata.copy(depend = listOf("Vault"))
@@ -516,6 +536,8 @@ class RecipeSynthesizerTest {
     val synthesized = synthesize(recipe, jars = jars).recipe
     assertEquals(listOf(other, companion), synthesized.plugins)
     assertNull(synthesized.snapshot.ready)
+    val own = PluginSource.Path(metadata.jarPath)
+    assertEquals(listOf(other, own, companion), synthesize(recipe, native, jars).recipe.plugins)
   }
 
   @Test

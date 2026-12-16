@@ -9,13 +9,14 @@ import java.util.logging.Logger
 
 /**
  * Makes the [jar] of a plugin: the compiled class [main] and a `plugin.yml` that ends with [yml].
+ * With [paperYml] it is Paper's, too.
  */
 internal fun pluginJar(
     jar: File,
     name: String,
     yml: String = "",
     main: Class<*> = SamplePlugin::class.java,
-    paperPlugin: Boolean = false,
+    paperYml: String? = null,
 ): File {
   JarOutputStream(jar.outputStream()).use { out ->
     // Under its actual name: DevPluginClassLoader looks here before it asks its parent.
@@ -24,7 +25,10 @@ internal fun pluginJar(
     out.putNextEntry(JarEntry("plugin.yml"))
     val version = if ("version:" in yml) "" else "version: 1.0\n"
     out.write("name: $name\nmain: ${main.name}\n$version$yml".toByteArray())
-    if (paperPlugin) out.putNextEntry(JarEntry("paper-plugin.yml"))
+    if (paperYml != null) {
+      out.putNextEntry(JarEntry("paper-plugin.yml"))
+      out.write(paperYml.toByteArray())
+    }
   }
   return jar
 }

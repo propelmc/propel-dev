@@ -2,9 +2,7 @@ package dev.propelmc.cli.config
 
 import dev.propelmc.cli.gradle.ProjectMetadata
 import java.io.File
-import java.io.IOException
 import java.nio.file.Path
-import java.util.zip.ZipFile
 
 /** What [RecipeSynthesizer] has to know about the jars of a recipe. */
 interface LocalJars {
@@ -16,6 +14,9 @@ interface LocalJars {
 
   /** The plugins that [source] brings, or null when it is not known which, or what is in one. */
   fun pluginsOf(source: PluginSource): List<PluginJar>?
+
+  /** Whether [plugin] does not come up at its first start without a network. Takes a while. */
+  fun downloads(plugin: PluginJar): Boolean
 }
 
 /**
@@ -24,7 +25,11 @@ interface LocalJars {
  */
 internal fun LocalJars.isOwnPlugin(jar: String, metadata: ProjectMetadata): Boolean =
     RecipePaths.normalize(jar) == RecipePaths.normalize(metadata.jarPath) ||
-        pluginName(jar) == metadata.pluginName
+        metadata.isCalled(pluginName(jar))
+
+/** Whether [name], which a jar's descriptor says, is the project's own plugin's. */
+internal fun ProjectMetadata.isCalled(name: String?): Boolean =
+    name == PluginDescriptor.nameOf(pluginName)
 
 /** The jar of a plugin from elsewhere, as this machine has it: [file] is called something else. */
 class RemoteJar(val fileName: String, val file: Path)
@@ -45,21 +50,11 @@ class ProjectJars(
         .sorted()
   }
 
-  override fun pluginName(path: String): String? {
-    val file = File(projectDir, path)
-    if (!file.isFile) return null
-    return try {
-      ZipFile(file).use { zip ->
-        listOf("paper-plugin.yml", "plugin.yml").firstNotNullOfOrNull { descriptor ->
-          zip.getEntry(descriptor)
-              ?.let { zip.getInputStream(it).reader().readText() }
-              ?.let { NAME_LINE.find(it)?.groupValues?.get(1) }
-        }
-      }
-    } catch (_: IOException) {
-      null // Not a readable jar, which Propel reports better when it builds the snapshot.
-    }
-  }
+  override fun pluginName(path: String): String? =
+      descriptors.of(File(projectDir, path).toPath())?.name
+
+  override fun downloads(plugin: PluginJar): Boolean =
+      plugin.descriptor.downloads || descriptors.hasStartupDownloads(plugin.file)
 
   override fun pluginsOf(source: PluginSource): List<PluginJar>? =
       when (source) {
@@ -80,9 +75,4 @@ class ProjectJars(
 
   /** As Propel takes a directory's jars: any case, not hidden. */
   private fun isPluginJar(name: String) = !name.startsWith('.') && name.endsWith(".jar", true)
-
-  private companion object {
-    /** A plugin name has no spaces or quotes of its own, so one line and a regex will do. */
-    val NAME_LINE = Regex("""^name:\s*['"]?([A-Za-z0-9_.-]+)""", RegexOption.MULTILINE)
-  }
 }

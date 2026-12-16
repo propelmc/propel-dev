@@ -35,19 +35,24 @@ object PluginClassifier {
   private class Plugins(private val all: List<PluginJar>) {
 
     /** Who answers to [name]: whoever is called that, or else whoever says to provide it. */
-    private fun find(name: String): PluginJar? =
-        all.firstOrNull { it.descriptor.name.equals(name, ignoreCase = true) }
-            ?: all.firstOrNull { it.goesBy(name) }
+    private fun find(name: String): PluginJar? {
+      val wanted = PluginDescriptor.nameOf(name)
+      return all.firstOrNull { it.descriptor.name.equals(wanted, ignoreCase = true) }
+          ?: all.firstOrNull { it.descriptor.provides.any { to -> to.equals(wanted, true) } }
+    }
 
-    private fun PluginJar.goesBy(wanted: String) =
-        (descriptor.provides + descriptor.name).any { it.equals(wanted, ignoreCase = true) }
+    private fun dependsOn(plugin: PluginJar) = plugin.descriptor.depend.mapNotNull(::find)
 
-    /** Its `depend` and `softdepend`, and whoever says `loadbefore` about it. */
-    private fun buildsOn(plugin: PluginJar): List<PluginJar> =
-        (plugin.descriptor.depend + plugin.descriptor.softdepend).mapNotNull(::find) +
-            all.filter {
-              it != plugin && it.descriptor.loadbefore.any { name -> plugin.goesBy(name) }
-            }
+    /**
+     * Its `depend` and `softdepend`, and whoever says `loadbefore` about it. Paper minds the case
+     * in the latter alone.
+     */
+    private fun buildsOn(plugin: PluginJar): List<PluginJar> {
+      val names = plugin.descriptor.provides + plugin.descriptor.name
+      return dependsOn(plugin) +
+          plugin.descriptor.softdepend.mapNotNull(::find) +
+          all.filter { it != plugin && it.descriptor.loadbefore.any(names::contains) }
+    }
 
     /**
      * Those called [names], what they build on, and whoever else builds on one of them. Never one
@@ -85,20 +90,36 @@ object PluginClassifier {
     private fun needs(plugin: PluginJar): List<PluginJar> =
         // One with an early start is enabled before all others. At best it finds them loaded and
         // not yet enabled, so only a missing `depend` makes a difference to it.
-        if (plugin.descriptor.startsEarly) plugin.descriptor.depend.mapNotNull(::find)
-        else buildsOn(plugin)
+        if (plugin.descriptor.startsEarly) dependsOn(plugin) else buildsOn(plugin)
 
-    /** Each after those it builds on. Where they do so in a circle, somebody has to be first. */
+    /**
+     * Each after those it builds on. Where they do so in a circle, somebody has to be first, but
+     * never before its `depend`: those that wait are loaded one at a time, and Paper refuses one
+     * whose `depend` is not there yet.
+     */
     fun inLoadOrder(): List<PluginJar> {
       val ordered = mutableListOf<PluginJar>()
-      val begun = mutableSetOf<PluginJar>()
+      val underway = mutableSetOf<PluginJar>()
       fun load(plugin: PluginJar) {
-        if (!begun.add(plugin)) return
-        buildsOn(plugin).forEach(::load)
+        if (plugin in ordered || !underway.add(plugin)) return
+        dependsOn(plugin).forEach(::load)
+        // One that cannot come before somebody who is underway gets its turn after that one.
+        buildsOn(plugin).filter { allNeededBy(it).none(underway::contains) }.forEach(::load)
         ordered += plugin
+        underway -= plugin
       }
       all.sortedBy { it.fileName }.forEach(::load)
       return ordered
+    }
+
+    /** Its `depend`, and theirs. */
+    private fun allNeededBy(plugin: PluginJar): Set<PluginJar> {
+      val needed = mutableSetOf<PluginJar>()
+      fun add(one: PluginJar) {
+        for (other in dependsOn(one)) if (needed.add(other)) add(other)
+      }
+      add(plugin)
+      return needed
     }
   }
 }

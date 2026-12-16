@@ -22,7 +22,7 @@ import dev.propelmc.cli.gradle.ProjectMetadata
  */
 class RecipeSynthesizer(
     private val jars: LocalJars,
-    private val tuning: SnapshotTuning = SnapshotTuning.ofThisMachine(),
+    private val tuning: SnapshotTuning,
 ) {
 
   fun synthesize(
@@ -38,19 +38,21 @@ class RecipeSynthesizer(
     val (others, strippedOwn) = placePlugin(recipe, metadata, bake = false)
     val buildsOnSome = metadata.buildsOn.isNotEmpty()
     val split = splitOf(others, metadata)
+    // The companion needs the list even when nobody is on it. Without one, it would take the
+    // plugins that do run for what has to wait.
+    val waiting = split?.waiting?.takeIf { buildsOnSome }
     val placed =
         when {
-          split != null -> startOnce(others, split, listWaiting = buildsOnSome)
+          split != null -> startOnce(others, waiting)
           buildsOnSome -> haveDependenciesWait(others)
           else -> others // Propel gives the plugins a first start with the network.
         }
-    val someWait = split?.waiting?.isNotEmpty() ?: buildsOnSome
+    val someWait = if (split != null) split.waiting.isNotEmpty() else buildsOnSome
     val base = useVoidWorld(lean(placed), isMissingSome = strippedOwn || someWait)
     return SynthesizedRecipe(
         checked(addCompanion(base, metadata)),
         devWorld(recipe),
-        waiting = split?.waiting.orEmpty(),
-        listsWaiting = split != null && buildsOnSome,
+        waiting,
     )
   }
 
@@ -62,7 +64,8 @@ class RecipeSynthesizer(
 
   /** Fills in what [recipe] leaves open. */
   private fun lean(recipe: PropelToml): PropelToml {
-    val (vm, snapshot) = recipe.vm to recipe.snapshot
+    val vm = recipe.vm
+    val snapshot = recipe.snapshot
     // A heap was chosen for a server of the size that Propel gives it, and may not fit this one.
     val saysHowMuch = vm.memoryMib != null || recipe.java.heap != null
     val memoryMib = if (saysHowMuch) vm.memoryMib else checkedMemory()
@@ -80,8 +83,8 @@ class RecipeSynthesizer(
 
   /** The size that [tuning] has. The user's own is held to Propel's rules under its own name. */
   private fun checkedMemory(): Long {
-    val problems = PropelTomlRules.memoryProblem(SnapshotTuning.MEMORY, tuning.memoryMib)
-    if (problems != null) throw PropelTomlException("The environment", listOf(problems))
+    val problem = PropelTomlRules.memoryProblem(SnapshotTuning.MEMORY, tuning.memoryMib)
+    if (problem != null) throw PropelTomlException("The environment", listOf(problem))
     return tuning.memoryMib
   }
 
@@ -95,14 +98,11 @@ class RecipeSynthesizer(
     if (!mayStartOnce(recipe) || recipe.bringsPluginAsFile()) return null
     val plugins = recipe.plugins.flatMap { jars.pluginsOf(it) ?: return null }
     val split = PluginClassifier.split(plugins, metadata.buildsOn) ?: return null
-    // Only Propel's bake has a network then. `bake = false` says that nobody needs one.
-    val needsNetwork =
-        recipe.network.egress != EGRESS_NAT &&
-            recipe.snapshot.bake != false &&
-            plugins.any { it.descriptor.downloads }
     val needsTranslation =
         translates(recipe.server) && split.waiting.any { !it.descriptor.isMojangMapped }
-    return split.takeUnless { needsNetwork || needsTranslation }
+    // Only Propel's bake has a network then. `bake = false` says that nobody needs one.
+    val lacksNetwork = recipe.network.egress != EGRESS_NAT && recipe.snapshot.bake != false
+    return split.takeUnless { needsTranslation || lacksNetwork && plugins.any(jars::downloads) }
   }
 
   /** Such a jar may be one more plugin, or stand for one that the recipe names as well. */
@@ -125,27 +125,19 @@ class RecipeSynthesizer(
             minor == TRANSLATES_SINCE_MINOR && patch >= TRANSLATES_SINCE_PATCH)
   }
 
-  /** Has the server start once, with whoever waits already in their place. */
-  private fun startOnce(
-      recipe: PropelToml,
-      split: PluginSplit,
-      listWaiting: Boolean,
-  ): PropelToml {
+  /** Has the server start once, with [waiting] and their list, if any, already in their place. */
+  private fun startOnce(recipe: PropelToml, waiting: List<PluginJar>?): PropelToml {
+    val once = recipe.copy(snapshot = recipe.snapshot.copy(bake = false))
+    if (waiting == null) return once
     val staying =
         recipe.plugins.flatMap { source ->
           val brought = jars.pluginsOf(source).orEmpty()
-          val kept = brought.filter { jar -> split.waiting.none { it.source == jar.source } }
+          val kept = brought.filter { jar -> waiting.none { it.source == jar.source } }
           if (kept.size == brought.size) listOf(source) else kept.map { it.source }
         }
-    val jars = split.waiting.map { FileCopy(sourceOf(it), "$WAITING_DIR/${it.fileName}") }
-    // The companion needs the list even when nobody is on it. Without one, it would take the
-    // plugins that do run for what has to wait.
+    val setAside = waiting.map { FileCopy(sourceOf(it), "$WAITING_DIR/${it.fileName}") }
     val list = FileCopy(WAITING_LIST, "$WAITING_DIR/$WAITING_LIST_NAME")
-    return recipe.copy(
-        plugins = staying,
-        files = recipe.files + jars + listOf(list).filter { listWaiting },
-        snapshot = recipe.snapshot.copy(bake = false),
-    )
+    return once.copy(plugins = staying, files = recipe.files + setAside + list)
   }
 
   /**
@@ -170,10 +162,10 @@ class RecipeSynthesizer(
     val unnamed = recipe.copy(name = null)
     return if (recipe.server.software == ServerSpec.FABRIC) {
       val (kept, stripped) = others(recipe.mods, metadata)
-      unnamed.copy(mods = kept + own) to (!bake && stripped)
+      unnamed.copy(mods = kept + own) to stripped
     } else {
       val (kept, stripped) = others(recipe.plugins, metadata)
-      unnamed.copy(plugins = kept + own) to (!bake && stripped)
+      unnamed.copy(plugins = kept + own) to stripped
     }
   }
 
@@ -188,9 +180,10 @@ class RecipeSynthesizer(
     var stripped = false
     val kept = sources.flatMap { source ->
       if (source !is PluginSource.Path) {
-        val isOwn = jars.pluginsOf(source)?.any { it.descriptor.name == metadata.pluginName }
-        stripped = stripped || isOwn == true
-        return@flatMap listOf(source).filter { isOwn != true }
+        val brought = jars.pluginsOf(source).orEmpty()
+        if (brought.none { metadata.isCalled(it.descriptor.name) }) return@flatMap listOf(source)
+        stripped = true
+        return@flatMap emptyList()
       }
       val inDirectory = jars.inDirectory(source.path)
       val candidates = inDirectory ?: listOf(source.path)
@@ -257,8 +250,9 @@ class RecipeSynthesizer(
     /**
      * Whether it depends on the plugins' jars how the server starts. Not natively, where they all
      * start with it, nor with `bake = true`, which asks for a first start for whatever reason.
+     * There they only tell whether one is the project's own.
      */
-    fun looksIntoJars(recipe: PropelToml, selection: ModeSelection): Boolean =
+    fun dependsOnJars(recipe: PropelToml, selection: ModeSelection): Boolean =
         selection.mode == ReloadMode.DYNAMIC && mayStartOnce(recipe)
 
     private fun mayStartOnce(recipe: PropelToml) = recipe.snapshot.bake != true
@@ -291,14 +285,15 @@ class RecipeSynthesizer(
           is PluginSource.Remote -> "$WAITING_SOURCE/${plugin.fileName}"
         }
 
-    /** And where it says their list is. */
-    const val WAITING_LIST_NAME = "plugins.json"
     private const val WAITING_SOURCE = ".propel/session/waiting"
+    private const val WAITING_LIST_NAME = "plugins.json"
+
+    /** And where it says their list is. */
     const val WAITING_LIST = "$WAITING_SOURCE/$WAITING_LIST_NAME"
 
     /**
      * Where they are in the server directory, with the list. Mirror of the companion's
-     * `Dependencies.DIRECTORY` and `Dependencies.LIST`.
+     * `Dependencies.DIRECTORY`, as [WAITING_LIST_NAME] is of its `Dependencies.LIST`.
      */
     const val WAITING_DIR = ".propel-dev/waiting"
 
@@ -361,11 +356,11 @@ data class SynthesizedRecipe(
     val devWorld: DevWorld?,
     /**
      * The plugins that [recipe] has waiting, in the order to start them in. Whoever builds it has
-     * to provide the jars that are not the project's, under [RecipeSynthesizer.sourceOf].
+     * to provide the jars that are not the project's, under [RecipeSynthesizer.sourceOf], and a
+     * list of them all as [RecipeSynthesizer.WAITING_LIST], which may be empty. Null when there is
+     * to be none.
      */
-    val waiting: List<PluginJar> = emptyList(),
-    /** Whether a list of them belongs there as well, as [RecipeSynthesizer.WAITING_LIST]. */
-    val listsWaiting: Boolean = false,
+    val waiting: List<PluginJar>? = null,
 )
 
 /** The world the developer plays in, which the session keeps in `.propel/dev-world/`. */

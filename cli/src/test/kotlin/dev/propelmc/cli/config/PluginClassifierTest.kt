@@ -40,7 +40,7 @@ class PluginClassifierTest {
   }
 
   @Test
-  fun `TransitMap's way - TrainCarts waits, and BKCommonLib starts with the server`() {
+  fun `a library with an early start stays, and who builds on it waits`() {
     assertEquals(
         listOf("BKCommonLib") to listOf("Train_Carts"),
         split(
@@ -88,6 +88,15 @@ class PluginClassifierTest {
             buildsOn = listOf("Vault"),
         ),
     )
+    assertEquals(
+        listOf("Setup") to listOf("Vault"),
+        split(
+            plugin("Vault"),
+            plugin("Setup", loadbefore = listOf("vault")),
+            buildsOn = listOf("Vault"),
+        ),
+        "where Paper minds the case",
+    )
   }
 
   @Test
@@ -99,6 +108,14 @@ class PluginClassifierTest {
             plugin("NewVault", provides = listOf("Vault")),
             buildsOn = listOf("ECONOMY"),
         ),
+    )
+  }
+
+  @Test
+  fun `and with the spaces that Bukkit makes underscores of`() {
+    assertEquals(
+        emptyList<String>() to listOf("My_Vault"),
+        split(plugin("My_Vault"), buildsOn = listOf("My Vault")),
     )
   }
 
@@ -171,6 +188,34 @@ class PluginClassifierTest {
             plugin("B", softdepend = listOf("A")),
             buildsOn = listOf("A"),
         ),
+    )
+  }
+
+  @Test
+  fun `in a circle, nobody loads before its depend`() {
+    val addonFirst = plugin("Addon", depend = listOf("Core"))
+    assertEquals(
+        emptyList<String>() to listOf("Core", "Addon"),
+        split(plugin("Core", softdepend = listOf("Addon")), addonFirst, buildsOn = listOf("Core")),
+    )
+    assertEquals(
+        emptyList<String>() to listOf("Bridge", "A_Core", "Addon"),
+        split(
+            plugin("A_Core", softdepend = listOf("Bridge")),
+            plugin("Bridge", softdepend = listOf("Addon")),
+            plugin("Addon", depend = listOf("A_Core")),
+            buildsOn = listOf("A_Core"),
+        ),
+        "a longer one",
+    )
+    assertEquals(
+        emptyList<String>() to listOf("B", "A"),
+        split(
+            plugin("A", depend = listOf("B")),
+            plugin("B", depend = listOf("A")),
+            buildsOn = listOf("A"),
+        ),
+        "which Paper takes neither of",
     )
   }
 
