@@ -67,8 +67,8 @@ logic in `buildSrc/`.
   dev world, shows the build's state in the game. `MdsClient` reads the session's metadata,
   `DeployLoginLatch` holds logins until the deploy is complete, `WorldSyncHandler` is the server's
   end of `StateSync`, and `WorldLayout` knows where a Paper version keeps its worlds and players.
-  `DevWorldRouter` sends players to the dev world instead of the void one, and `OtherDimensions`
-  swaps the nether and the end.
+  `DevWorldRouter` sends players to the dev world instead of the void one, `OtherDimensions` swaps
+  the nether and the end, and `RandomNumbers` has each restored server draw its own.
 - **`agent`** — a Java agent without dependencies that records the CRC32 of the bytes each class was
   defined from, which is what a patch is verified against.
 
@@ -123,6 +123,10 @@ from then on; files put there later would be ignored and overwritten. For the sa
   with a named reason: a needless swap is cheap, stale code is not.
 - **One load per server**, of the plugin and of each that it builds on. There is no unload, and there
   must not be one.
+- **What the JVM holds in the snapshot is the same in every server restored from it.** The companion
+  renews the random generators once per restore, before anything is deployed: with those of the
+  snapshot, new entities get the ids of ones in the carried world, and Paper crashes over that. Think
+  of this for anything that a server only sets up as it starts.
 - **A pull disables the plugin, then those it builds on**, so that `onDisable` writes what they have in
   memory. A server that was pulled from is only good for being replaced.
 - **Only a server whose deploy succeeded is ever pulled from.** One that failed halfway must not

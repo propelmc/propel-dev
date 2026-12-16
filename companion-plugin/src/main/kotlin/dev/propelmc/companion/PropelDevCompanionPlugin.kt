@@ -28,9 +28,17 @@ open class PropelDevCompanionPlugin : JavaPlugin() {
 
   override fun onEnable() {
     val loginLatch = DeployLoginLatch(refresh = { metadata?.refresh() })
-    // Brings the session's token after a restore. The snapshot never holds one.
+    val randomNumbers = RandomNumbers(logger)
+    // Brings the session's token after a restore. The snapshot never holds one. So this is also how
+    // a restore is noticed, and before the CLI's first message, since that one needs the token.
     val metadata =
-        MdsClient(logger, onChange = { loginLatch.observe(it.version, it.deployPending) })
+        MdsClient(
+            logger,
+            onChange = {
+              loginLatch.observe(it.version, it.deployPending)
+              runOnMainThread(randomNumbers::renew)
+            },
+        )
     this.metadata = metadata
     val socket = buildSocketServer(metadata)
     val handler =

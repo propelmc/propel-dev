@@ -65,6 +65,12 @@ class LiveSessionTest {
   private val scope = SyncScope(LivePlugin.WORLD, LivePlugin.NAME, listOf(LivePlugin.LIBRARY))
   private val operator = UUID(26, 3)
 
+  /** What each server after the first drew at random. They had the same snapshot and files. */
+  private val drawn = mutableListOf<List<String>>()
+
+  private val worldProperties =
+      mapOf("level-type" to "minecraft:flat", "generator-settings" to EMPTY_LAND)
+
   private val recipe =
       PropelToml(
           server =
@@ -72,7 +78,7 @@ class LiveSessionTest {
                   "paper",
                   ServerSource.Managed(System.getProperty("propel.live.paper")),
                   eula = true,
-                  properties = mapOf("level-type" to "minecraft:flat", "online-mode" to false),
+                  properties = worldProperties + ("online-mode" to false),
               ),
           plugins = listOf(PluginSource.Path("libs/library.jar")),
           // Small, so that it fits beside whatever else runs.
@@ -103,9 +109,14 @@ class LiveSessionTest {
     return (result as TransferResult.Ok).value
   }
 
-  private fun awaitLog(text: String) {
+  /** Waits for [text] in the server's log, and answers what comes after it. */
+  private fun awaitLog(text: String): String {
     val deadline = System.currentTimeMillis() + 10_000
-    while (log.none { text in it }) {
+    while (true) {
+      log.firstOrNull { text in it }
+          ?.let {
+            return it.substringAfter(text).trim()
+          }
       check(System.currentTimeMillis() < deadline) { "\"$text\" is not in the log:\n$log" }
       Thread.sleep(20)
     }
@@ -122,10 +133,15 @@ class LiveSessionTest {
           try {
             println("  in Propel: ${server.timingsMs}")
             propel.streamLogs(server.id) { log += it.text }.use { firstServer(server, token) }
-            log.clear()
-            server = timed("reset") { propel.resetInstance(server.id) }
-            println("  in Propel: ${server.timingsMs}")
-            propel.streamLogs(server.id) { log += it.text }.use { nextServer(server, token) }
+            repeat(2) {
+              log.clear()
+              server = timed("reset") { propel.resetInstance(server.id) }
+              println("  in Propel: ${server.timingsMs}")
+              propel.streamLogs(server.id) { log += it.text }.use { nextServer(server, token) }
+            }
+            println("drawn at random: $drawn")
+            val values = drawn.flatten()
+            assertEquals(values.distinct(), values, "the servers drew the same random numbers")
             failedDeploy(propel, server, token)
           } finally {
             timed("kill") { propel.killInstance(server.id) }
@@ -167,7 +183,7 @@ class LiveSessionTest {
 
   // ── The deploys ─────────────────────────────────────────────────────
 
-  private val devWorld = DevWorld(LivePlugin.WORLD, null, mapOf("level-type" to "minecraft:flat"))
+  private val devWorld = DevWorld(LivePlugin.WORLD, null, worldProperties)
 
   private fun firstServer(server: Instance, token: String) {
     val state = project.resolve(".propel")
@@ -210,6 +226,7 @@ class LiveSessionTest {
       awaitLog("${LivePlugin.LIBRARY_KNEW}kept")
       awaitLog("${LivePlugin.FOUND}GOLD_BLOCK")
       awaitLog("${LivePlugin.FOUND_IN_NETHER}GOLD_BLOCK")
+      drawn += listOf(awaitLog(LivePlugin.ENTITY_ID), awaitLog(LivePlugin.DICE))
       val pulled = timed("pull, with ${LARGE shr 20} MB unchanged") { ok(sync.pull(scope)) }
       println("  ${pulled.changes}")
       assertTrue(pulled.changes.bytes < LARGE, "what has not changed is not sent")
@@ -287,5 +304,9 @@ class LiveSessionTest {
 
   private companion object {
     const val LARGE = 50 shl 20
+
+    /** Nothing lives here, as mobs would draw random numbers, too, and never the same amount. */
+    const val EMPTY_LAND =
+        """{"layers":[{"block":"minecraft:stone","height":1}],"biome":"minecraft:the_void"}"""
   }
 }

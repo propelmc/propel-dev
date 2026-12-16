@@ -17,13 +17,19 @@ import org.objectweb.asm.Opcodes
  *   getLogger().info("The block was ".concat(block.getType().toString()));
  *   block.setType(Material.GOLD_BLOCK);
  *   // The same once more in the NETHER.
+ *   Entity entity = block.getWorld().spawnEntity(block.getLocation(), EntityType.ARMOR_STAND);
+ *   getLogger().info("The entity's id is ".concat(entity.getUniqueId().toString()));
+ *   entity.remove(); // Each entity that the next server finds would draw an id, too.
+ *   int dice = ThreadLocalRandom.current().nextInt();
+ *   getLogger().info("The dice show ".concat(Integer.toString(dice)));
  *   getConfig().set("enabled", "yes");
  *   saveConfig();
  * }
  * ```
  *
- * So it fails without its world, and shows whether its world and its data are kept. It depends on
- * another one, which reads its data as early as a plugin can:
+ * So it fails without its world, and shows whether its world and its data are kept, and whether one
+ * server draws the random numbers of another. It depends on another plugin, which reads its data as
+ * early as a plugin can:
  * ```java
  * public void onLoad() {
  *   getLogger().info("The library knew ".concat(String.valueOf(getConfig().get("enabled"))));
@@ -41,18 +47,25 @@ internal object LivePlugin {
   const val FOUND = "The block was "
   const val NETHER = "_propel_void_nether"
   const val FOUND_IN_NETHER = "The nether's block was "
+  const val ENTITY_ID = "The entity's id is "
+  const val DICE = "The dice show "
   const val LIBRARY = "LiveLibrary"
   const val LIBRARY_KNEW = "The library knew "
   private const val CONFIG = "org/bukkit/configuration/file/FileConfiguration"
   private const val PLUGIN = "org/bukkit/plugin/java/JavaPlugin"
   private const val BLOCK = "org/bukkit/block/Block"
   private const val MATERIAL = "org/bukkit/Material"
+  private const val ENTITY = "org/bukkit/entity/Entity"
+  private const val ENTITY_TYPE = "org/bukkit/entity/EntityType"
+  private const val RANDOM = "java/util/concurrent/ThreadLocalRandom"
 
   fun write(jar: Path): Path =
       write(jar, NAME, "depend: [$LIBRARY]\n") {
         method("onEnable") {
           swapBlock(WORLD, FOUND)
           swapBlock(NETHER, FOUND_IN_NETHER)
+          spawnEntity()
+          throwDice()
           saveThatItWasEnabled()
         }
       }
@@ -137,6 +150,38 @@ internal object LivePlugin {
     visitVarInsn(Opcodes.ALOAD, 1)
     visitFieldInsn(Opcodes.GETSTATIC, MATERIAL, "GOLD_BLOCK", "L$MATERIAL;")
     apiCall(BLOCK, "setType", "(L$MATERIAL;)V")
+  }
+
+  /** Says which id an entity gets that is spawned at the place in the last local variable. */
+  private fun MethodVisitor.spawnEntity() {
+    visitVarInsn(Opcodes.ALOAD, 1)
+    apiCall(BLOCK, "getWorld", "()Lorg/bukkit/World;")
+    visitVarInsn(Opcodes.ALOAD, 1)
+    apiCall(BLOCK, "getLocation", "()Lorg/bukkit/Location;")
+    visitFieldInsn(Opcodes.GETSTATIC, ENTITY_TYPE, "ARMOR_STAND", "L$ENTITY_TYPE;")
+    val spawn = "(Lorg/bukkit/Location;L$ENTITY_TYPE;)L$ENTITY;"
+    apiCall("org/bukkit/World", "spawnEntity", spawn)
+    visitVarInsn(Opcodes.ASTORE, 2)
+
+    ownCall("getLogger", "()Ljava/util/logging/Logger;")
+    visitLdcInsn(ENTITY_ID)
+    visitVarInsn(Opcodes.ALOAD, 2)
+    apiCall(ENTITY, "getUniqueId", "()Ljava/util/UUID;")
+    call("java/util/UUID", "toString", "()Ljava/lang/String;")
+    logBoth()
+
+    visitVarInsn(Opcodes.ALOAD, 2)
+    apiCall(ENTITY, "remove", "()V")
+  }
+
+  private fun MethodVisitor.throwDice() {
+    ownCall("getLogger", "()Ljava/util/logging/Logger;")
+    visitLdcInsn(DICE)
+    visitMethodInsn(Opcodes.INVOKESTATIC, RANDOM, "current", "()L$RANDOM;", false)
+    call(RANDOM, "nextInt", "()I")
+    val toString = "(I)Ljava/lang/String;"
+    visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/Integer", "toString", toString, false)
+    logBoth()
   }
 
   private fun ClassWriter.method(name: String, body: MethodVisitor.() -> Unit) {
