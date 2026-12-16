@@ -71,4 +71,37 @@ class ProjectJarsTest {
     assertNull(jars.pluginName("garbage.jar"))
     assertNull(jars.pluginName("missing.jar"))
   }
+
+  @Test
+  fun `tells the plugins that an entry brings`() {
+    jar("libs/a.jar", "plugin.yml" to "name: A")
+    jar("libs/b.jar", "plugin.yml" to "name: B")
+
+    val found = jars.pluginsOf(PluginSource.Path("libs"))!!
+
+    assertEquals(listOf("A", "B"), found.map { it.descriptor.name })
+    assertEquals(listOf("a.jar", "b.jar"), found.map { it.fileName })
+    assertEquals(PluginSource.Path("libs/a.jar"), found.first().source, "this jar alone")
+    assertEquals("B", jars.pluginsOf(PluginSource.Path("libs/b.jar"))!!.single().descriptor.name)
+    jar("libs/library.jar", "a/A.class" to "")
+    assertNull(jars.pluginsOf(PluginSource.Path("libs")), "one of them cannot be told")
+    assertNull(jars.pluginsOf(PluginSource.Path("missing.jar")))
+  }
+
+  @Test
+  fun `one from elsewhere is known once its jar is here`() {
+    jar("cache/49cecb.jar", "plugin.yml" to "name: LuckPerms")
+    val source = PluginSource.Modrinth("luckperms", "5.5.71")
+    val here = RemoteJar("LuckPerms-5.5.71.jar", File(dir, "cache/49cecb.jar").toPath())
+
+    val found = ProjectJars(dir, mapOf(source to here)).pluginsOf(source)!!.single()
+
+    assertEquals("LuckPerms-5.5.71.jar", found.fileName)
+    assertEquals(source, found.source)
+    assertEquals("LuckPerms", found.descriptor.name)
+    assertNull(jars.pluginsOf(source), "nobody has it")
+    File(dir, "garbage.jar").writeText("not a zip")
+    val garbage = RemoteJar("a.jar", File(dir, "garbage.jar").toPath())
+    assertNull(ProjectJars(dir, mapOf(source to garbage)).pluginsOf(source))
+  }
 }

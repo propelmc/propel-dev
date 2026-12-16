@@ -6,6 +6,7 @@ import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.ServerSource
 import dev.propelmc.cli.config.ServerSpec
 import dev.propelmc.cli.propel.Blob
+import dev.propelmc.cli.propel.RequestBody
 import dev.propelmc.cli.propel.UploadedFile
 import dev.propelmc.cli.propel.UploadedInputs
 import java.nio.file.Files
@@ -40,7 +41,7 @@ class LocalInputsTest {
   private fun sha256(text: String) = Blob.of(text.toByteArray()).sha256
 
   private fun collect(recipe: PropelToml, provided: Map<String, ByteArray> = emptyMap()) =
-      LocalInputs(project, provided).collect(recipe)
+      LocalInputs(project, provided.mapValues { RequestBody.of(it.value) }).collect(recipe)
 
   @Test
   fun `a recipe without local inputs needs nothing`() {

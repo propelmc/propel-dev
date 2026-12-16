@@ -1,5 +1,6 @@
 package dev.propelmc.cli.session
 
+import com.google.gson.Gson
 import dev.propelmc.cli.config.ModeSelection
 import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.ReloadMode
@@ -95,5 +96,28 @@ class PlanTest {
     val native = plan(RequestedMode.NATIVE)
     assertTrue(native.needsSameServerAs(native))
     assertFalse(native.canStartFromBaseOf(native), "the plugin is in it")
+  }
+
+  // ── Before the build ────────────────────────────────────────────────
+
+  private fun leave(metadata: ProjectMetadata) =
+      File(project, "build/propel/metadata.json").run {
+        parentFile.mkdirs()
+        writeText(Gson().toJson(metadata))
+      }
+
+  @Test
+  fun `the last build tells which server the next one is likely to need`() {
+    assertNull(planner(RequestedMode.AUTO).foresee(), "there was none")
+    leave(shop)
+    assertTrue(plan().canStartFromBaseOf(planner(RequestedMode.AUTO).foresee()!!))
+    assertEquals(emptyList<String>(), gradle.calls.toList())
+  }
+
+  @Test
+  fun `nobody foresees a server that takes the plugin's jar, or that there cannot be`() {
+    leave(shop)
+    assertNull(planner(RequestedMode.NATIVE).foresee())
+    assertNull(planner(RequestedMode.AUTO, "velocity").foresee())
   }
 }

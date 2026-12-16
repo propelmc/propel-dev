@@ -254,10 +254,12 @@ internal object PropelTomlRules {
 
   // ── [vm], [java], [network], [snapshot] ─────────────────────────────
 
+  /** What is wrong with [mib] as a server's memory, or null. [field] is where it was said. */
+  fun memoryProblem(field: String, mib: Long): String? =
+      if (mib in MEMORY_MIB && mib % 2 == 0L) null else "$field: must be even and in $MEMORY_MIB"
+
   private fun MutableList<String>.vm(vm: VmSpec) {
-    vm.memoryMib?.let {
-      if (it !in MEMORY_MIB || it % 2 != 0L) add("vm.memory_mib: must be even and in $MEMORY_MIB")
-    }
+    vm.memoryMib?.let { memoryProblem("vm.memory_mib", it) }?.let(::add)
     vm.vcpus?.let { if (it !in VCPUS) add("vm.vcpus: must be in $VCPUS") }
     vm.runMib?.let {
       if (it !in MIN_RUN_MIB..UInt.MAX_VALUE.toLong()) {

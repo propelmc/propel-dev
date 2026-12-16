@@ -5,6 +5,7 @@ import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.RecipeSynthesizer
 import dev.propelmc.cli.config.ReloadMode
 import dev.propelmc.cli.config.RequestedMode
+import dev.propelmc.cli.config.UnsupportedRecipeException
 import dev.propelmc.cli.gradle.ProjectMetadata
 import dev.propelmc.cli.ui.TerminalUI
 
@@ -60,6 +61,21 @@ internal class Planner(
   /** Plans for what was just [compiled]. Costs nothing, so every round can ask. */
   fun plan(compiled: ProjectMetadata): Plan {
     recipe.plugin = compiled
+    return planFor(compiled)
+  }
+
+  /**
+   * What [plan] is likely to come to, by what the last build left behind, for whoever cannot wait
+   * for this one. Null without a last build, and natively, where the server takes the new jar.
+   */
+  fun foresee(): Plan? =
+      try {
+        build.last()?.let(::planFor)?.takeUnless { it.isNative }
+      } catch (_: UnsupportedRecipeException) {
+        null // The round that follows says so.
+      }
+
+  private fun planFor(compiled: ProjectMetadata): Plan {
     val wanted = recipe.effective(compiled)
     val selection = ModeSelection.of(requested, wanted.server, compiled)
     val world = RecipeSynthesizer.devWorld(wanted)

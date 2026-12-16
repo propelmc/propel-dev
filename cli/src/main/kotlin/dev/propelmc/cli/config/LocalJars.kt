@@ -3,15 +3,19 @@ package dev.propelmc.cli.config
 import dev.propelmc.cli.gradle.ProjectMetadata
 import java.io.File
 import java.io.IOException
+import java.nio.file.Path
 import java.util.zip.ZipFile
 
-/** What [RecipeSynthesizer] has to know about the jars a recipe names by path. */
+/** What [RecipeSynthesizer] has to know about the jars of a recipe. */
 interface LocalJars {
   /** The jars in the directory [path], relative to the project, or null when it is not one. */
   fun inDirectory(path: String): List<String>?
 
   /** The plugin's name in the `plugin.yml` or `paper-plugin.yml` of the jar [path], if any. */
   fun pluginName(path: String): String?
+
+  /** The plugins that [source] brings, or null when it is not known which, or what is in one. */
+  fun pluginsOf(source: PluginSource): List<PluginJar>?
 }
 
 /**
@@ -22,8 +26,15 @@ internal fun LocalJars.isOwnPlugin(jar: String, metadata: ProjectMetadata): Bool
     RecipePaths.normalize(jar) == RecipePaths.normalize(metadata.jarPath) ||
         pluginName(jar) == metadata.pluginName
 
-/** [LocalJars] over the project's own files. */
-class ProjectJars(private val projectDir: File) : LocalJars {
+/** The jar of a plugin from elsewhere, as this machine has it: [file] is called something else. */
+class RemoteJar(val fileName: String, val file: Path)
+
+/** [LocalJars] over the project's own files and those [remote] ones that are here by now. */
+class ProjectJars(
+    private val projectDir: File,
+    private val remote: Map<PluginSource.Remote, RemoteJar> = emptyMap(),
+    private val descriptors: PluginDescriptors = PluginDescriptors(),
+) : LocalJars {
 
   override fun inDirectory(path: String): List<String>? {
     val dir = File(projectDir, path)
@@ -49,6 +60,23 @@ class ProjectJars(private val projectDir: File) : LocalJars {
       null // Not a readable jar, which Propel reports better when it builds the snapshot.
     }
   }
+
+  override fun pluginsOf(source: PluginSource): List<PluginJar>? =
+      when (source) {
+        is PluginSource.Remote ->
+            remote[source]?.let { jar -> plugin(source, jar.fileName, jar.file)?.let(::listOf) }
+        is PluginSource.Path -> {
+          val paths = inDirectory(source.path) ?: listOf(source.path)
+          val plugins = paths.mapNotNull { path ->
+            val file = File(projectDir, path)
+            plugin(PluginSource.Path(path), file.name, file.toPath())
+          }
+          plugins.takeIf { it.size == paths.size }
+        }
+      }
+
+  private fun plugin(source: PluginSource, fileName: String, file: Path): PluginJar? =
+      descriptors.of(file)?.let { PluginJar(source, fileName, file, it) }
 
   /** As Propel takes a directory's jars: any case, not hidden. */
   private fun isPluginJar(name: String) = !name.startsWith('.') && name.endsWith(".jar", true)

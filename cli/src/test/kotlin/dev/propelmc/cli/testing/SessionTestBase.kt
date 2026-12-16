@@ -1,9 +1,13 @@
 package dev.propelmc.cli.testing
 
+import com.google.gson.Gson
 import dev.propelmc.cli.commands.DevOptions
 import dev.propelmc.cli.config.PropelTomlReader
 import dev.propelmc.cli.config.RequestedMode
+import dev.propelmc.cli.config.SnapshotTuning
+import dev.propelmc.cli.gradle.ProjectMetadata
 import dev.propelmc.cli.propel.PropelClient
+import dev.propelmc.cli.server.DevCache
 import dev.propelmc.cli.server.EmbeddedJars
 import dev.propelmc.cli.session.PropelDevSession
 import dev.propelmc.cli.session.SessionLimits
@@ -12,6 +16,7 @@ import dev.propelmc.cli.ui.InteractivePrompts
 import dev.propelmc.cli.ui.RecordingTerminal
 import dev.propelmc.cli.ui.TerminalUI
 import java.io.File
+import java.nio.file.Path
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import org.jline.utils.NonBlockingReader
@@ -29,6 +34,9 @@ import org.junit.jupiter.api.io.TempDir
 internal abstract class SessionTestBase {
 
   @TempDir lateinit var temp: File
+
+  /** In place of the user's own, which no test may touch. */
+  @TempDir lateinit var cacheDir: Path
   protected val project: File by lazy { temp.canonicalFile }
   protected val host = FakePropelHost()
 
@@ -99,6 +107,7 @@ internal abstract class SessionTestBase {
   @AfterEach
   fun endSessions() {
     host.buildGate.countDown()
+    host.spawnAnswerGate.countDown()
     sessions.forEach { it.stop() }
     host.close()
   }
@@ -135,6 +144,11 @@ internal abstract class SessionTestBase {
     )
   }
 
+  /** Leaves what Gradle writes about a build, which an early server goes by. */
+  protected fun leaveBuildOf(metadata: ProjectMetadata) {
+    write("build/propel/metadata.json", Gson().toJson(metadata))
+  }
+
   // ── The server ──────────────────────────────────────────────────────
 
   /** Does something on the server that runs now, as somebody in the game or the plugin would. */
@@ -151,6 +165,7 @@ internal abstract class SessionTestBase {
       instant: Boolean = true,
       port: Int? = null,
       isTty: Boolean = true,
+      parallelStart: Boolean = true,
       propel: () -> PropelClient = host::client,
   ): Running {
     val options =
@@ -162,10 +177,19 @@ internal abstract class SessionTestBase {
             instant = instant,
             port = port,
             debounceMs = 0,
+            parallelStart = parallelStart,
         )
     keyboard = Keyboard()
     val jars = EmbeddedJars(EmbeddedJars.load().companion, ByteArray(1))
-    val services = SessionServices(gradle, { propel() }, jars, limits)
+    val services =
+        SessionServices(
+            gradle,
+            { propel() },
+            jars,
+            limits,
+            DevCache(cacheDir),
+            SnapshotTuning(vcpus = 2),
+        )
     val prompts = InteractivePrompts(RecordingTerminal(isTty, scriptedReader = keyboard))
     return Running(PropelDevSession(options, ui, prompts, services)).also { sessions += it }
   }

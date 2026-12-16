@@ -236,4 +236,20 @@ class GradleBridgeTest {
   fun `MetadataResult TaskFailed exposes null via metadataOrNull`() {
     assertNull(MetadataResult.TaskFailed.metadataOrNull)
   }
+
+  // ── The last build ────────────────────────────────────────────────
+
+  @Test
+  fun `knows what the last build said, if it can be read`() {
+    val bridge = GradleBridge(tempDir, TerminalUI(RecordingTerminal()))
+    val file = File(tempDir, "build/propel/metadata.json")
+    assertNull(bridge.lastMetadata(), "there was none")
+    file.parentFile.mkdirs()
+    file.writeText(fixture("metadata-commandapi-real.json"))
+    assertEquals("build/libs", File(bridge.lastMetadata()!!.jarPath).parent)
+    for (broken in listOf("", "{\"jarPath\": \"bui", "{}", "[]")) {
+      file.writeText(broken)
+      assertNull(bridge.lastMetadata(), broken)
+    }
+  }
 }

@@ -18,6 +18,7 @@ import dev.propelmc.cli.config.PropelTomlReader
 import dev.propelmc.cli.config.RequestedMode
 import dev.propelmc.cli.gradle.GradleBridge
 import dev.propelmc.cli.gradle.PaperVersionDetector
+import dev.propelmc.cli.session.EarlyStart
 import dev.propelmc.cli.session.EulaRecord
 import dev.propelmc.cli.session.PropelDevSession
 import dev.propelmc.cli.session.SessionFailedException
@@ -40,6 +41,8 @@ internal data class DevOptions(
     /** The host port players join on, or null to let Propel pick one. */
     val port: Int?,
     val debounceMs: Long,
+    /** Whether the first server may start while Gradle still compiles. */
+    val parallelStart: Boolean = true,
 )
 
 /**
@@ -94,6 +97,7 @@ internal class DevCommand(
               instant = !noInstant,
               port = port,
               debounceMs = debounce,
+              parallelStart = EarlyStart.isWanted(System.getenv()),
           )
       describe(options)
       startSession(options)

@@ -1,6 +1,7 @@
 package dev.propelmc.cli.config
 
 import dev.propelmc.cli.gradle.ProjectMetadata
+import dev.propelmc.cli.testing.pluginJar
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -13,10 +14,13 @@ class RecipeSynthesizerTest {
   private class FakeJars(
       val directories: Map<String, List<String>> = emptyMap(),
       val names: Map<String, String> = emptyMap(),
+      val plugins: Map<PluginSource, List<PluginJar>> = emptyMap(),
   ) : LocalJars {
     override fun inDirectory(path: String) = directories[path]
 
     override fun pluginName(path: String) = names[path]
+
+    override fun pluginsOf(source: PluginSource) = plugins[source]
   }
 
   private val metadata =
@@ -31,6 +35,8 @@ class RecipeSynthesizerTest {
   private val dynamic = ModeSelection(ReloadMode.DYNAMIC, null, instant = true)
   private val native = ModeSelection(ReloadMode.NATIVE, "reason", instant = true)
   private val bare = native.copy(instant = false)
+
+  private val tuning = SnapshotTuning(vcpus = 6)
 
   private val paper = ServerSpec("paper", ServerSource.Managed("26.3"), eula = true)
   private val companion = PluginSource.Path(".propel/session/propel-dev-companion.jar")
@@ -65,18 +71,13 @@ class RecipeSynthesizerTest {
       selection: ModeSelection = dynamic,
       jars: LocalJars = FakeJars(),
       metadata: ProjectMetadata = this.metadata,
-  ) = RecipeSynthesizer(jars).synthesize(recipe, metadata, selection)
+      tuning: SnapshotTuning = this.tuning,
+  ) = RecipeSynthesizer(jars, tuning).synthesize(recipe, metadata, selection)
 
   // ── The whole recipe ────────────────────────────────────────────────
 
   @Test
   fun `a dynamic session adds what it needs and keeps the rest`() {
-    val warmup =
-        Warmup(
-            "propeldev warmup-world",
-            "World warmup (done|failed)",
-            HumanDuration(30_000),
-        )
     assertEquals(
         full.copy(
             name = null,
@@ -109,7 +110,7 @@ class RecipeSynthesizerTest {
                     ),
                 ),
             network = full.network.copy(ports = listOf(8123, 7173)),
-            snapshot = full.snapshot.copy(warmup = full.snapshot.warmup + warmup),
+            snapshot = full.snapshot.copy(prep = false),
         ),
         synthesize(full).recipe,
     )
@@ -223,14 +224,7 @@ class RecipeSynthesizerTest {
     val synthesized = synthesize(ciRecipe).recipe
     assertNull(synthesized.snapshot.ready)
     assertEquals(
-        listOf(
-            Warmup("shop seed", expect = null),
-            Warmup(
-                RecipeSynthesizer.WARMUP_COMMAND,
-                RecipeSynthesizer.WARMUP_EXPECT,
-                HumanDuration(30_000),
-            ),
-        ),
+        listOf(Warmup("shop seed", expect = null)),
         synthesized.snapshot.warmup,
     )
 
@@ -239,6 +233,63 @@ class RecipeSynthesizerTest {
     val kept = synthesize(withoutOwn).recipe
     assertEquals("log:Shop enabled", kept.snapshot.ready)
     assertEquals("seeded", kept.snapshot.warmup.first().expect)
+  }
+
+  // ── What the recipe leaves open ─────────────────────────────────────
+
+  @Test
+  fun `a snapshot is made for a server that is built often, unless the recipe says otherwise`() {
+    val lean = synthesize().recipe
+    assertEquals(VmSpec(memoryMib = 1536, vcpus = 6), lean.vm)
+    assertEquals(SnapshotSpec(settle = HumanDuration(0), prep = false, bake = false), lean.snapshot)
+    assertNull(lean.snapshot.warmupJoin, "Propel's default spares the first player the wait")
+
+    val said =
+        PropelToml(
+            paper,
+            vm = VmSpec(memoryMib = 2048, vcpus = 1),
+            snapshot = SnapshotSpec(settle = HumanDuration(5), prep = true, warmupJoin = false),
+        )
+    val kept = synthesize(said).recipe
+    assertEquals(said.vm, kept.vm)
+    assertEquals(said.snapshot.copy(bake = false), kept.snapshot)
+  }
+
+  @Test
+  fun `a heap was chosen for the memory that Propel gives a server`() {
+    val vm = synthesize(PropelToml(paper, java = JavaSpec(heap = "1536M"))).recipe.vm
+    assertEquals(VmSpec(vcpus = 6), vm)
+  }
+
+  @Test
+  fun `the memory that the environment asks for is held to Propel's rules`() {
+    assertEquals(3072, synthesize(tuning = tuning.copy(memoryMib = 3072)).recipe.vm.memoryMib)
+    for (size in listOf(0L, 1001L, 100L)) {
+      val e =
+          assertThrows(PropelTomlException::class.java) {
+            synthesize(tuning = tuning.copy(memoryMib = size))
+          }
+      assertEquals("The environment has a problem", e.headline)
+      assertTrue(e.problems.single().startsWith("PROPEL_DEV_MEMORY_MIB: must be even"), e.message)
+    }
+    val vm = VmSpec(memoryMib = 2048)
+    val said = synthesize(PropelToml(paper, vm = vm), tuning = tuning.copy(memoryMib = 1))
+    assertEquals(2048, said.recipe.vm.memoryMib, "the recipe goes first")
+  }
+
+  @Test
+  fun `natively everything is left to Propel`() {
+    val recipe = synthesize(selection = native, tuning = tuning.copy(memoryMib = 1)).recipe
+    assertEquals(VmSpec(), recipe.vm)
+    assertEquals(SnapshotSpec(), recipe.snapshot)
+  }
+
+  @Test
+  fun `a world is loaded before the snapshot on request`() {
+    val warmup =
+        Warmup("propeldev warmup-world", "World warmup (done|failed)", HumanDuration(30_000))
+    val recipe = synthesize(full, tuning = tuning.copy(warmupWorld = true)).recipe
+    assertEquals(full.snapshot.warmup + warmup, recipe.snapshot.warmup)
   }
 
   // ── The plugins it builds on ────────────────────────────────────────
@@ -271,10 +322,200 @@ class RecipeSynthesizerTest {
   @Test
   fun `where nobody waits, the server is not told to`() {
     assertFalse(waits in synthesize(full).recipe.java.args, "it builds on none")
-    assertNull(synthesize(full).recipe.snapshot.bake)
+    assertNull(synthesize(full).recipe.snapshot.bake, "but what LuckPerms needs, nobody knows")
     val natively = synthesize(full, native, metadata = withDependency).recipe
     assertFalse(waits in natively.java.args, "they start with the server")
     assertEquals(full.snapshot, natively.snapshot)
+  }
+
+  // ── One start ───────────────────────────────────────────────────────
+
+  private val vault = PluginSource.Path("libs/Vault.jar")
+  private val other = PluginSource.Path("libs/Else.jar")
+
+  private fun known(vararg plugins: Pair<PluginSource, PluginDescriptor>) =
+      FakeJars(
+          plugins = plugins.associate { (from, it) -> from to listOf(pluginJar(it, source = from)) }
+      )
+
+  private val mapped = PluginDescriptor("LuckPerms", isMojangMapped = true)
+  private val both =
+      known(
+          luckperms to mapped,
+          other to PluginDescriptor("Else"),
+          vault to PluginDescriptor("Vault"),
+      )
+  private val withPlugins = PropelToml(paper, plugins = listOf(luckperms, other))
+
+  private fun assertStartsTwice(
+      recipe: PropelToml = withPlugins,
+      jars: LocalJars = both,
+      why: String,
+  ) {
+    val synthesized = synthesize(recipe, jars = jars, metadata = withDependency)
+    assertTrue(waits in synthesized.recipe.java.args, why)
+    assertEquals(true, synthesized.recipe.snapshot.bake, why)
+    assertEquals(recipe.plugins + companion, synthesized.recipe.plugins, why)
+    assertTrue(synthesized.waiting.isEmpty() && !synthesized.listsWaiting, why)
+    assertTrue(synthesized.recipe.files.none { "waiting" in it.dest }, why)
+  }
+
+  @Test
+  fun `where the jars tell who waits, the server starts once, with them in their place`() {
+    val recipe =
+        withPlugins.copy(
+            plugins = listOf(luckperms, other, vault),
+            snapshot = SnapshotSpec(ready = "log:LuckPerms enabled"),
+        )
+    val synthesized =
+        synthesize(
+            recipe,
+            jars = both,
+            metadata = metadata.copy(softdepend = listOf("Vault", "LuckPerms")),
+        )
+
+    assertEquals(listOf(other, companion), synthesized.recipe.plugins)
+    assertEquals(false, synthesized.recipe.snapshot.bake)
+    assertFalse(waits in synthesized.recipe.java.args)
+    assertNull(synthesized.recipe.snapshot.ready, "nobody says that yet")
+    assertEquals(listOf("LuckPerms", "Vault"), synthesized.waiting.map { it.descriptor.name })
+    assertTrue(synthesized.listsWaiting)
+    assertEquals(
+        listOf(
+            FileCopy(".propel/session/waiting/LuckPerms.jar", ".propel-dev/waiting/LuckPerms.jar"),
+            FileCopy("libs/Vault.jar", ".propel-dev/waiting/Vault.jar"),
+            FileCopy(".propel/session/waiting/plugins.json", ".propel-dev/waiting/plugins.json"),
+        ),
+        synthesized.recipe.files.dropLast(1),
+    )
+    assertEquals(
+        synthesized.recipe,
+        PropelTomlReader.read(PropelTomlWriter.write(synthesized.recipe)),
+    )
+  }
+
+  @Test
+  fun `a directory gives way to those of its jars that start with the server`() {
+    val libs = PluginSource.Path("libs")
+    val jars =
+        FakeJars(
+            plugins =
+                mapOf(
+                    libs to
+                        listOf(
+                            pluginJar(PluginDescriptor("Else")),
+                            pluginJar(PluginDescriptor("LuckPerms")),
+                        )
+                )
+        )
+    val recipe = PropelToml(paper, plugins = listOf(libs))
+    assertEquals(
+        listOf(PluginSource.Path("libs/Else.jar"), companion),
+        synthesize(recipe, jars = jars, metadata = withDependency).recipe.plugins,
+    )
+    assertEquals(listOf(libs, companion), synthesize(recipe, jars = jars).recipe.plugins)
+  }
+
+  @Test
+  fun `the companion hears that nobody waits, as it would look for them otherwise`() {
+    val early = known(luckperms to PluginDescriptor("LuckPerms", startsEarly = true))
+    val recipe =
+        PropelToml(
+            paper,
+            plugins = listOf(luckperms),
+            snapshot = SnapshotSpec(ready = "log:LuckPerms enabled"),
+        )
+    val synthesized = synthesize(recipe, jars = early, metadata = withDependency)
+
+    assertEquals(listOf(luckperms, companion), synthesized.recipe.plugins)
+    assertEquals(false, synthesized.recipe.snapshot.bake)
+    assertTrue(synthesized.waiting.isEmpty() && synthesized.listsWaiting)
+    assertEquals(".propel-dev/waiting/plugins.json", synthesized.recipe.files.first().dest)
+    assertEquals("log:LuckPerms enabled", synthesized.recipe.snapshot.ready, "it runs there")
+    assertFalse(synthesize(recipe, jars = early).listsWaiting, "a plugin that builds on none")
+  }
+
+  @Test
+  fun `a server whose jars do not tell enough starts twice`() {
+    assertStartsTwice(jars = known(luckperms to mapped), why = "one that cannot be read")
+    val twins = known(luckperms to mapped, other to PluginDescriptor("luckperms"))
+    assertStartsTwice(jars = twins, why = "two of one name")
+    for (dest in listOf("plugins/More.jar", "./plugins//more.JAR")) {
+      val recipe = withPlugins.copy(files = listOf(FileCopy("More.jar", dest)))
+      val synthesized = synthesize(recipe, jars = both, metadata = withDependency).recipe
+      assertEquals(true, synthesized.snapshot.bake, dest)
+    }
+    val seeded =
+        paper.copy(
+            source = ServerSource.Jar("paper.jar"),
+            seedFiles = listOf(SeedFile("plugins/More.jar", "https://a.org/M.jar", "0".repeat(64))),
+        )
+    val known = known(luckperms to mapped)
+    assertStartsTwice(
+        PropelToml(seeded, plugins = listOf(luckperms)),
+        known,
+        "a plugin among the seed files",
+    )
+    val asked = withPlugins.copy(snapshot = SnapshotSpec(bake = true))
+    assertStartsTwice(asked, why = "the recipe asks for it")
+  }
+
+  @Test
+  fun `and so does one with a plugin that downloads, as only Propel's bake has a network`() {
+    val downloads = PluginDescriptor("LuckPerms", downloads = true)
+    val waits = known(luckperms to downloads, other to PluginDescriptor("Else"))
+    assertStartsTwice(jars = waits, why = "one that waits")
+    val stays = known(luckperms to mapped, other to PluginDescriptor("Else", downloads = true))
+    assertStartsTwice(jars = stays, why = "one that does not")
+
+    fun bakes(recipe: PropelToml, metadata: ProjectMetadata = withDependency) =
+        synthesize(recipe, jars = waits, metadata = metadata).recipe.snapshot.bake
+    assertEquals(false, bakes(withPlugins.copy(network = NetworkSpec(egress = "nat"))))
+    val told = withPlugins.copy(snapshot = SnapshotSpec(bake = false))
+    assertEquals(false, bakes(told), "the recipe says that nobody downloads")
+    assertNull(bakes(withPlugins, metadata), "nobody waits, and Propel bakes with a network")
+  }
+
+  @Test
+  fun `and one that would have to translate a waiting plugin for each restored server`() {
+    val unmapped = known(luckperms to mapped, vault to PluginDescriptor("Vault"))
+    val onVault = metadata.copy(depend = listOf("Vault"))
+    fun startsOnce(server: ServerSpec, metadata: ProjectMetadata): Boolean {
+      val recipe = PropelToml(server, plugins = listOf(luckperms, vault))
+      return synthesize(recipe, jars = unmapped, metadata = metadata).recipe.snapshot.bake == false
+    }
+    val versions =
+        mapOf(
+            "1.20.4" to true,
+            "1.20.5" to false,
+            "1.21" to false,
+            "1.21.11" to false,
+            "26.1" to true,
+            "26.3" to true,
+            "1.21-rc1" to false,
+        )
+    for ((version, once) in versions) {
+      val server = paper.copy(source = ServerSource.Managed(version))
+      assertEquals(once, startsOnce(server, onVault), version)
+      assertTrue(startsOnce(server, withDependency), "$version, with Mojang's names")
+    }
+    val own = paper.copy(source = ServerSource.Jar("paper.jar"))
+    assertFalse(startsOnce(own, onVault), "whose version nobody knows")
+  }
+
+  @Test
+  fun `the project's own plugin is taken out, also where it comes from elsewhere`() {
+    val published = PluginSource.Modrinth("shop", "0.9")
+    val recipe =
+        PropelToml(
+            paper,
+            plugins = listOf(published, other),
+            snapshot = SnapshotSpec(ready = "log:Shop enabled"),
+        )
+    val jars = known(published to PluginDescriptor("Shop"), other to PluginDescriptor("Else"))
+    val synthesized = synthesize(recipe, jars = jars).recipe
+    assertEquals(listOf(other, companion), synthesized.plugins)
+    assertNull(synthesized.snapshot.ready)
   }
 
   @Test
