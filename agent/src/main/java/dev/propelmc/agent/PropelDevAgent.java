@@ -65,10 +65,27 @@ public class PropelDevAgent {
      */
     private static volatile String[] recordedPrefixes = new String[0];
 
+    /**
+     * As the agent's argument: record nothing until {@link #setRecordedPackages} says what. For a
+     * snapshot that serves more than one project, and so cannot know their packages. No class name
+     * starts with it. Mirror of the CLI's {@code RecipeSynthesizer.RECORD_LATER}.
+     */
+    static final String RECORD_LATER = "-";
+
     public static void premain(String args, Instrumentation inst) {
         instrumentation = inst;
         recordedPrefixes = parsePrefixes(args);
         inst.addTransformer(new CrcRecorder());
+    }
+
+    /**
+     * Records the classes of these packages from here on, in place of what the agent's argument
+     * named. Takes the same form: comma-separated packages, or nothing for every class. What was
+     * defined before is not recorded after the fact, so the companion calls this before it loads
+     * the plugin.
+     */
+    public static void setRecordedPackages(String args) {
+        recordedPrefixes = parsePrefixes(args);
     }
 
     /**

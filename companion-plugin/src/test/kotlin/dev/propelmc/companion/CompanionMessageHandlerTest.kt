@@ -7,6 +7,7 @@ import dev.propelmc.companion.host.HostLoadReport
 import dev.propelmc.companion.host.HostLoadRequest
 import dev.propelmc.companion.host.HostLoadResult
 import dev.propelmc.companion.host.HostLoadStatus
+import dev.propelmc.companion.host.HostPluginsInstalled
 import dev.propelmc.companion.host.InnerPluginHost
 import dev.propelmc.companion.host.ReflectionProbe
 import dev.propelmc.companion.host.UnsupportedPaperVersionException
@@ -710,6 +711,8 @@ class CompanionMessageHandlerTest {
     }
 
     override fun sendFilesPushed(report: HostFilesPushed) = error("not this handler's")
+
+    override fun sendPluginsInstalled(report: HostPluginsInstalled) = error("not this handler's")
 
     override fun sendFilesDelta(header: HostFilesDelta, bundle: File?) = error("not this handler's")
   }

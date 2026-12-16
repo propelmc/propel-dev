@@ -2,6 +2,7 @@ package dev.propelmc.cli.ipc
 
 import dev.propelmc.cli.instant.CompanionLink
 import dev.propelmc.cli.instant.RedefineCapability
+import dev.propelmc.cli.sync.SyncPaths
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -102,6 +103,7 @@ internal class CompanionClient(
   private val instantReports = LinkedBlockingQueue<InstantSwapReport>()
   private val worldReports = LinkedBlockingQueue<WorldReport>()
   private val pushReports = LinkedBlockingQueue<FilesPushed>()
+  private val installReports = LinkedBlockingQueue<PluginsInstalled>()
   @Volatile private var pull: PendingPull<*>? = null
 
   override val isConnected: Boolean
@@ -235,6 +237,7 @@ internal class CompanionClient(
       is CompanionEvent.InstantReport -> instantReports.put(event.report)
       is CompanionEvent.WorldOpReport -> worldReports.put(event.report)
       is CompanionEvent.PushReport -> pushReports.put(event.report)
+      is CompanionEvent.InstallReport -> installReports.put(event.report)
       is CompanionEvent.Delta -> receiveDelta(connection, reader, event.header)
       // LoadProgress is a streamed stage with no consumer yet; a
       // Welcome outside the handshake and an unknown line are likewise ignored.
@@ -293,13 +296,69 @@ internal class CompanionClient(
       request: PushFilesRequest,
       timeoutMs: Long,
       write: (OutputStream) -> Unit,
-  ): TransferResult<FilesPushed> {
+  ): TransferResult<FilesPushed> =
+      sendBundle(
+          CompanionWire.encodePushFiles(request),
+          request.requestId,
+          timeoutMs,
+          write,
+          pushReports,
+      ) { report ->
+        report
+            .takeIf { it.requestId == request.requestId }
+            ?.let {
+              TransferResult.of(it, it.status, it.message ?: "the server could not take the files")
+            }
+      }
+
+  /**
+   * As [pushFiles], for a bundle of plugins. Once it is there, the server may keep the data of
+   * other [dependencies] than it said before.
+   */
+  fun installPlugins(
+      request: InstallPluginsRequest,
+      timeoutMs: Long,
+      write: (OutputStream) -> Unit,
+  ): TransferResult<PluginsInstalled> {
+    val result =
+        sendBundle(
+            CompanionWire.encodeInstallPlugins(request),
+            request.requestId,
+            timeoutMs,
+            write,
+            installReports,
+        ) { report ->
+          report
+              .takeIf { it.requestId == request.requestId }
+              ?.let {
+                TransferResult.of(
+                    it,
+                    it.status,
+                    it.message ?: "the server could not take the plugins",
+                )
+              }
+        }
+    if (result is TransferResult.Ok) {
+      dependencies = result.value.dependencies.filter(SyncPaths::isName)
+    }
+    return result
+  }
+
+  /** Sends [header] and a bundle after it, then waits for what [accept] takes as the answer. */
+  private fun <T> sendBundle(
+      header: String,
+      requestId: String,
+      timeoutMs: Long,
+      write: (OutputStream) -> Unit,
+      answers: LinkedBlockingQueue<T>,
+      accept: (T) -> TransferResult<T>?,
+  ): TransferResult<T> {
     val deadline = System.currentTimeMillis() + timeoutMs
-    val aborted = AtomicReference<TransferResult<FilesPushed>?>()
+    val aborted = AtomicReference<TransferResult<Nothing>?>()
     val sent =
         sendWithDeadline(deadline, aborted) {
-          if (!send(CompanionWire.encodePushFiles(request))) return@sendWithDeadline false
-          Chunks.send(request.requestId, ::send, write)
+          if (!send(header)) return@sendWithDeadline false
+          Chunks.send(requestId, ::send, write)
           true
         }
     aborted.get()?.let {
@@ -308,17 +367,17 @@ internal class CompanionClient(
     if (!sent) return TransferResult.ServerExited
     val remaining = (deadline - System.currentTimeMillis()).coerceAtLeast(0L)
     return await(
-        pushReports,
+        answers,
         remaining,
         onDisconnected = { TransferResult.ServerExited },
         onTimeout = { TransferResult.TimedOut },
-        accept = { it.takeIf { r -> r.requestId == request.requestId }?.toResult() },
+        accept = accept,
     )
   }
 
   private fun sendWithDeadline(
       deadline: Long,
-      aborted: AtomicReference<TransferResult<FilesPushed>?>,
+      aborted: AtomicReference<TransferResult<Nothing>?>,
       block: () -> Boolean,
   ): Boolean {
     val finished = CountDownLatch(1)
@@ -361,10 +420,6 @@ internal class CompanionClient(
       socketRef.getAndSet(null)?.close()
     } catch (_: IOException) {}
   }
-
-  private fun FilesPushed.toResult(): TransferResult<FilesPushed> =
-      if (status == TransferStatus.OK) TransferResult.Ok(this)
-      else TransferResult.Failed(message ?: "the server could not take the files")
 
   /**
    * Asks for what has changed on the server and hands the bundle to [receive], which runs on the

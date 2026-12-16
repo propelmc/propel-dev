@@ -17,15 +17,17 @@ import dev.propelmc.cli.sync.SyncPaths
  * `load` ([LoadRequest] + type tag), `instantSwap` ([InstantSwapRequest] — in-place patch),
  * `worldRefresh` ([WorldRefreshRequest] — secondary-world (re)load), `worldWarmup`
  * ([WorldWarmupRequest] — throwaway-world load-path warmup), `pushFiles` ([PushFilesRequest]) and
- * its `chunk`s, `pullDelta` ([PullDeltaRequest]), `deployComplete` and `deployFailed` (let the
- * players in who wait for this build, or turn them away).
+ * its `chunk`s, `installPlugins` ([InstallPluginsRequest]) with `chunk`s of its own, `pullDelta`
+ * ([PullDeltaRequest]), `deployComplete` and `deployFailed` (let the players in who wait for this
+ * build, or turn them away).
  *
  * Companion → CLI ([CompanionEvent]): `welcome` (handshake reply + server-state snapshot + the
  * JVM's redefine capability), `ready` (explicit server-readiness event — an established connection
  * proves the COMPANION is alive, not that the server is player-ready, so readiness is always a
  * streamed event and never inferred from the connection), `saveComplete`, `loadProgress` (streamed
  * load stages), `report` ([LoadReport]), `instantReport` ([InstantSwapReport]), `worldReport`
- * ([WorldReport]), `filesPushed` ([FilesPushed]), `filesDelta` ([FilesDelta]) and its `chunk`s.
+ * ([WorldReport]), `filesPushed` ([FilesPushed]), `pluginsInstalled` ([PluginsInstalled]),
+ * `filesDelta` ([FilesDelta]) and its `chunk`s.
  */
 internal object CompanionWire {
   /**
@@ -33,9 +35,10 @@ internal object CompanionWire {
    * shape, so a base snapshot holding another companion fails the handshake with a reason instead
    * of misreading messages. Version 6 was the first over Propel's forwarded port. Version 7 adds
    * payloads, the transfer of files, the deploy signals and a refresh that generates a world.
-   * Version 8 adds the data of the plugins that the developer's builds on.
+   * Version 8 adds the data of the plugins that the developer's builds on. Version 9 adds the
+   * installation of plugins into a running server.
    */
-  const val PROTOCOL_VERSION = 8
+  const val PROTOCOL_VERSION = 9
 
   const val STATE_SAVING = "saving"
   const val STATE_BUILDING = "building"
@@ -51,6 +54,7 @@ internal object CompanionWire {
   private const val TYPE_WORLD_REFRESH = "worldRefresh"
   private const val TYPE_WORLD_WARMUP = "worldWarmup"
   private const val TYPE_PUSH_FILES = "pushFiles"
+  private const val TYPE_INSTALL_PLUGINS = "installPlugins"
   private const val TYPE_PULL_DELTA = "pullDelta"
   private const val TYPE_DEPLOY_COMPLETE = "deployComplete"
   private const val TYPE_DEPLOY_FAILED = "deployFailed"
@@ -62,6 +66,7 @@ internal object CompanionWire {
   private const val TYPE_INSTANT_REPORT = "instantReport"
   private const val TYPE_WORLD_REPORT = "worldReport"
   private const val TYPE_FILES_PUSHED = "filesPushed"
+  private const val TYPE_PLUGINS_INSTALLED = "pluginsInstalled"
   private const val TYPE_FILES_DELTA = "filesDelta"
 
   private val gson = Gson()
@@ -98,6 +103,9 @@ internal object CompanionWire {
   fun encodeWorldWarmup(request: WorldWarmupRequest): String = tagged(request, TYPE_WORLD_WARMUP)
 
   fun encodePushFiles(request: PushFilesRequest): String = tagged(request, TYPE_PUSH_FILES)
+
+  fun encodeInstallPlugins(request: InstallPluginsRequest): String =
+      tagged(request, TYPE_INSTALL_PLUGINS)
 
   fun encodePullDelta(request: PullDeltaRequest): String = tagged(request, TYPE_PULL_DELTA)
 
@@ -146,6 +154,7 @@ internal object CompanionWire {
       TYPE_INSTANT_REPORT -> obj.decodeAs<InstantSwapReport> { CompanionEvent.InstantReport(it) }
       TYPE_WORLD_REPORT -> obj.decodeAs<WorldReport> { CompanionEvent.WorldOpReport(it) }
       TYPE_FILES_PUSHED -> obj.decodeAs<FilesPushed> { CompanionEvent.PushReport(it) }
+      TYPE_PLUGINS_INSTALLED -> obj.decodeAs<PluginsInstalled> { CompanionEvent.InstallReport(it) }
       TYPE_FILES_DELTA -> obj.decodeAs<FilesDelta> { CompanionEvent.Delta(it) }
       else -> null
     }
@@ -225,6 +234,9 @@ internal sealed interface CompanionEvent {
 
   /** Terminal answer to a `pushFiles` request. */
   data class PushReport(val report: FilesPushed) : CompanionEvent
+
+  /** Terminal answer to an `installPlugins` request. */
+  data class InstallReport(val report: PluginsInstalled) : CompanionEvent
 
   /** Answer to a `pullDelta` request; unless it failed, the chunks of a bundle follow. */
   data class Delta(val header: FilesDelta) : CompanionEvent

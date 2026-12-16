@@ -15,8 +15,9 @@ import org.junit.jupiter.api.Test
 /**
  * Replays what a real CLI sent in a deploy to Paper 26.3 at protocol 8,
  * `fixtures/protocol-log-deploy.ndjson`, into a live [CompanionSocketServer]. Only its token was
- * replaced. A log has no payloads, so zeros of the same length stand in for them. The CLI module's
- * twin replays the other direction.
+ * replaced, and here the version in its hello: later ones only added messages. A log has no
+ * payloads, so zeros of the same length stand in for them. The CLI module's twin replays the other
+ * direction.
  */
 class DeployReplayTest {
 
@@ -66,8 +67,12 @@ class DeployReplayTest {
     server.use {
       Socket(InetAddress.getLoopbackAddress(), server.start()).use { socket ->
         for (line in capturedSends()) {
-          val payload = gson.fromJson(line, JsonObject::class.java).get("payload")?.asInt ?: 0
-          socket.outputStream.write("$line\n".toByteArray() + ByteArray(payload))
+          val message = gson.fromJson(line, JsonObject::class.java)
+          val payload = message.get("payload")?.asInt ?: 0
+          if (message.has("protocolVersion")) {
+            message.addProperty("protocolVersion", CompanionSocketServer.PROTOCOL_VERSION)
+          }
+          socket.outputStream.write("$message\n".toByteArray() + ByteArray(payload))
         }
         val deadline = System.currentTimeMillis() + 5_000
         while (pulls.size < 2 && System.currentTimeMillis() < deadline) Thread.sleep(10)

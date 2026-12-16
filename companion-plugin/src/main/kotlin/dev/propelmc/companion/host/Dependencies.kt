@@ -14,13 +14,18 @@ import java.util.jar.JarFile
 import java.util.logging.Level
 import java.util.logging.Logger
 import org.bukkit.Server
-import org.bukkit.event.server.ServerLoadEvent
-import org.bukkit.help.GenericCommandHelpTopic
-import org.bukkit.plugin.InvalidDescriptionException
-import org.bukkit.plugin.InvalidPluginException
 import org.bukkit.plugin.Plugin
 import org.bukkit.plugin.PluginLoadOrder
-import org.bukkit.plugin.UnknownDependencyException
+
+/** One plugin whose jar waits for its data. Mirror of the CLI's `WaitingPlugin`. */
+class WaitingPlugin(
+    val name: String = "",
+    val jar: String = "",
+    val provides: List<String> = emptyList(),
+) {
+  /** Whether `depend: [wanted]` means this one, by Bukkit's rules. */
+  fun goesBy(wanted: String) = (provides + name).any { it.equals(wanted, ignoreCase = true) }
+}
 
 /**
  * The plugins that the developer's plugin builds on, whose data the project keeps as it keeps the
@@ -33,11 +38,12 @@ import org.bukkit.plugin.UnknownDependencyException
  *
  * Their jars wait in [directory], out of Paper's sight, and in a restored server [start] puts them
  * back, once their data and the world are there and right before the developer's plugin. They get
- * there in one of two ways. Where the CLI can tell who they are, it puts them there with their
- * list, and the server starts only once before its snapshot. Where it can't, or where they need a
- * first start, Propel starts the server twice: once with the network, where the plugins download
- * what they need and make their files, and once more for the snapshot. As the first one stops,
- * [setAside] moves them.
+ * there in one of three ways. Where the CLI can tell who they are, the server starts only once
+ * before its snapshot: either without any of the project's plugins, and the CLI sends those that
+ * wait to each restored server ([haveWait]), or with their jars and their list in its files. Where
+ * the CLI can't tell, or where they need a first start, Propel starts the server twice: once with
+ * the network, where the plugins download what they need and make their files, and once more for
+ * the snapshot. As the first one stops, [setAside] moves them.
  *
  * **The CLI's `PluginClassifier` mirrors [find], [setAside] and the order**: the same plugins have
  * to wait either way.
@@ -54,22 +60,12 @@ class Dependencies(
     private val wait: Boolean = System.getProperty(WAIT_PROPERTY).toBoolean(),
 ) {
 
-  /** One plugin whose jar is in [directory]. Mirror of the CLI's `BaseSnapshotPreparer.Waiting`. */
-  private class Waiting(
-      val name: String = "",
-      val jar: String = "",
-      val provides: List<String> = emptyList(),
-  ) {
-    /** Whether `depend: [wanted]` means this one, by Bukkit's rules. */
-    fun goesBy(wanted: String) = (provides + name).any { it.equals(wanted, ignoreCase = true) }
-  }
-
   /** Their names in the order they load in. Each is one directory's name. */
   @Volatile
   var names: List<String> = emptyList()
     private set
 
-  private var waiting = emptyList<Waiting>()
+  private var waiting = emptyList<WaitingPlugin>()
   private var running = emptySet<String>()
 
   /** Whether they run by now, so that nothing can replace their files any more. */
@@ -78,12 +74,12 @@ class Dependencies(
 
   private val list = File(directory, LIST)
   private val paperDependencies = mutableMapOf<Plugin, PaperDependencies>()
+  private val late = LatePlugins(server, logger)
 
   /** The server has started, and has every plugin that it loads itself. */
   fun serverStarted(companion: Plugin) {
     if (list.isFile) {
-      waiting = readList().filter { server.pluginManager.getPlugin(it.name) == null }
-      names = waiting.map { it.name }
+      takeNoteOfWaiting()
     } else if (!wait) {
       names = find(companion).map { it.name }
       haveStarted = true
@@ -91,9 +87,33 @@ class Dependencies(
     }
   }
 
-  private fun readList(): List<Waiting> =
+  /**
+   * Has [plugins], whose jars are in [directory] by now, wait in a server that has started without
+   * them, and whose snapshot knows of none. They take the place of those sent before.
+   */
+  fun haveWait(plugins: List<WaitingPlugin>) {
+    if (haveStarted && waiting.isNotEmpty()) {
+      throw IOException("the plugins that the project's builds on run already")
+    }
+    writeList(plugins)
+    takeNoteOfWaiting()
+    haveStarted = false
+  }
+
+  private fun takeNoteOfWaiting() {
+    waiting = readList().filter { server.pluginManager.getPlugin(it.name) == null }
+    names = waiting.map { it.name }
+  }
+
+  private fun writeList(plugins: List<WaitingPlugin>) {
+    Files.createDirectories(directory.toPath())
+    val unfinished = File(directory, "$LIST.tmp").apply { writeText(GSON.toJson(plugins)) }
+    Files.move(unfinished.toPath(), list.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
+  }
+
+  private fun readList(): List<WaitingPlugin> =
       try {
-        GSON.fromJson(list.readText(), Array<Waiting>::class.java).orEmpty().toList()
+        GSON.fromJson(list.readText(), Array<WaitingPlugin>::class.java).orEmpty().toList()
       } catch (e: JsonParseException) {
         logger.log(Level.WARNING, "Cannot tell which plugins were set aside", e)
         emptyList()
@@ -175,10 +195,9 @@ class Dependencies(
       // Paper's own copy where it has made one, which it does not have to translate again.
       for (plugin in leaving) jars.getValue(plugin).let { it.copyTo(aside(it.name), true) }
       val entries = leaving.map {
-        Waiting(it.name, jars.getValue(it).name, it.description.provides)
+        WaitingPlugin(it.name, jars.getValue(it).name, it.description.provides)
       }
-      val unfinished = File(directory, "$LIST.tmp").apply { writeText(GSON.toJson(entries)) }
-      Files.move(unfinished.toPath(), list.toPath(), ATOMIC_MOVE)
+      writeList(entries)
       entries.forEach { Files.delete(inPlugins(it.jar).toPath()) }
     } catch (e: IOException) {
       logger.log(Level.WARNING, "Could not set ${leaving.joinToString { it.name }} aside", e)
@@ -235,42 +254,19 @@ class Dependencies(
     if (haveStarted) return
     haveStarted = true
     waiting.forEach(::load)
-    val permissions = PermissionRegistrar(server, logger)
-    // As the server has them now: a plugin may put another in its place as it is loaded.
-    val loaded = names.mapNotNull(server.pluginManager::getPlugin)
-    for (plugin in loaded) {
-      permissions.register(plugin.description)
-      server.pluginManager.enablePlugin(plugin)
-    }
-    running = names.filter(::isEnabled).toSet()
-    if (loaded.isEmpty()) return
-    loaded.forEach(::addHelp)
-    BrigadierSync.sync(server)
+    running = late.enable(names)
   }
 
-  /** Paper fills `/help` once, as it starts. */
-  private fun addHelp(plugin: Plugin) {
-    for (name in plugin.description.commands.keys) {
-      val command = server.getPluginCommand("${plugin.name}:$name".lowercase()) ?: continue
-      server.helpMap.addTopic(GenericCommandHelpTopic(command))
-    }
-  }
-
-  private fun load(entry: Waiting) {
+  private fun load(entry: WaitingPlugin) {
     val problem =
         try {
           val jar = inPlugins(entry.jar)
           Files.move(aside(entry.jar).toPath(), jar.toPath(), REPLACE_EXISTING)
-          // This calls its onLoad as well.
-          server.pluginManager.loadPlugin(jar)
+          late.load(jar)
           return
         } catch (e: IOException) {
           e
-        } catch (e: InvalidPluginException) {
-          e
-        } catch (e: InvalidDescriptionException) {
-          e
-        } catch (e: UnknownDependencyException) {
+        } catch (e: LateLoadException) {
           e
         }
     logger.log(Level.SEVERE, "Could not load ${entry.name}", problem)
@@ -292,16 +288,8 @@ class Dependencies(
     else waiting.find { it.goesBy(name) }?.name
   }
 
-  /**
-   * Tells the plugins that waited, and [plugin], that the server has loaded. Paper did so when it
-   * started, and a plugin may leave a part of its own start to that.
-   */
-  fun announceServerLoad(plugin: Plugin) {
-    val late = names + plugin.name
-    val event = ServerLoadEvent(ServerLoadEvent.LoadType.STARTUP)
-    val listeners = event.handlers.registeredListeners.filter { it.plugin.name in late }
-    tellLate(event, listeners, server.pluginManager, logger)
-  }
+  /** Tells the plugins that waited, and [plugin], that the server has loaded. */
+  fun announceServerLoad(plugin: Plugin) = late.announceServerLoad(names + plugin.name)
 
   private fun isEnabled(name: String) = server.pluginManager.getPlugin(name)?.isEnabled == true
 

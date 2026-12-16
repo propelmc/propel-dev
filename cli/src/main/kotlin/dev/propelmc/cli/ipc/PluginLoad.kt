@@ -22,6 +22,8 @@ internal data class LoadRequest(
     val classesDirs: List<String> = emptyList(),
     val resourcesDir: String = "",
     val runtimeClasspath: List<String> = emptyList(),
+    /** Whose classes the agent has to record for a patch, every one's if there are none. */
+    val recordedPackages: List<String> = emptyList(),
 ) {
   companion object {
     /** Asks after a plugin that the server loads itself, as it starts. */

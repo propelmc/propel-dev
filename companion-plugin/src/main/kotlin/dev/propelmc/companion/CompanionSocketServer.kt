@@ -4,8 +4,10 @@ import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonParseException
 import com.google.gson.JsonPrimitive
+import dev.propelmc.companion.host.HostInstallPluginsRequest
 import dev.propelmc.companion.host.HostLoadReport
 import dev.propelmc.companion.host.HostLoadRequest
+import dev.propelmc.companion.host.HostPluginsInstalled
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -39,6 +41,9 @@ interface CompanionIpc {
   /** Terminal answer to a `pushFiles` request. */
   fun sendFilesPushed(report: HostFilesPushed)
 
+  /** Terminal answer to an `installPlugins` request. */
+  fun sendPluginsInstalled(report: HostPluginsInstalled)
+
   /** Answer to a `pullDelta` request, with the bundle that follows it. Blocks until it is sent. */
   fun sendFilesDelta(header: HostFilesDelta, bundle: File?)
 }
@@ -55,6 +60,8 @@ class CompanionMessages(
     val onWorldWarmup: (HostWorldWarmupRequest) -> Unit = {},
     /** The files come as the stream, which is only there during the call. */
     val onPushFiles: (HostPushFilesRequest, InputStream) -> Unit = { _, _ -> },
+    /** As for [onPushFiles]. */
+    val onInstallPlugins: (HostInstallPluginsRequest, InputStream) -> Unit = { _, _ -> },
     val onPullDelta: (HostPullDeltaRequest) -> Unit = {},
     val onDeployComplete: () -> Unit = {},
     val onDeployFailed: () -> Unit = {},
@@ -97,7 +104,7 @@ class CompanionSocketServer(
 ) : CompanionIpc, AutoCloseable {
   companion object {
     /** Mirror of the CLI's `CompanionWire.PROTOCOL_VERSION`. */
-    const val PROTOCOL_VERSION = 8
+    const val PROTOCOL_VERSION = 9
 
     /** Mirror of the CLI's `RecipeSynthesizer.COMPANION_PORT`. */
     const val DEFAULT_PORT = 7173
@@ -113,6 +120,7 @@ class CompanionSocketServer(
     private const val TYPE_WORLD_REFRESH = "worldRefresh"
     private const val TYPE_WORLD_WARMUP = "worldWarmup"
     private const val TYPE_PUSH_FILES = "pushFiles"
+    private const val TYPE_INSTALL_PLUGINS = "installPlugins"
     private const val TYPE_PULL_DELTA = "pullDelta"
     private const val TYPE_DEPLOY_COMPLETE = "deployComplete"
     private const val TYPE_DEPLOY_FAILED = "deployFailed"
@@ -122,6 +130,7 @@ class CompanionSocketServer(
     private const val TYPE_SAVE_COMPLETE = "saveComplete"
     private const val TYPE_LOAD_PROGRESS = "loadProgress"
     private const val TYPE_FILES_PUSHED = "filesPushed"
+    private const val TYPE_PLUGINS_INSTALLED = "pluginsInstalled"
     private const val TYPE_FILES_DELTA = "filesDelta"
 
     private const val HANDSHAKE_TIMEOUT_MS = 5_000
@@ -182,6 +191,9 @@ class CompanionSocketServer(
   override fun sendWorldReport(report: HostWorldReport) = sendTagged(report, TYPE_WORLD_REPORT)
 
   override fun sendFilesPushed(report: HostFilesPushed) = sendTagged(report, TYPE_FILES_PUSHED)
+
+  override fun sendPluginsInstalled(report: HostPluginsInstalled) =
+      sendTagged(report, TYPE_PLUGINS_INSTALLED)
 
   override fun sendFilesDelta(header: HostFilesDelta, bundle: File?) {
     // To the connection that asked, which a new one may replace halfway: that one would get chunks
@@ -394,6 +406,13 @@ class CompanionSocketServer(
     }
   }
 
+  /** The messages that are nothing but their type. */
+  private val signals =
+      mapOf(
+          TYPE_DEPLOY_COMPLETE to messages.onDeployComplete,
+          TYPE_DEPLOY_FAILED to messages.onDeployFailed,
+      )
+
   private fun dispatchDecoded(reader: FrameReader, frame: Frame) {
     val obj = frame.message ?: return
     try {
@@ -406,24 +425,27 @@ class CompanionSocketServer(
             messages.onWorldRefresh(gson.fromJson(obj, HostWorldRefreshRequest::class.java))
         TYPE_WORLD_WARMUP ->
             messages.onWorldWarmup(gson.fromJson(obj, HostWorldWarmupRequest::class.java))
-        TYPE_PUSH_FILES ->
-            receiveFiles(reader, gson.fromJson(obj, HostPushFilesRequest::class.java))
+        TYPE_PUSH_FILES,
+        TYPE_INSTALL_PLUGINS -> receiveFiles(reader, type, obj)
         TYPE_PULL_DELTA ->
             messages.onPullDelta(gson.fromJson(obj, HostPullDeltaRequest::class.java))
-        TYPE_DEPLOY_COMPLETE -> messages.onDeployComplete()
-        TYPE_DEPLOY_FAILED -> messages.onDeployFailed()
         Chunks.TYPE -> {} // Of a transfer that was broken off.
-        else -> logger.fine("Unknown companion socket message type: $type")
+        else -> signals[type]?.invoke() ?: logger.fine("Unknown message type on the socket: $type")
       }
     } catch (e: JsonParseException) {
       logger.warning("Invalid companion socket message: ${e.message}")
     }
   }
 
-  private fun receiveFiles(reader: FrameReader, request: HostPushFilesRequest) {
-    val chunks = ChunkInputStream(request.requestId, reader::read) { dispatch(reader, it) }
+  private fun receiveFiles(reader: FrameReader, type: String, obj: JsonObject) {
+    val chunks =
+        ChunkInputStream(obj.string("requestId").orEmpty(), reader::read) { dispatch(reader, it) }
     try {
-      messages.onPushFiles(request, chunks)
+      if (type == TYPE_PUSH_FILES) {
+        messages.onPushFiles(gson.fromJson(obj, HostPushFilesRequest::class.java), chunks)
+      } else {
+        messages.onInstallPlugins(gson.fromJson(obj, HostInstallPluginsRequest::class.java), chunks)
+      }
     } finally {
       chunks.drain()
     }
