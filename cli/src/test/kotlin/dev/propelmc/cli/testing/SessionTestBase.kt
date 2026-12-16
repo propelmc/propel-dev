@@ -43,7 +43,9 @@ internal abstract class SessionTestBase {
         runtimeClasspath = listOf(file("libs/money-1.0.jar")),
     )
   }
-  private val typed = LinkedBlockingQueue<Int>()
+
+  /** The last session's. One that has ended may still be reading from its own. */
+  private var keyboard = Keyboard()
   private val sessions = mutableListOf<Running>()
 
   protected open val limits =
@@ -161,9 +163,10 @@ internal abstract class SessionTestBase {
             port = port,
             debounceMs = 0,
         )
+    keyboard = Keyboard()
     val jars = EmbeddedJars(EmbeddedJars.load().companion, ByteArray(1))
     val services = SessionServices(gradle, { propel() }, jars, limits)
-    val prompts = InteractivePrompts(RecordingTerminal(isTty, scriptedReader = Keyboard()))
+    val prompts = InteractivePrompts(RecordingTerminal(isTty, scriptedReader = keyboard))
     return Running(PropelDevSession(options, ui, prompts, services)).also { sessions += it }
   }
 
@@ -176,8 +179,8 @@ internal abstract class SessionTestBase {
   ): Running = round(WATCHING) { begin(mode, freshWorld, instant, port) }
 
   protected fun press(key: Char) {
-    typed += key.code
-    typed += '\n'.code
+    keyboard.typed += key.code
+    keyboard.typed += '\n'.code
   }
 
   /** Does something and waits until the session is done with it, and [ends] as it should. */
@@ -214,7 +217,9 @@ internal abstract class SessionTestBase {
       assertFalse(screen.writes.any { text in it }, "\"$text\" is in:\n${screen.raw}")
 
   /** Blocks as a terminal does, and never ends. */
-  private inner class Keyboard : NonBlockingReader() {
+  private class Keyboard : NonBlockingReader() {
+    val typed = LinkedBlockingQueue<Int>()
+
     override fun read(timeout: Long, isPeek: Boolean): Int =
         typed.poll(timeout, TimeUnit.MILLISECONDS) ?: READ_EXPIRED
 

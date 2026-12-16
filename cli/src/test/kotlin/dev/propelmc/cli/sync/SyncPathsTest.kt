@@ -53,6 +53,21 @@ class SyncPathsTest {
   }
 
   @Test
+  fun `each plugin's data is a root of its own`() {
+    assertEquals("world", SyncPaths.rootOf("world/region/r.0.0.mca"))
+    assertEquals("ops.json", SyncPaths.rootOf("ops.json"))
+    assertEquals("plugins/Shop", SyncPaths.rootOf("plugins/Shop/lang/en.yml"))
+    assertEquals("plugins/Shop", SyncPaths.rootOf("plugins/Shop"))
+    assertEquals("plugins", SyncPaths.rootOf("plugins"))
+  }
+
+  @Test
+  fun `a name is one directory's`() {
+    assertTrue(SyncPaths.isName("My Plugin"))
+    for (name in listOf("", "..", "a/b", "a\\b")) assertFalse(SyncPaths.isName(name), name)
+  }
+
+  @Test
   fun `refuses a path no file could have`() {
     assertFalse(SyncPaths.isSafe("a".repeat(5_000)))
   }

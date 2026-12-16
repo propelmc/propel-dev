@@ -7,7 +7,17 @@ import dev.propelmc.cli.ui.TerminalUI
 import dev.propelmc.cli.util.formatDurationMs
 import dev.propelmc.cli.util.rethrowInterrupt
 import dev.propelmc.cli.world.SeedWorldTracker
+import dev.propelmc.cli.world.SyncScope
 import java.io.IOException
+
+/** What the next server does not get from the one before it. Each includes those before it. */
+internal enum class StartOver {
+  NOTHING,
+
+  /** The data of the plugins that the project's builds on. The world and its own data stay. */
+  DEPENDENCIES,
+  EVERYTHING,
+}
 
 /**
  * Hands the project's [DevState] from one server to the next: fetches what the old one has, and
@@ -17,9 +27,25 @@ internal class StateKeeper(
     private val ui: TerminalUI,
     private val host: ServerHost,
     private val limits: SessionLimits,
-    /** Whether the next server begins with a new world. Holds until one has been made ready. */
-    var startsOver: Boolean,
+    startOver: StartOver,
 ) {
+  /** What the next server begins without. Holds until the state has been made ready for one. */
+  var startOver = startOver
+    private set
+
+  /** The plugins that the project's builds on, as the last server has told. Null before that. */
+  var dependencies: List<String>? = null
+
+  /** Has the next server begin without [what], and without what it was already to begin without. */
+  fun startOverWithout(what: StartOver) {
+    startOver = maxOf(startOver, what)
+  }
+
+  /** The next server begins with everything after all. */
+  fun keepEverything() {
+    startOver = StartOver.NOTHING
+  }
+
   /** The state whose world has been made ready in this session. */
   private var prepared: DevState? = null
 
@@ -31,15 +57,18 @@ internal class StateKeeper(
    * may never come, and then what happens on [current] from here on is worth saving.
    */
   fun handOver(current: DevServer?, next: Plan): Boolean {
-    val isReady = !next.hasCompanion || !startsOver && next.state.isSameWorldAs(prepared)
+    val newWorld = startOver == StartOver.EVERYTHING
+    val isReady = !next.hasCompanion || !newWorld && next.state.isSameWorldAs(prepared)
     // Before the plugin is stopped or a world thrown away for a seed that is not there.
     if (!isReady) next.state.requireSeed()
-    if (current != null && !startsOver && !save(current, limits.saveMs)) {
+    if (current != null && !newWorld && !save(current, limits.saveMs)) {
       sayItStays(current)
       return false
     }
     if (!isReady) prepare(next.state)
-    startsOver = false
+    // Without the companion a server is given nothing, and nothing has to go.
+    if (startOver == StartOver.DEPENDENCIES && next.hasCompanion) forgetDependencies(next.state)
+    keepEverything()
     return true
   }
 
@@ -50,7 +79,7 @@ internal class StateKeeper(
       )
 
   private fun prepare(state: DevState) {
-    val found = if (startsOver) state.reset() else state.prepare()
+    val found = if (startOver == StartOver.EVERYTHING) state.reset() else state.prepare()
     prepared = state
     when (found) {
       SeedWorldTracker.State.SEEDED ->
@@ -65,8 +94,14 @@ internal class StateKeeper(
     }
   }
 
+  private fun forgetDependencies(state: DevState) {
+    val forgotten = state.forgetDependencies(dependencies)
+    if (forgotten.isEmpty()) ui.status("No other plugin had any data to start over")
+    else ui.success("Data of ${forgotten.joinToString()} starts fresh")
+  }
+
   /**
-   * Fetches the world, the players and the plugin's data from [current], within [timeoutMs]. False
+   * Fetches the world, the players and the plugins' data from [current], within [timeoutMs]. False
    * when they arrived but could not be put away: then nothing may take that server's place.
    *
    * A server that does not answer at all is different. It may never do so again, as with a plugin
@@ -85,7 +120,10 @@ internal class StateKeeper(
             companion.sendStatus(CompanionWire.STATE_SAVING)
             current.isPluginStopped = true
             val left = (deadline - System.currentTimeMillis()).coerceAtLeast(0)
-            pull(StateSync(state.store, companion, left), state)
+            pull(
+                StateSync(state.store, companion, left),
+                state.scopeWith(companion.dependencies),
+            )
           }
         }
     when (result) {
@@ -109,9 +147,9 @@ internal class StateKeeper(
     return true
   }
 
-  private fun pull(sync: StateSync, state: DevState): TransferResult<StateSync.Pulled> =
+  private fun pull(sync: StateSync, scope: SyncScope): TransferResult<StateSync.Pulled> =
       try {
-        sync.pull(state.scope)
+        sync.pull(scope)
       } catch (e: IOException) {
         e.rethrowInterrupt()
         TransferResult.Failed(e.message ?: e.javaClass.simpleName)

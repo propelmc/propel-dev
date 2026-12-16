@@ -116,6 +116,34 @@ class CompanionWireTest {
   }
 
   @Test
+  fun `a welcome names the plugins whose data is kept, each fit to be a directory`() {
+    fun namesIn(dependencies: String) =
+        (CompanionWire.decode("""{"type":"welcome","protocolVersion":8$dependencies}""")
+                as CompanionEvent.Welcome)
+            .dependencies
+
+    assertEquals(
+        listOf("Train_Carts", "My Lib"),
+        namesIn(""","dependencies":["Train_Carts","../up","a/b","",null,{"a":1},"..","My Lib"]"""),
+    )
+    for (none in listOf("", ""","dependencies":[]""", ""","dependencies":"Vault"""")) {
+      assertEquals(emptyList<String>(), namesIn(none), none)
+    }
+  }
+
+  @Test
+  fun `a failed load says which plugin was the reason, if it was another`() {
+    fun reasonIn(more: String) =
+        (CompanionWire.decode("""{"type":"report","requestId":"r1","status":"failed"$more}""")
+                as CompanionEvent.Report)
+            .report
+            .failedDependency
+
+    assertEquals("Vault", reasonIn(""","failedDependency":"Vault""""))
+    assertNull(reasonIn(""))
+  }
+
+  @Test
   fun `decodes an ok worldReport into the typed event`() {
     val event =
         CompanionWire.decode(

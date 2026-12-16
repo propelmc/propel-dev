@@ -77,6 +77,7 @@ object PropelTomlWriter {
           "max_age" to snapshot.maxAge?.toString(),
           "debug_exec" to snapshot.debugExec,
           "warmup_join" to snapshot.warmupJoin,
+          "bake" to snapshot.bake,
       )
 
   private fun warmup(warmup: Warmup): Map<String, Any> =

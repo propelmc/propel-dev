@@ -1,9 +1,11 @@
 package dev.propelmc.cli.ipc
 
 import com.google.gson.Gson
+import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParseException
 import dev.propelmc.cli.instant.RedefineCapability
+import dev.propelmc.cli.sync.SyncPaths
 
 /**
  * Wire codec for the CLI↔companion socket: NDJSON — one JSON object per line, UTF-8, discriminated
@@ -31,8 +33,9 @@ internal object CompanionWire {
    * shape, so a base snapshot holding another companion fails the handshake with a reason instead
    * of misreading messages. Version 6 was the first over Propel's forwarded port. Version 7 adds
    * payloads, the transfer of files, the deploy signals and a refresh that generates a world.
+   * Version 8 adds the data of the plugins that the developer's builds on.
    */
-  const val PROTOCOL_VERSION = 7
+  const val PROTOCOL_VERSION = 8
 
   const val STATE_SAVING = "saving"
   const val STATE_BUILDING = "building"
@@ -130,6 +133,7 @@ internal object CompanionWire {
               protocolVersion = obj.int("protocolVersion"),
               serverReady = obj.bool("serverReady"),
               capability = obj.capability("capability"),
+              dependencies = obj.names("dependencies"),
           )
       TYPE_READY -> CompanionEvent.Ready
       TYPE_SAVE_COMPLETE -> CompanionEvent.SaveComplete
@@ -167,6 +171,13 @@ internal object CompanionWire {
   private fun JsonObject.bool(name: String, default: Boolean = false): Boolean =
       get(name)?.takeIf { it.isJsonPrimitive }?.asBoolean ?: default
 
+  /** The strings in an array that can each be the name of one directory. */
+  private fun JsonObject.names(name: String): List<String> =
+      (get(name)?.takeIf { it.isJsonArray }?.asJsonArray ?: JsonArray())
+          .filter { it.isJsonPrimitive }
+          .map { it.asString }
+          .filter(SyncPaths::isName)
+
   /**
    * The redefine capability enum, or [RedefineCapability.NONE] for an absent/unknown value — a
    * companion advertising a tier this CLI doesn't know degrades to "can't patch", never to a tier
@@ -184,12 +195,14 @@ internal sealed interface CompanionEvent {
   /**
    * Handshake reply. [serverReady] snapshots whether `ServerLoadEvent` already fired — the CLI may
    * be reconnecting to a long-running server. [capability] is the live JVM's redefine tier — a
-   * property of the running server process, so per-connection is exactly per-JVM.
+   * property of the running server process, so per-connection is exactly per-JVM. [dependencies]
+   * are the plugins whose data is to be kept, with the developer's plugin's.
    */
   data class Welcome(
       val protocolVersion: Int,
       val serverReady: Boolean,
       val capability: RedefineCapability = RedefineCapability.NONE,
+      val dependencies: List<String> = emptyList(),
   ) : CompanionEvent
 
   /** The server finished full startup (`ServerLoadEvent`). */

@@ -4,6 +4,7 @@ import java.lang.reflect.Constructor
 import java.util.logging.Logger
 import org.bukkit.Server
 import org.bukkit.command.PluginCommand
+import org.bukkit.command.SimpleCommandMap
 import org.bukkit.help.GenericCommandHelpTopic
 import org.bukkit.plugin.Plugin
 import org.bukkit.plugin.PluginDescriptionFile
@@ -43,6 +44,8 @@ class CommandRegistrar(private val server: Server, private val logger: Logger) {
       }
       server.helpMap.addTopic(GenericCommandHelpTopic(command))
     }
+    // Those in `commands.yml` that lead to a command which came late: Paper has dropped them.
+    (server.commandMap as? SimpleCommandMap)?.registerServerAliases()
     BrigadierSync.sync(server)
   }
 

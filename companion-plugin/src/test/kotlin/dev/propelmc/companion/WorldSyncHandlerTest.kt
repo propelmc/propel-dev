@@ -1,158 +1,23 @@
 package dev.propelmc.companion
 
-import dev.propelmc.companion.sync.BundleReader
-import dev.propelmc.companion.sync.BundleWriter
 import dev.propelmc.companion.sync.FileStamp
 import dev.propelmc.companion.sync.stampOf
 import dev.propelmc.companion.testing.WorldsServerMock
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.OutputStream
 import java.nio.file.Files
-import java.util.UUID
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.logging.Logger
 import org.bukkit.World
-import org.bukkit.WorldCreator
-import org.bukkit.event.world.ChunkLoadEvent
-import org.bukkit.plugin.PluginDescriptionFile
-import org.bukkit.plugin.java.JavaPlugin
-import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotSame
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeFalse
-import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
-import org.mockbukkit.mockbukkit.MockBukkit
-import org.mockbukkit.mockbukkit.entity.OfflinePlayerMock
-import org.mockbukkit.mockbukkit.world.WorldMock
 
-/** [WorldSyncHandler] on both layouts, with the answers it would send. */
-class WorldSyncHandlerTest {
-
-  @TempDir lateinit var root: File
-  private lateinit var server: WorldsServerMock
-  private lateinit var others: OtherDimensions
-  private lateinit var sync: WorldSyncHandler
-  private val ipc = RecordingIpc()
-  private val alice = UUID(1, 1)
-  private val level
-    get() = File(root, WorldsServerMock.VOID)
-
-  private class RecordingIpc : CompanionIpc by unexpected() {
-    val pushed = mutableListOf<HostFilesPushed>()
-    val deltas = mutableListOf<HostFilesDelta>()
-    var files = emptyMap<String, String>()
-    var deleted = emptyList<String>()
-
-    override fun sendFilesPushed(report: HostFilesPushed) {
-      pushed += report
-    }
-
-    override fun sendFilesDelta(header: HostFilesDelta, bundle: File?) {
-      deltas += header
-      val contents = linkedMapOf<String, ByteArrayOutputStream>()
-      deleted = buildList {
-        bundle?.inputStream()?.use { input ->
-          BundleReader(input)
-              .read(
-                  object : BundleReader.Target {
-                    override fun open(path: String): OutputStream =
-                        ByteArrayOutputStream().also { contents[path] = it }
-
-                    override fun deleted(path: String) {
-                      add(path)
-                    }
-                  }
-              )
-        }
-      }
-      files = contents.mapValues { it.value.toString(Charsets.UTF_8) }
-    }
-  }
-
-  @BeforeEach fun setUp() = start(modern = false)
-
-  private fun start(modern: Boolean) {
-    if (MockBukkit.isMocked()) MockBukkit.unmock()
-    server = MockBukkit.mock(WorldsServerMock(root, modern))
-    server.addDefaultWorld()
-    server.playerList.addOfflinePlayer(OfflinePlayerMock(alice, "Alice"))
-    others = OtherDimensions(server)
-    val now = { task: () -> Unit -> task() }
-    sync =
-        WorldSyncHandler(
-            server,
-            root,
-            Logger.getLogger("sync").apply { useParentHandlers = false },
-            ipc,
-            WorldSyncHandler.Threads(main = now, background = now),
-            others,
-        )
-  }
-
-  @AfterEach fun tearDown() = MockBukkit.unmock()
-
-  private fun file(path: String) = File(root, path)
-
-  private fun write(path: String, text: String) =
-      file(path).apply {
-        parentFile.mkdirs()
-        writeText(text)
-      }
-
-  private fun bundle(write: BundleWriter.() -> Unit): ByteArray {
-    val out = ByteArrayOutputStream()
-    BundleWriter(out).apply(write).finish()
-    return out.toByteArray()
-  }
-
-  private fun push(vararg files: Pair<String, String>, world: String = "dev"): HostFilesPushed {
-    val bundle = bundle { for ((path, text) in files) file(path, text.byteInputStream()) }
-    return pushBundle(bundle, world)
-  }
-
-  private fun pushBundle(bundle: ByteArray, world: String = "dev"): HostFilesPushed {
-    sync.handlePush(HostPushFilesRequest("p", world, "MyPlugin"), bundle.inputStream())
-    val report = ipc.pushed.last()
-    assertEquals("p", report.requestId)
-    assertEquals(
-        emptyList<String>(),
-        file(".propel-dev").list().orEmpty().filter { it.startsWith("incoming") },
-        "nothing half-unpacked may stay behind",
-    )
-    return report
-  }
-
-  private fun pull(vararg manifest: Pair<String, String>): HostFilesDelta {
-    val stamps = manifest.toMap().mapValues { stampOf(it.value.byteInputStream()) }
-    sync.handlePull(HostPullDeltaRequest("d", "dev", "MyPlugin", stamps))
-    val header = ipc.deltas.last()
-    assertEquals("d", header.requestId)
-    assertEquals(
-        emptyList<String>(),
-        file(".propel-dev").list().orEmpty().filter { it.startsWith("outgoing") },
-        "the spooled delta must be gone once it is sent",
-    )
-    return header
-  }
-
-  private fun loadDevWorld() {
-    server.createWorld(WorldCreator("dev"))
-  }
-
-  /** What the server reports when somebody goes through a portal. */
-  private fun visit(world: String) {
-    val chunk = server.getWorld(world)!!.getChunkAt(0, 0)
-    others.onChunkLoad(ChunkLoadEvent(chunk, false))
-  }
+/** [WorldSyncHandler] on both layouts. */
+internal class WorldSyncHandlerTest : WorldSyncTestBase() {
 
   // ── Push ────────────────────────────────────────────────────────────
 
@@ -656,68 +521,5 @@ class WorldSyncHandlerTest {
     pullLevel()
 
     assertEquals("never imported", ipc.files["world/DIM-1/region/r.0.0.mca"])
-  }
-
-  // ── The plugin ──────────────────────────────────────────────────────
-
-  @Test
-  fun `the plugin is disabled first, so that it saves what it has in memory`() {
-    val plugin = MockBukkit.createMockPlugin("MyPlugin")
-
-    pull()
-    assertFalse(plugin.isEnabled)
-    assertEquals(HostTransferStatus.OK, pull().status, "a second time it is off already")
-  }
-
-  /** A plugin that does something in its `onDisable`. */
-  open class Busy : JavaPlugin() {
-    var onDisabled: () -> Unit = {}
-
-    override fun onDisable() = onDisabled()
-  }
-
-  @Test
-  fun `a world that the plugin unloads as it goes is sent all the same`() {
-    loadDevWorld()
-    write("dev/region/a.mca", "a")
-    MockBukkit.loadWith(Busy::class.java, PluginDescriptionFile("MyPlugin", "1", "x")).onDisabled =
-        {
-          server.removeWorld(server.getWorld("dev") as WorldMock)
-        }
-
-    pull()
-
-    assertEquals("a", ipc.files["world/region/a.mca"])
-    assertTrue(server.saved.isEmpty(), "there is nothing left to save")
-  }
-
-  @Test
-  fun `what the plugin saves on another thread is waited for`() {
-    val plugin = MockBukkit.createMockPlugin("MyPlugin")
-    val running = CountDownLatch(1)
-    server.scheduler.runTaskAsynchronously(
-        plugin,
-        Runnable {
-          running.countDown()
-          Thread.sleep(300)
-          write("plugins/MyPlugin/late.yml", "saved")
-        },
-    )
-    assertTrue(running.await(5, TimeUnit.SECONDS))
-
-    pull()
-
-    assertEquals("saved", ipc.files["plugins/MyPlugin/late.yml"])
-  }
-
-  private companion object {
-    /** Everything this handler has no business sending. */
-    fun unexpected(): CompanionIpc =
-        java.lang.reflect.Proxy.newProxyInstance(
-            CompanionIpc::class.java.classLoader,
-            arrayOf(CompanionIpc::class.java),
-        ) { _, method, _ ->
-          error("unexpected ${method.name}")
-        } as CompanionIpc
   }
 }

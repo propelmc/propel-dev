@@ -15,8 +15,8 @@ import java.nio.file.Path
 import kotlin.io.path.invariantSeparatorsPathString
 
 /**
- * What the project keeps from server to server in one mode: the world, its players, the plugin's
- * data and the operators.
+ * What the project keeps from server to server in one mode: the world, its players, the data of the
+ * plugin and of those it builds on, and the operators.
  *
  * The modes keep theirs apart, as they are not the same thing. In [ReloadMode.DYNAMIC] it is the
  * one world that the companion loads. In [ReloadMode.NATIVE] that world is the server's own level,
@@ -27,7 +27,7 @@ internal class DevState(
     private val projectDir: Path,
     private val mode: ReloadMode,
     val world: DevWorld,
-    plugin: String,
+    private val plugin: String,
 ) {
   private val directory: Path =
       projectDir.resolve(CleanCommand.STATE_DIR).let {
@@ -35,15 +35,30 @@ internal class DevState(
       }
 
   val store = DevWorldStore(directory)
-  val scope = SyncScope(world.name, plugin)
   private val tracker = SeedWorldTracker(projectDir, directory)
 
   /** Throws a [dev.propelmc.cli.world.WorldException] when the seed cannot be used. */
   fun requireSeed() = tracker.requireSeed(world)
 
+  /**
+   * What of this state goes into a server, and comes back from it. [dependencies] is what its
+   * companion calls them.
+   */
+  fun scopeWith(dependencies: Collection<String>) = SyncScope(world.name, plugin, dependencies)
+
+  /**
+   * Throws the data of the plugins away that the project's builds on: the [known] ones, or all
+   * there is when no server has said yet which they are. Natively always all there is, as
+   * [builtInto] has all of it in the next snapshot, also that of one the project built on before.
+   */
+  fun forgetDependencies(known: Collection<String>?): Set<String> {
+    val others = known.takeIf { mode == ReloadMode.DYNAMIC } ?: store.pluginsWithData()
+    return store.forget(others - plugin)
+  }
+
   fun prepare(): SeedWorldTracker.State = tracker.prepare(world)
 
-  /** Throws the world, its players and the plugin's data away and starts again from the seed. */
+  /** Throws the world, its players and all plugins' data away and starts again from the seed. */
   fun reset(): SeedWorldTracker.State = tracker.reset(world)
 
   /** Whether [other] is about the same world, from the same seed, in the same mode. */
@@ -59,7 +74,7 @@ internal class DevState(
     val declared = recipe.files.map { RecipePaths.normalize(it.dest) }.toSet()
     val files =
         store
-            .files(scope)
+            .files(scopeWith(store.pluginsWithData()))
             .filterKeys { it == SyncPaths.OPS || it.startsWith("${SyncPaths.PLUGINS}/") }
             .filterKeys { it !in declared }
             .map { (path, file) -> FileCopy(relative(file), path) }

@@ -54,7 +54,7 @@ internal class DevCommand(
   override val invokeWithoutSubcommand = true
 
   private val freshWorld by
-      option("--fresh-world", help = "Start the dev world over from its seed").flag()
+      option("--fresh-world", help = "Start the dev world and all data over first").flag()
   private val noInstant by
       option("--no-instant", help = "Restart the server for every change, even in method bodies")
           .flag()

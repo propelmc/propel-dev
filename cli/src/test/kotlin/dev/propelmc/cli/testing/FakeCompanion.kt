@@ -8,6 +8,7 @@ import dev.propelmc.cli.ipc.CompanionWire
 import dev.propelmc.cli.ipc.PullDeltaRequest
 import dev.propelmc.cli.sync.BundleReader
 import dev.propelmc.cli.sync.BundleWriter
+import dev.propelmc.cli.sync.SyncPaths
 import dev.propelmc.cli.sync.stampOf
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
@@ -40,6 +41,10 @@ internal class FakeCompanion(
       val skipped: List<String> = emptyList(),
       val hidesGamePort: Boolean = false,
       val hidesCompanionPort: Boolean = false,
+      /** The plugins that the developer's builds on. Each has a file of its own once it runs. */
+      val dependencies: List<String> = emptyList(),
+      /** The one of them that [loadProblem] is about. Its files are not given back. */
+      val failedDependency: String? = null,
   )
 
   /** Whether the plugin and its state were in the snapshot: nothing is pushed to such a server. */
@@ -56,6 +61,7 @@ internal class FakeCompanion(
               answerHello = behavior.answersHello,
               serverReadyOnWelcome = !behavior.neverReady,
               capability = behavior.capability,
+              dependencies = behavior.dependencies,
               onMessage = ::answer,
           )
           .start()
@@ -93,10 +99,13 @@ internal class FakeCompanion(
       "load" -> {
         isNative = message.get("jarPath").asString.isEmpty()
         if (behavior.loadProblem == null) {
-          val config = "plugins/${message.get("pluginName").asString}/config.yml"
-          synchronized(files) { files.putIfAbsent(config, "default") }
+          for (plugin in behavior.dependencies + message.get("pluginName").asString) {
+            synchronized(files) { files.putIfAbsent("plugins/$plugin/config.yml", "default") }
+          }
         }
-        out.reply("report", id, behavior.loadProblem)
+        out.reply("report", id, behavior.loadProblem) {
+          behavior.failedDependency?.let { addProperty("failedDependency", it) }
+        }
       }
       "instantSwap" -> swap(out, message, id)
       "pullDelta" -> give(out, gson.fromJson(message, PullDeltaRequest::class.java))
@@ -149,7 +158,7 @@ internal class FakeCompanion(
     BundleReader(incoming.toByteArray().inputStream()).read(target)
     incoming = ByteArrayOutputStream()
     for ((path, content) in received) change(path, content.toString())
-    sharedRoots += received.keys.map { it.substringBefore('/') }
+    sharedRoots += received.keys.map(SyncPaths::rootOf)
     if (behavior.ignores != "pushFiles") {
       out.reply("filesPushed", chunk.get("requestId").asString, behavior.pushProblem)
     }
@@ -165,10 +174,8 @@ internal class FakeCompanion(
     }
     if (behavior.pullProblem != null) return
     val isShared = { path: String ->
-      val root = path.substringBefore('/')
-      isNative ||
-          root in sharedRoots ||
-          request.manifest.keys.none { it.substringBefore('/') == root }
+      val root = SyncPaths.rootOf(path)
+      isNative || root in sharedRoots || request.manifest.keys.none { SyncPaths.rootOf(it) == root }
     }
     val mine = contents().filterKeys { !it.startsWith("build/") && isShared(it) }
     val bytes = ByteArrayOutputStream()
@@ -180,7 +187,7 @@ internal class FakeCompanion(
     for (path in request.manifest.keys - mine.keys) {
       if (isShared(path)) bundle.deleted(path)
     }
-    sharedRoots += mine.keys.map { it.substringBefore('/') }
+    sharedRoots += mine.keys.map(SyncPaths::rootOf)
     bundle.finish()
     out.send(Chunks.encode(request.requestId, bytes.size(), last = true), bytes.toByteArray())
   }

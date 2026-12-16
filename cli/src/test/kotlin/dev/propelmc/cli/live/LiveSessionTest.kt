@@ -4,6 +4,8 @@ import com.google.gson.JsonObject
 import dev.propelmc.cli.config.DevWorld
 import dev.propelmc.cli.config.JavaSpec
 import dev.propelmc.cli.config.ModeSelection
+import dev.propelmc.cli.config.NetworkSpec
+import dev.propelmc.cli.config.PluginSource
 import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.RecipeSynthesizer
 import dev.propelmc.cli.config.ReloadMode
@@ -61,8 +63,14 @@ class LiveSessionTest {
   @TempDir lateinit var project: Path
   private val output = File(System.getProperty("propel.live.output"))
   private val log = CopyOnWriteArrayList<String>()
-  private val scope = SyncScope(LivePlugin.WORLD, LivePlugin.NAME)
+  private val scope = SyncScope(LivePlugin.WORLD, LivePlugin.NAME, listOf(LivePlugin.LIBRARY))
   private val operator = UUID(26, 3)
+
+  /** What each server after the first drew at random. They had the same snapshot and files. */
+  private val drawn = mutableListOf<List<String>>()
+
+  private val worldProperties =
+      mapOf("level-type" to "minecraft:flat", "generator-settings" to EMPTY_LAND)
 
   private val recipe =
       PropelToml(
@@ -71,8 +79,11 @@ class LiveSessionTest {
                   "paper",
                   ServerSource.Managed(System.getProperty("propel.live.paper")),
                   eula = true,
-                  properties = mapOf("level-type" to "minecraft:flat", "online-mode" to false),
+                  properties = worldProperties + ("online-mode" to false),
               ),
+          plugins = listOf(PluginSource.Path("libs/library.jar")),
+          // With "nat" Propel would start the server only once, were it not for `snapshot.bake`.
+          network = NetworkSpec(egress = System.getProperty("propel.live.egress")),
           // Small, so that it fits beside whatever else runs.
           vm = VmSpec(memoryMib = 1280),
           java = JavaSpec(heap = "640M"),
@@ -82,10 +93,11 @@ class LiveSessionTest {
       ProjectMetadata(
           jarPath = "build/libs/live.jar",
           paperApiVersion = "1.21",
-          mainClass = "dev.propelmc.live.LiveTest",
+          mainClass = LivePlugin.mainClassOf(LivePlugin.NAME),
           pluginName = LivePlugin.NAME,
           projectDir = ".",
           version = "1.0",
+          depend = listOf(LivePlugin.LIBRARY),
       )
 
   private fun <T> timed(step: String, work: () -> T): T {
@@ -100,9 +112,14 @@ class LiveSessionTest {
     return (result as TransferResult.Ok).value
   }
 
-  private fun awaitLog(text: String) {
+  /** Waits for [text] in the server's log, and answers what comes after it. */
+  private fun awaitLog(text: String): String {
     val deadline = System.currentTimeMillis() + 10_000
-    while (log.none { text in it }) {
+    while (true) {
+      log.firstOrNull { text in it }
+          ?.let {
+            return it.substringAfter(text).trim()
+          }
       check(System.currentTimeMillis() < deadline) { "\"$text\" is not in the log:\n$log" }
       Thread.sleep(20)
     }
@@ -119,10 +136,15 @@ class LiveSessionTest {
           try {
             println("  in Propel: ${server.timingsMs}")
             propel.streamLogs(server.id) { log += it.text }.use { firstServer(server, token) }
-            log.clear()
-            server = timed("reset") { propel.resetInstance(server.id) }
-            println("  in Propel: ${server.timingsMs}")
-            propel.streamLogs(server.id) { log += it.text }.use { nextServer(server, token) }
+            repeat(2) {
+              log.clear()
+              server = timed("reset") { propel.resetInstance(server.id) }
+              println("  in Propel: ${server.timingsMs}")
+              propel.streamLogs(server.id) { log += it.text }.use { nextServer(server, token) }
+            }
+            println("drawn at random: $drawn")
+            val values = drawn.flatten()
+            assertEquals(values.distinct(), values, "the servers drew the same random numbers")
             failedDeploy(propel, server, token)
           } finally {
             timed("kill") { propel.killInstance(server.id) }
@@ -131,6 +153,7 @@ class LiveSessionTest {
   }
 
   private fun prepare(propel: PropelClient): BaseSnapshot {
+    LivePlugin.writeLibrary(project.resolve("libs/library.jar"))
     val preparer = BaseSnapshotPreparer(project, propel)
     val mode = ModeSelection(ReloadMode.DYNAMIC, null, instant = true)
     val base =
@@ -163,7 +186,7 @@ class LiveSessionTest {
 
   // ── The deploys ─────────────────────────────────────────────────────
 
-  private val devWorld = DevWorld(LivePlugin.WORLD, null, mapOf("level-type" to "minecraft:flat"))
+  private val devWorld = DevWorld(LivePlugin.WORLD, null, worldProperties)
 
   private fun firstServer(server: Instance, token: String) {
     val state = project.resolve(".propel")
@@ -175,12 +198,13 @@ class LiveSessionTest {
     assertSame(SeedWorldTracker.State.NEW, SeedWorldTracker(project).prepare(devWorld))
 
     deploy(server, token) { sync ->
+      awaitLog("${LivePlugin.LIBRARY_KNEW}yes") // From the bake, where it ran once.
       awaitLog("${LivePlugin.FOUND}AIR")
       val pulled = timed("pull the new world") { ok(sync.pull(scope)) }
       println("  ${pulled.changes}")
       assertEquals(emptyList<String>(), pulled.skipped)
       val files = DevWorldStore(state).files(scope).keys
-      assertTrue("plugins/${LivePlugin.NAME}/config.yml" in files, "$files")
+      for (plugin in scope.plugins) assertTrue("plugins/$plugin/config.yml" in files, "$files")
       assertTrue(files.any { it.startsWith("world/region/") }, "$files")
       assertTrue(files.any { it.startsWith("nether/") && it.endsWith(".mca") }, "$files")
       assertTrue(files.none { it.startsWith("the_end/") }, "nobody has been there")
@@ -197,10 +221,15 @@ class LiveSessionTest {
     // What region files are to a compressor: nothing to gain.
     val large = state.resolve("dev-world/@plugins/${LivePlugin.NAME}/large.bin")
     Files.write(large, Random(1).nextBytes(LARGE))
+    // No server has said this, so whoever knows it has read it from here.
+    val library = state.resolve("dev-world/@plugins/${LivePlugin.LIBRARY}/config.yml")
+    Files.writeString(library, "enabled: kept\n")
 
     deploy(server, token) { sync ->
+      awaitLog("${LivePlugin.LIBRARY_KNEW}kept")
       awaitLog("${LivePlugin.FOUND}GOLD_BLOCK")
       awaitLog("${LivePlugin.FOUND_IN_NETHER}GOLD_BLOCK")
+      drawn += listOf(awaitLog(LivePlugin.ENTITY_ID), awaitLog(LivePlugin.DICE))
       val pulled = timed("pull, with ${LARGE shr 20} MB unchanged") { ok(sync.pull(scope)) }
       println("  ${pulled.changes}")
       assertTrue(pulled.changes.bytes < LARGE, "what has not changed is not sent")
@@ -222,6 +251,7 @@ class LiveSessionTest {
       assertSame(CompanionClient.ConnectOutcome.Connected, connected)
       assertTrue(client.awaitServerReady(10_000))
       assertTrue(client.capability != RedefineCapability.NONE, "the agent runs")
+      assertEquals(listOf(LivePlugin.LIBRARY), client.dependencies)
 
       val sync = StateSync(DevWorldStore(project.resolve(".propel")), client)
       val jar = LivePlugin.write(project.resolve(metadata.jarPath))
@@ -277,5 +307,9 @@ class LiveSessionTest {
 
   private companion object {
     const val LARGE = 50 shl 20
+
+    /** Nothing lives here, as mobs would draw random numbers, too, and never the same amount. */
+    const val EMPTY_LAND =
+        """{"layers":[{"block":"minecraft:stone","height":1}],"biome":"minecraft:the_void"}"""
   }
 }

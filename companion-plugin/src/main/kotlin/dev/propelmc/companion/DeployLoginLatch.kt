@@ -1,13 +1,16 @@
 package dev.propelmc.companion
 
+import dev.propelmc.companion.host.tellLate
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
+import java.util.logging.Logger
 import kotlin.concurrent.withLock
 import net.kyori.adventure.text.Component
 import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
 import org.bukkit.event.Listener
 import org.bukkit.event.player.AsyncPlayerPreLoginEvent
+import org.bukkit.plugin.PluginManager
 
 /**
  * Holds logins back while a build is on its way into a fresh server. Propel sends the players of
@@ -18,6 +21,8 @@ import org.bukkit.event.player.AsyncPlayerPreLoginEvent
  * metadata, since a login may be the first thing that happens after a restore.
  */
 class DeployLoginLatch(
+    private val manager: PluginManager,
+    private val logger: Logger,
     private val refresh: () -> Unit = {},
     private val timeoutMs: Long = TIMEOUT_MS,
 ) : Listener {
@@ -84,14 +89,20 @@ class DeployLoginLatch(
   fun onPreLogin(event: AsyncPlayerPreLoginEvent) {
     // Propel joins once while it builds the snapshot. No CLI is there to let it in.
     if (event.name == WARMUP_PLAYER) return
+    val known = event.handlers.registeredListeners.toSet()
     refresh()
-    if (!await()) {
+    if (await()) {
+      // Bukkit took the list of listeners before it called the first. The plugins that came while
+      // this login was held are not on it, and some load a player's data here.
+      tellLate(event, event.handlers.registeredListeners.filter { it !in known }, manager, logger)
+    } else {
       event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER, Component.text(FAILED_MESSAGE))
     }
   }
 
   companion object {
-    const val TIMEOUT_MS = 15_000L
+    /** The plugins it builds on start in this time, too. Minecraft gives a login up after 30 s. */
+    const val TIMEOUT_MS = 25_000L
 
     /** The name Propel's warmup join logs in with. */
     const val WARMUP_PLAYER = "PropelWarmup"

@@ -91,6 +91,43 @@ class DevStateTest {
   }
 
   @Test
+  fun `natively, the data of every plugin is built in`() {
+    val vault = ".propel/native/dev-world/@plugins/Vault/money.yml"
+    write(vault)
+    assertTrue(
+        FileCopy(vault, "plugins/Vault/money.yml") in
+            state(ReloadMode.NATIVE).builtInto(recipe).files
+    )
+  }
+
+  @Test
+  fun `the other plugins' data can go without the project's own`() {
+    fun kept() = state(ReloadMode.DYNAMIC).store.pluginsWithData()
+    for (plugin in listOf("Shop", "Vault", "Perms")) {
+      write(".propel/dev-world/@plugins/$plugin/config.yml")
+    }
+
+    assertEquals(
+        setOf("Vault"),
+        state(ReloadMode.DYNAMIC).forgetDependencies(listOf("Vault", "Shop")),
+    )
+    assertEquals(setOf("Perms", "Shop"), kept())
+    // Before a server has said whose it is, it is everybody's but the project's.
+    assertEquals(setOf("Perms"), state(ReloadMode.DYNAMIC).forgetDependencies(null))
+    assertEquals(setOf("Shop"), kept())
+  }
+
+  @Test
+  fun `natively all of it goes, as all of it is built in`() {
+    for (plugin in listOf("Shop", "Vault", "Former")) {
+      write(".propel/native/dev-world/@plugins/$plugin/config.yml")
+    }
+    val native = state(ReloadMode.NATIVE)
+    assertEquals(setOf("Former", "Vault"), native.forgetDependencies(listOf("Vault", "Shop")))
+    assertEquals(setOf("Shop"), native.store.pluginsWithData())
+  }
+
+  @Test
   fun `and they are the recipe's own however it writes their place`() {
     write(".propel/native/dev-world/@plugins/Shop/config.yml")
     val written = recipe.copy(files = listOf(FileCopy("config.yml", "./plugins//Shop/config.yml")))

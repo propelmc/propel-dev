@@ -92,10 +92,12 @@ class CompanionSocketServer(
      */
     private val capability: HostRedefineCapability = RedefineCapabilities.detect(),
     private val port: Int = DEFAULT_PORT,
+    /** The plugins whose data the CLI keeps beside the developer's plugin's. Any thread. */
+    private val dependencies: () -> List<String> = { emptyList() },
 ) : CompanionIpc, AutoCloseable {
   companion object {
     /** Mirror of the CLI's `CompanionWire.PROTOCOL_VERSION`. */
-    const val PROTOCOL_VERSION = 7
+    const val PROTOCOL_VERSION = 8
 
     /** Mirror of the CLI's `RecipeSynthesizer.COMPANION_PORT`. */
     const val DEFAULT_PORT = 7173
@@ -305,6 +307,7 @@ class CompanionSocketServer(
           addProperty("protocolVersion", PROTOCOL_VERSION)
           addProperty("serverReady", serverReady)
           add("capability", gson.toJsonTree(capability))
+          add("dependencies", gson.toJsonTree(dependencies()))
         }
     writer.write("$welcome\n".toByteArray())
   }

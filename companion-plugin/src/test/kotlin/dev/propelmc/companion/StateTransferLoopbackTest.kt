@@ -16,6 +16,7 @@ import dev.propelmc.cli.sync.StateSync
 import dev.propelmc.cli.world.AppliedDelta
 import dev.propelmc.cli.world.DevWorldStore
 import dev.propelmc.cli.world.SyncScope
+import dev.propelmc.companion.host.Dependencies
 import dev.propelmc.companion.host.InnerPluginHost
 import dev.propelmc.companion.host.ReflectionProbe
 import dev.propelmc.companion.host.TestInnerPlugin
@@ -24,14 +25,14 @@ import dev.propelmc.companion.testing.FakeServerWithSpm
 import dev.propelmc.companion.testing.MinimalEnableManager
 import dev.propelmc.companion.testing.WorldsServerMock
 import dev.propelmc.companion.testing.freePort
+import dev.propelmc.companion.testing.listAsWaiting
+import dev.propelmc.companion.testing.pluginJar
 import java.io.DataOutputStream
 import java.io.File
 import java.io.OutputStream
 import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
-import java.util.jar.JarEntry
-import java.util.jar.JarOutputStream
 import java.util.logging.Logger
 import java.util.zip.GZIPOutputStream
 import org.bukkit.command.SimpleCommandMap
@@ -103,6 +104,8 @@ class StateTransferLoopbackTest {
       val spm = SimplePluginManager(server, SimpleCommandMap(server, mutableMapOf()))
       MinimalEnableManager.plantIn(spm, server.pluginManager)
       val paper = FakeServerWithSpm(server, spm)
+      val dependencies = Dependencies(paper, logger, File(root, ".propel-dev/waiting"), wait = true)
+      dependencies.serverStarted(MockBukkit.createMockPlugin("Companion"))
       lateinit var handler: CompanionMessageHandler
       lateinit var files: WorldSyncHandler
       val socket =
@@ -116,12 +119,19 @@ class StateTransferLoopbackTest {
                   onPullDelta = { main.execute { files.handlePull(it) } },
               ),
               port = freePort(),
+              dependencies = { dependencies.names },
           )
       handler =
           CompanionMessageHandler(
               MockBukkit.createMockPlugin("PropelDev"),
               {
-                InnerPluginHost(paper, javaClass.classLoader, ReflectionProbe.probe(paper), logger)
+                InnerPluginHost(
+                    paper,
+                    javaClass.classLoader,
+                    ReflectionProbe.probe(paper),
+                    logger,
+                    dependencies,
+                )
               },
               socket,
               root,
@@ -131,7 +141,16 @@ class StateTransferLoopbackTest {
               main = { task -> main.execute(task) },
               background = { task -> background.execute(task) },
           )
-      files = WorldSyncHandler(server, root, logger, socket, threads, OtherDimensions(server))
+      files =
+          WorldSyncHandler(
+              server,
+              root,
+              logger,
+              socket,
+              threads,
+              OtherDimensions(server),
+              dependencies,
+          )
       return socket
     }
 
@@ -249,20 +268,32 @@ class StateTransferLoopbackTest {
     assertEquals(before, store.manifest(scope))
   }
 
+  @Test
+  fun `the plugins it builds on get their data, and a name that leads elsewhere is none`() {
+    session.close()
+    listAsWaiting(File(root, ".propel-dev/waiting"), "Trains", "../up", "a/b")
+    session = Session()
+    assertEquals(listOf("Trains"), client.dependencies)
+    aProject()
+    local("dev-world/@plugins/Trains/trains.yml", "t")
+    local("dev-world/@plugins/Chat/chat.yml", "c")
+
+    val all = scope.copy(dependencies = client.dependencies)
+    ok(sync.push(all))
+
+    assertEquals("t", remote("plugins/Trains/trains.yml").readText())
+    assertFalse(remote("plugins/Chat").exists())
+    remote("plugins/Trains/trains.yml").writeText("it never started")
+    assertEquals(0, ok(sync.pull(all)).changes.deleted)
+    assertEquals("t", File(state, "dev-world/@plugins/Trains/trains.yml").readText())
+  }
+
   // ── The build ───────────────────────────────────────────────────────
 
   @Test
   fun `a plugin's jar is pushed and loaded`() {
     aProject()
-    val jar = File(temp, "sample-1.0.jar")
-    JarOutputStream(jar.outputStream()).use { out ->
-      val main = TestInnerPlugin::class.java.name
-      val classFile = main.replace('.', '/') + ".class"
-      out.putNextEntry(JarEntry(classFile))
-      out.write(javaClass.classLoader.getResourceAsStream(classFile)!!.use { it.readBytes() })
-      out.putNextEntry(JarEntry("plugin.yml"))
-      out.write("name: Sample\nmain: $main\nversion: 1.0\n".toByteArray())
-    }
+    val jar = pluginJar(File(temp, "sample-1.0.jar"), "Sample", main = TestInnerPlugin::class.java)
 
     ok(sync.push(scope, build = mapOf("plugin.jar" to jar.toPath())))
     refresh()

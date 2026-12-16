@@ -195,6 +195,22 @@ internal class PropelDevSessionTest : SessionTestBase() {
     assertNotSaid("s + Enter")
   }
 
+  @Test
+  fun `the key for the other plugins' data is told where there are any`() {
+    val running = beginAndWatch()
+    assertNotSaid("d + Enter")
+    running.stop()
+
+    host.behavior = FakeCompanion.Behavior(dependencies = listOf("Trains"))
+    val another = beginAndWatch()
+    assertSaid("d + Enter: new data for Trains")
+    another.stop()
+
+    host.behavior = FakeCompanion.Behavior(dependencies = listOf("Trains", "Vault"))
+    beginAndWatch()
+    assertSaid("d + Enter: new data for the 2 plugins yours builds on")
+  }
+
   // ── Crashes ─────────────────────────────────────────────────────────
 
   @Test

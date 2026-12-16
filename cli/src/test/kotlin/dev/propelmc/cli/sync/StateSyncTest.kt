@@ -110,6 +110,32 @@ class StateSyncTest {
   }
 
   @Test
+  fun `a push takes the data of the plugins it builds on`() {
+    write("dev-world/@plugins/Vault/money.yml", "rich")
+    write("dev-world/@plugins/Else/config.yml", "another project's")
+    val withVault = SyncScope("dev", "Shop", listOf("Vault"))
+
+    answering({ sync.push(withVault) }, pushOk, after = 3)
+
+    assertEquals(mapOf("plugins/Vault/money.yml" to "rich"), pushed())
+  }
+
+  @Test
+  fun `what the recipe copies stays with the server as long as the state has nothing there`() {
+    write("dev-world/@plugins/Shop/data.yml", "data")
+    val config = write("dev/vault.yml", "from the project")
+
+    answering(
+        { sync.push(scope, declared = mapOf("plugins/Vault/config.yml" to config)) },
+        pushOk,
+        after = 3,
+    )
+
+    // Alone, it would replace all that the plugin made beside it in the snapshot.
+    assertEquals(mapOf("plugins/Shop/data.yml" to "data"), pushed())
+  }
+
+  @Test
   fun `a pull asks with what is here and applies what comes`() {
     write("dev-world/dev/level.dat", "level")
     val bundle = ByteArrayOutputStream()

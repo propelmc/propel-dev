@@ -4,7 +4,6 @@ import java.io.File
 import org.bukkit.World
 import org.bukkit.WorldCreator
 import org.bukkit.command.CommandSender
-import org.mockbukkit.mockbukkit.ServerMock
 import org.mockbukkit.mockbukkit.world.WorldMock
 
 /**
@@ -14,7 +13,7 @@ import org.mockbukkit.mockbukkit.world.WorldMock
  * place.
  */
 internal class WorldsServerMock(val root: File, private val modern: Boolean = false) :
-    ServerMock() {
+    AliasesServerMock() {
   /** The names of the worlds that were saved with their chunks, in order. */
   val saved = mutableListOf<String>()
   var playerSaves = 0

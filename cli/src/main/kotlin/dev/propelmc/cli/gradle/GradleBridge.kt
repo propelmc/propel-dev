@@ -41,6 +41,10 @@ data class ProjectMetadata(
         classesDirs.takeIf { it.isNotEmpty() }
             ?: listOfNotNull(classesDir.takeIf { it.isNotEmpty() })
 
+  /** The plugins this one builds on, whether it needs them or only uses them if they are there. */
+  val buildsOn: List<String>
+    get() = (depend + softdepend).distinct()
+
   /**
    * The packages the agent records loads for: the main class's own and its parent, so helpers in a
    * sibling package (`com.acme.util` beside `com.acme.plugin.Main`) are recorded too. Never a

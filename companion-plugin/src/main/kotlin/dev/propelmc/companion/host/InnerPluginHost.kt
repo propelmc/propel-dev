@@ -17,7 +17,8 @@ import org.bukkit.plugin.java.JavaPlugin
  * Paper itself only loads the companion. The developer's plugin arrives after the VM is restored,
  * and a `load` message on the companion socket makes the host:
  *
- * 1. Parse and validate `plugin.yml` (shapes that cannot load late are refused).
+ * 1. Start the plugins it builds on, which waited for their data ([Dependencies]), then parse and
+ *    validate `plugin.yml` (shapes that cannot load late are refused).
  * 2. Build a [DevPluginClassLoader], a
  *    [io.papermc.paper.plugin.provider.classloader.ConfiguredPluginClassLoader] with cross-plugin
  *    visibility that carries a [PluginInitContext].
@@ -25,7 +26,8 @@ import org.bukkit.plugin.java.JavaPlugin
  *    its `init(plugin)`, which wires the plugin's state.
  * 4. Register it in the plugin manager's lookup maps, so another plugin's `getPlugin(name)` works.
  * 5. Register its commands and permissions through public API.
- * 6. Enable it through the plugin manager, so `PluginEnableEvent` fires.
+ * 6. Enable it through the plugin manager, so `PluginEnableEvent` fires, and have it hear the
+ *    `ServerLoadEvent` that it came too late for.
  *
  * There is deliberately no unload. A structural change gets a freshly restored VM, so there is
  * nothing to tear down and no old classloader to leak. A second load into the same server is
@@ -38,6 +40,7 @@ open class InnerPluginHost(
     private val parentClassLoader: ClassLoader,
     private val probe: ReflectionProbe,
     private val logger: Logger,
+    private val dependencies: Dependencies,
 ) {
 
   companion object {
@@ -66,7 +69,7 @@ open class InnerPluginHost(
     return try {
       HostLoadResult.Ok(load(request), elapsed())
     } catch (e: LoadRefusedException) {
-      HostLoadResult.Failed(e.message, elapsed())
+      HostLoadResult.Failed(e.message, elapsed(), e.failedDependency)
     } catch (
         @Suppress("TooGenericExceptionCaught") // The plugin's own constructor can throw anything.
         e: Exception) {
@@ -93,6 +96,13 @@ open class InnerPluginHost(
   private fun load(request: HostLoadRequest): String {
     ranPlugin?.let { refuse("'$it' already ran in this server; a new build needs a fresh one") }
     val description = readDescription(request)
+    dependencies.start()
+    dependencies.failedOf(description.depend)?.let { failed ->
+      throw LoadRefusedException(
+          "'$failed', which it depends on, did not start; see the server log for its exception",
+          failed.takeIf { it in dependencies.names },
+      )
+    }
     when (val verdict = PluginYmlValidator.validate(description, server, logger)) {
       is PluginYmlValidator.Result.Reject -> refuse(verdict.message)
       PluginYmlValidator.Result.Ok -> {}
@@ -118,6 +128,7 @@ open class InnerPluginHost(
         refuse("'${description.name}' did not enable; see the server log for its exception")
       }
       fireLifecycleCommandCollection()
+      dependencies.announceServerLoad(plugin)
       active = plugin
       loaded = true
     } finally {
@@ -236,9 +247,12 @@ open class InnerPluginHost(
 }
 
 private const val PLUGIN_YML = "plugin.yml"
-private const val PAPER_PLUGIN_YML = "paper-plugin.yml"
+internal const val PAPER_PLUGIN_YML = "paper-plugin.yml"
 
 /** A load the host turns down with a message meant for the developer, not a stack trace. */
-private class LoadRefusedException(override val message: String) : Exception(message)
+private class LoadRefusedException(
+    override val message: String,
+    val failedDependency: String? = null,
+) : Exception(message)
 
 private fun refuse(message: String): Nothing = throw LoadRefusedException(message)

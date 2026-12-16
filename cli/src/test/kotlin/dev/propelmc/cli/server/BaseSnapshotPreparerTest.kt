@@ -53,7 +53,7 @@ class BaseSnapshotPreparerTest {
   private val client = PropelClient(daemon.target, token = null)
   private val embedded = EmbeddedJars.load()
 
-  private val metadata =
+  private var metadata =
       ProjectMetadata(
           jarPath = "build/libs/shop-1.0.0.jar",
           paperApiVersion = "26.3",
@@ -135,6 +135,15 @@ class BaseSnapshotPreparerTest {
   }
 
   @Test
+  fun `for a plugin that builds on no other, the companion stays as it is`() {
+    metadata = metadata.copy(depend = emptyList(), softdepend = emptyList())
+
+    prepare()
+
+    assertArrayEquals(embedded.companion, companionSent())
+  }
+
+  @Test
   fun `the recipe's own inputs are uploaded beside them`() {
     write("config/shop.yml", "a: 1")
     write("world/level.dat", "level")
@@ -209,13 +218,13 @@ class BaseSnapshotPreparerTest {
   // ── Other modes ─────────────────────────────────────────────────────
 
   @Test
-  fun `a native session bakes the plugin in and leaves the companion as it is`() {
+  fun `a native session bakes the plugin in`() {
     write(metadata.jarPath, "the plugin")
 
     val base = prepare(selection = ModeSelection(ReloadMode.NATIVE, "reason", instant = true))
 
     assertNull(base.devWorld)
-    assertArrayEquals(embedded.companion, companionSent())
+    assertTrue(pluginYml(companionSent()).contains("softdepend: [Vault, LuckPerms]"))
     assertEquals(PluginSource.Path(metadata.jarPath), request().sentRecipe().plugins.first())
   }
 

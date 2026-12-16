@@ -6,7 +6,6 @@ import dev.propelmc.cli.config.ProjectJars
 import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.PropelTomlWriter
 import dev.propelmc.cli.config.RecipeSynthesizer
-import dev.propelmc.cli.config.ReloadMode
 import dev.propelmc.cli.gradle.ProjectMetadata
 import dev.propelmc.cli.propel.BuildProgress
 import dev.propelmc.cli.propel.CreateSnapshotRequest
@@ -43,7 +42,7 @@ internal class BaseSnapshotPreparer(
     val synthesized = synthesizer.synthesize(recipe, metadata, selection)
     val provided =
         mapOf(
-            RecipeSynthesizer.COMPANION_JAR to companion(metadata, selection),
+            RecipeSynthesizer.COMPANION_JAR to companion(metadata),
             RecipeSynthesizer.AGENT_JAR to embedded.agent,
         )
     val local = LocalInputs(projectDir, provided).collect(synthesized.recipe)
@@ -65,17 +64,17 @@ internal class BaseSnapshotPreparer(
   }
 
   /**
-   * The plugin's dependencies become the companion's, so that Paper enables them first. Only as
-   * `softdepend`: with a `depend` that isn't there, Paper would refuse to load the companion, and
-   * nobody would be left to say which plugin is missing. The companion does, when it loads the
-   * developer's plugin.
+   * The plugin's dependencies become the companion's, so that Paper loads them first, and the
+   * companion knows whose data to look after. Only as `softdepend`: with a `depend` that isn't
+   * there, Paper would refuse to load the companion, and nobody would be left to say which plugin
+   * is missing. The companion does, when it loads the developer's plugin.
    */
-  private fun companion(metadata: ProjectMetadata, selection: ModeSelection): ByteArray {
-    if (selection.mode != ReloadMode.DYNAMIC) return embedded.companion
+  private fun companion(metadata: ProjectMetadata): ByteArray {
+    if (metadata.buildsOn.isEmpty()) return embedded.companion
     return CompanionJarRewriter.rewrite(
         embedded.companion,
         depend = emptyList(),
-        softdepend = (metadata.depend + metadata.softdepend).distinct(),
+        softdepend = metadata.buildsOn,
     )
   }
 

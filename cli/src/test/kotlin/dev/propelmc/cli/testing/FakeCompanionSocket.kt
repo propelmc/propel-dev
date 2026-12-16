@@ -32,6 +32,8 @@ internal class FakeCompanionSocket(
     private val serverReadyOnWelcome: Boolean = false,
     /** The redefine capability the welcome advertises; null omits the field entirely. */
     private val capability: String? = "body-only",
+    /** The plugins that the welcome names; null omits the field entirely. */
+    private val dependencies: List<String>? = null,
     /** Hears every message after the hello, on the connection's thread. */
     private val onMessage: FakeCompanionSocket.(line: String, payload: ByteArray) -> Unit =
         { _, _ ->
@@ -98,6 +100,7 @@ internal class FakeCompanionSocket(
           addProperty("protocolVersion", welcomeProtocolVersion)
           addProperty("serverReady", serverReadyOnWelcome)
           capability?.let { addProperty("capability", it) }
+          dependencies?.let { add("dependencies", gson.toJsonTree(it)) }
         }
     out.write("$welcome\n".toByteArray())
     client = socket

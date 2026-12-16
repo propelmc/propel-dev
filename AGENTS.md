@@ -20,7 +20,7 @@ server process, a Paper download or a plugin registry client here.
 ./gradlew test detekt ktfmtCheck :cli:shadowJar   # the gate: run it before calling anything done
 ./gradlew ktfmtFormat                             # formats Kotlin and the build scripts
 ./gradlew :cli:test --tests "*.RecipeSynthesizerTest"
-./gradlew :cli:liveTest [-PlivePaper=1.21.11]     # a whole session on a real Propel; needs a running one
+./gradlew :cli:liveTest [-PlivePaper=1.21.11] [-PliveEgress=nat]  # a whole session on a real, running Propel
 ./propel-dev dev --help                           # runs the CLI jar built by :cli:shadowJar
 ./gradlew :gradle-plugin:publishToMavenLocal      # lets a created project find the Gradle plugin
 ```
@@ -55,19 +55,20 @@ logic in `buildSrc/`.
     `PortRelay` is `--port`, for which Propel has no field.
   - `server/`: `BaseSnapshotPreparer` builds the snapshot every server of a session starts from;
     `CompanionJarRewriter` gives the companion the plugin's `depend`s.
-  - `sync/`: `StateSync` carries the dev world, its players, the plugin's data and the operators into
-    a new server and back out of the old one. `SyncPaths` is the only way from a received name to a
-    file.
+  - `sync/`: `StateSync` carries the dev world, its players, the operators and the data of the
+    plugin and of those it builds on into a new server and back out of the old one. `SyncPaths` is
+    the only way from a received name to a file.
   - `world/`: the dev world on the developer's disk, and the seed it started from.
   - `watch/`, `ui/`, `commands/`: file watching, terminal output, the Clikt commands.
 - **`gradle-plugin`** — `id("dev.propelmc")` in a user's build. The `propel { }` block generates
   `plugin.yml`; `propelMetadata` and `propelMetadataFast` write `metadata.json`.
 - **`companion-plugin`** — the Bukkit plugin in the base snapshot. Loads the developer's plugin once
-  per server, patches method bodies, reloads the dev world, shows the build's
-  state in the game. `MdsClient` reads the session's metadata, `DeployLoginLatch` holds logins until
-  the deploy is complete, `WorldSyncHandler` is the server's end of `StateSync`, and `WorldLayout`
-  knows where a Paper version keeps its worlds and players. `DevWorldRouter` sends players to the
-  dev world instead of the void one, and `OtherDimensions` swaps the nether and the end.
+  per server, after the plugins it builds on (`Dependencies`), patches method bodies, reloads the
+  dev world, shows the build's state in the game. `MdsClient` reads the session's metadata,
+  `DeployLoginLatch` holds logins until the deploy is complete, `WorldSyncHandler` is the server's
+  end of `StateSync`, and `WorldLayout` knows where a Paper version keeps its worlds and players.
+  `DevWorldRouter` sends players to the dev world instead of the void one, and `OtherDimensions`
+  swaps the nether and the end.
 - **`agent`** — a Java agent without dependencies that records the CRC32 of the bytes each class was
   defined from, which is what a patch is verified against.
 
@@ -84,7 +85,24 @@ A change to a library on the runtime classpath, a sibling project's output inclu
 A snapshot that Propel no longer takes (expired, removed, from before an update) is made again in
 the same round.
 
-In **native** mode the plugin, the world and the plugin's data are built into every snapshot,
+### The plugins it builds on
+
+A plugin reads its data as it is loaded, some in `onLoad` already, so one that the snapshot runs
+could not be given any. In dynamic mode these plugins are therefore not in the snapshot. Propel
+starts a server twice for one: as the first start ends, the companion moves their jars from
+`plugins/` to `.propel-dev/waiting/`, and in a restored server `Dependencies` loads them from there,
+right before the developer's plugin and after the files and the world have come. `RecipeSynthesizer`
+asks for it with a system property and `snapshot.bake`, without which Propel starts a server with
+network access only once, and drops `ready` and the warmups' `expect`, which may wait for
+what they say.
+
+They are what `CompanionJarRewriter` made the companion's `softdepend`, what those build on, and
+whoever else builds on one of them. The companion tells the CLI their names in its `welcome`. Not
+among them are those that the snapshot has to run: a plugin with `load: STARTUP`, one with a
+`paper-plugin.yml`, which Paper cannot load late, and what these need. Their data starts over with
+every server.
+
+In **native** mode the plugin, the world and all plugins' data are built into every snapshot,
 since Paper cannot load them late. Such a snapshot is removed with its server. Its state is in
 `.propel/native`, apart from dynamic mode's in `.propel/dev-world`: it is the server's whole level.
 The companion does not run on Folia or Fabric: such a server gets the plugin alone, and no state is
@@ -104,11 +122,17 @@ from then on; files put there later would be ignored and overwritten. For the sa
 - **The EULA is never accepted on the user's behalf**, not even by pressing Enter.
 - **A patch is applied only when both sides agree on what is running.** When in doubt, escalate
   with a named reason: a needless swap is cheap, stale code is not.
-- **One load per server.** There is no unload, and there must not be one.
-- **A pull disables the plugin**, so that `onDisable` writes what it has in memory. A server that was
-  pulled from is only good for being replaced.
+- **One load per server**, of the plugin and of each that it builds on. There is no unload, and there
+  must not be one.
+- **What the JVM holds in the snapshot is the same in every server restored from it.** Think of this
+  for anything that a server only sets up as it starts. Only the random generators are renewed, by
+  Propel, with each restore (its `guest/renew`). With a Propel that doesn't, new entities get the ids
+  of ones in the carried world, and Paper crashes over that. `:cli:liveTest` checks it.
+- **A pull disables the plugin, then those it builds on**, so that `onDisable` writes what they have in
+  memory. A server that was pulled from is only good for being replaced.
 - **Only a server whose deploy succeeded is ever pulled from.** One that failed halfway must not
-  overwrite the state it was given. A pull that fails keeps the old server; one that is never
+  overwrite the state it was given. Nor does the data of a plugin it builds on that did not come up. A
+  pull that fails keeps the old server; one that is never
   answered does not, since the fix for a plugin that blocks its server has to get through.
 - **A world is thrown away only for one that can take its place.** The seed is checked before a server
   stops or a file goes, and a server whose successor never came is saved from again.
@@ -118,7 +142,8 @@ from then on; files put there later would be ignored and overwritten. For the sa
 - **A session removes only snapshots that it had built for one server.** Any other may be the
   developer's or serve the next session, and none is removed while a server runs from it.
 - **The modules share no code.** The message types in `cli/ipc` and in the companion, `Framing`,
-  `SyncPaths`, `SyncBundle`, the port, the warmup command, the metadata's keys and the agent's path
+  `SyncPaths`, `SyncBundle`, the port, the warmup command, the property that has plugins wait, the
+  metadata's keys and the agent's path
   are mirrored; a comment at each names its counterpart. Change
   both, and raise `PROTOCOL_VERSION` in both when a message's shape changes: a snapshot keeps the
   companion it was built with.

@@ -1,6 +1,7 @@
 package dev.propelmc.companion
 
 import com.google.gson.annotations.SerializedName
+import dev.propelmc.companion.host.Dependencies
 import dev.propelmc.companion.sync.BundleReader
 import dev.propelmc.companion.sync.BundleWriter
 import dev.propelmc.companion.sync.FileStamp
@@ -34,11 +35,12 @@ class WorldSyncHandler(
     private val ipc: CompanionIpc,
     private val threads: Threads,
     private val others: OtherDimensions,
+    private val dependencies: Dependencies,
 ) {
   /** Both run a task later, on the thread they are named after. */
   class Threads(val main: (() -> Unit) -> Unit, val background: (() -> Unit) -> Unit)
 
-  private val state = File(serverRoot, ".propel-dev")
+  private val state = File(serverRoot, PropelDevCompanionPlugin.STATE_DIR)
   private val operators = Operators(server)
   private val layout: WorldLayout
     get() = WorldLayout.of(server, serverRoot)
@@ -122,15 +124,17 @@ class WorldSyncHandler(
 
   /** The root that [path] is in. Refuses a file that belongs to nothing the CLI may send. */
   private fun rootOf(path: String, pluginName: String): String {
-    val root = path.substringBefore('/')
+    val root = SyncPaths.rootOf(path)
     val allowed =
-        when (root) {
+        when (root.substringBefore('/')) {
           SyncPaths.WORLD,
           SyncPaths.NETHER,
           SyncPaths.THE_END,
           SyncPaths.BUILD -> '/' in path
           SyncPaths.PLAYERS -> path.split('/').let { it.size > 2 && it[1] in PLAYER_FILES }
-          SyncPaths.PLUGINS -> path.startsWith("${SyncPaths.PLUGINS}/$pluginName/")
+          SyncPaths.PLUGINS ->
+              path.startsWith("$root/") &&
+                  root.substringAfter('/').let { it == pluginName || it in dependencies.names }
           else -> path == SyncPaths.OPS
         }
     if (!allowed) throw IOException("no place for \"$path\" in this server")
@@ -144,6 +148,8 @@ class WorldSyncHandler(
     val dimensions = OtherDimensions.ROOTS.keys.filter { it in roots }
     if (!layout.isModern) dimensions.forEach { requireLegacy(it, unpacked) }
     val players = if (SyncPaths.PLAYERS in roots) layout.players else emptyMap()
+    val data = roots.filter { it.startsWith("${SyncPaths.PLUGINS}/") }
+    data.forEach { requireWaiting(it.substringAfter('/')) }
     if (SyncPaths.OPS in roots) {
       operators.replaceWith(File(unpacked.directory, SyncPaths.OPS).readText())
     }
@@ -155,10 +161,7 @@ class WorldSyncHandler(
     for ((name, place) in players) {
       move(File(unpacked.directory, "${SyncPaths.PLAYERS}/$name"), place)
     }
-    if (SyncPaths.PLUGINS in roots) {
-      val data = "${SyncPaths.PLUGINS}/${request.pluginName}"
-      move(File(unpacked.directory, data), File(serverRoot, data))
-    }
+    data.forEach { move(File(unpacked.directory, it), File(serverRoot, it)) }
     if (SyncPaths.BUILD in roots) {
       move(File(unpacked.directory, SyncPaths.BUILD), File(state, SyncPaths.BUILD))
     }
@@ -183,6 +186,12 @@ class WorldSyncHandler(
       throw IOException("the world '$name' is loaded; its files can only go into a fresh server")
     }
     return target
+  }
+
+  /** A plugin that runs has read its files, and would write over new ones. */
+  private fun requireWaiting(plugin: String) {
+    if (plugin !in dependencies.names || !dependencies.haveStarted) return
+    throw IOException("'$plugin' runs already; its files can only go into a fresh server")
   }
 
   private fun requireLegacy(dimension: String, unpacked: Unpacked) {
@@ -224,7 +233,8 @@ class WorldSyncHandler(
 
   /**
    * Saves and compares on the main thread, then sends the delta on another one. The developer's
-   * plugin is disabled by then and stays so, as this server is about to go.
+   * plugin and the ones it builds on are disabled by then and stay so, as this server is about to
+   * go.
    *
    * When the world asked for is the server's default one, the CLI runs it in native mode. There the
    * files came with the snapshot and not in a push, and the whole level is the world.
@@ -268,15 +278,15 @@ class WorldSyncHandler(
     Files.createDirectories(state.toPath())
     return spool.outputStream().buffered().use { out ->
       val delta = Delta(request.manifest, BundleWriter(out))
-      val roots = (directories.keys.map { it.substringBefore('/') } + SyncPaths.OPS).toSet()
+      val roots = (directories.keys.map(SyncPaths::rootOf) + SyncPaths.OPS).toSet()
       val covered = roots.filter { native || isOurs(it, request.manifest) }
       for ((path, directory) in directories) {
-        if (path.substringBefore('/') in covered) delta.addTree(path, directory)
+        if (SyncPaths.rootOf(path) in covered) delta.addTree(path, directory)
       }
       if (SyncPaths.OPS in covered) {
         delta.add(SyncPaths.OPS) { operators.export().byteInputStream() }
       }
-      val deleted = request.manifest.keys.filter { it.substringBefore('/') in covered } - delta.seen
+      val deleted = request.manifest.keys.filter { SyncPaths.rootOf(it) in covered } - delta.seen
       deleted.forEach(delta.bundle::deleted)
       delta.bundle.finish()
       shared += covered
@@ -295,7 +305,7 @@ class WorldSyncHandler(
   private fun saveDevWorld(request: HostPullDeltaRequest): Map<String, File> {
     // Found out first, as the plugin may unload its world when it is disabled.
     val directory = server.getWorld(request.worldName)?.worldFolder
-    stopPlugin(request.pluginName)
+    stopPlugins(request.pluginName)
     server.savePlayers()
     val visited = others.visited()
     // Paper's plain save() returns before the region files are written.
@@ -310,7 +320,7 @@ class WorldSyncHandler(
 
   /** The same for a server that is all the project's: its whole level, with the players in it. */
   private fun saveLevel(request: HostPullDeltaRequest): Map<String, File> {
-    stopPlugin(request.pluginName)
+    stopPlugins(request.pluginName)
     server.savePlayers()
     // The scoreboard, the maps and what commands store belong to no world, and only this saves
     // them. By its full name, as a plugin may have a command of that name too.
@@ -332,21 +342,30 @@ class WorldSyncHandler(
   }
 
   private fun MutableMap<String, File>.putPluginData(plugin: String) {
-    val data = "${SyncPaths.PLUGINS}/$plugin"
-    put(data, File(serverRoot, data))
+    for (name in dependencies.names.filter(dependencies::cameUp) + plugin) {
+      val data = "${SyncPaths.PLUGINS}/$name"
+      put(data, File(serverRoot, data))
+    }
   }
 
   /**
-   * Disables the developer's plugin, so that its `onDisable` saves what it only has in memory. The
-   * CLI asks for the files when this server is about to go, and it goes without a shutdown: Propel
-   * just stops the VM.
+   * Disables the developer's plugin [name] and the ones it builds on, each before those it needs
+   * itself, so that the `onDisable` of each saves what it only has in memory. The CLI asks for the
+   * files when this server is about to go, and it goes without a shutdown: Propel just stops the
+   * VM.
    */
-  private fun stopPlugin(name: String) {
+  private fun stopPlugins(name: String) {
+    val deadline = System.currentTimeMillis() + LAST_TASKS_MS
+    // Natively Paper loads the plugin itself, and others may build on it.
+    val known = dependencies.names.reversed()
+    (if (name in known) known else listOf(name) + known).forEach { stopPlugin(it, deadline) }
+  }
+
+  private fun stopPlugin(name: String, deadline: Long) {
     val plugin = server.pluginManager.getPlugin(name) ?: return
     if (!plugin.isEnabled) return
     server.pluginManager.disablePlugin(plugin)
     // What it saves on other threads is not stopped with it, and would be cut short.
-    val deadline = System.currentTimeMillis() + LAST_TASKS_MS
     while (server.scheduler.activeWorkers.any { it.owner == plugin }) {
       if (System.currentTimeMillis() >= deadline) {
         logger.warning("$name still runs tasks. What they save from here on is lost")
@@ -361,7 +380,7 @@ class WorldSyncHandler(
    * has none. Otherwise a push went wrong, and what is here must not replace what is there.
    */
   private fun isOurs(root: String, known: Map<String, FileStamp>): Boolean =
-      root in shared || known.keys.none { it.substringBefore('/') == root }
+      root in shared || known.keys.none { SyncPaths.rootOf(it) == root }
 
   private fun Delta.addTree(path: String, directory: File) {
     val children =

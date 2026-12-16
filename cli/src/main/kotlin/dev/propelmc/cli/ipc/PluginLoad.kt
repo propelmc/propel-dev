@@ -37,8 +37,8 @@ internal enum class LoadStatus {
 }
 
 /**
- * The companion's answer to a [LoadRequest] (`report`). Every field has a default, so a document of
- * another shape decodes instead of throwing.
+ * The companion's answer to a [LoadRequest] (`report`). Mirror of its `HostLoadReport`. Every field
+ * has a default, so a document of another shape decodes instead of throwing.
  */
 internal data class LoadReport(
     val requestId: String = "",
@@ -46,6 +46,8 @@ internal data class LoadReport(
     val durationMs: Long = 0,
     val pluginName: String = "",
     val message: String? = null,
+    /** The plugin it builds on that is the reason, as that one did not start. */
+    val failedDependency: String? = null,
 )
 
 /** Outcome of waiting for a [LoadReport]. */

@@ -19,15 +19,25 @@ import java.util.TreeMap
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.deleteRecursively
 
-/** Whose state is meant: the dev world [world] and the data of the plugin [plugin]. */
-internal data class SyncScope(val world: String, val plugin: String)
+/**
+ * Whose state is meant: the dev world [world] and the data of the plugin [plugin] and of the
+ * [dependencies] it builds on.
+ */
+internal data class SyncScope(
+    val world: String,
+    val plugin: String,
+    val dependencies: Collection<String> = emptyList(),
+) {
+  val plugins: Set<String> = dependencies.toSet() + plugin
+}
 
 /** What applying a delta changed. */
 internal data class AppliedDelta(val changed: Int, val deleted: Int, val bytes: Long)
 
 /**
  * A project's persistent state, between its servers: `.propel/dev-world/` with the world, the
- * nether and the end that go with it, its players and the plugin's data, and `.propel/ops.json`.
+ * nether and the end that go with it, its players and the data of the plugin and of those it builds
+ * on, and `.propel/ops.json`.
  *
  * ```
  * .propel/ops.json
@@ -46,6 +56,7 @@ internal data class AppliedDelta(val changed: Int, val deleted: Int, val bytes: 
  */
 internal class DevWorldStore(private val stateDir: Path) {
   val root: Path = stateDir.resolve(DIRECTORY)
+  private val plugins = root.resolve("@plugins")
   private val incoming = root.resolve("@incoming")
   private val gson = Gson()
 
@@ -105,8 +116,30 @@ internal class DevWorldStore(private val stateDir: Path) {
           SyncPaths.NETHER to root.resolve("@nether"),
           SyncPaths.THE_END to root.resolve("@the_end"),
           SyncPaths.PLAYERS to root.resolve("@players"),
-          "${SyncPaths.PLUGINS}/${scope.plugin}" to root.resolve("@plugins").resolve(scope.plugin),
-      )
+      ) + scope.plugins.associate { "${SyncPaths.PLUGINS}/$it" to plugins.resolve(it) }
+
+  /** Every plugin that there is data of, whoever it was kept for. */
+  fun pluginsWithData(): Set<String> {
+    recover()
+    if (!Files.isDirectory(plugins)) return emptySet()
+    return Files.list(plugins).use { children ->
+      children.filter(Files::isDirectory).map { it.fileName.toString() }.toList().toSortedSet()
+    }
+  }
+
+  /** Throws the data of the plugins [names] away, and says whose there was. */
+  @OptIn(ExperimentalPathApi::class)
+  fun forget(names: Collection<String>): Set<String> {
+    val known = pluginsWithData().intersect(names.toSet())
+    if (known.isEmpty()) return known
+    val trash = scratch("forgotten")
+    Files.createDirectories(trash)
+    for (name in known) {
+      Files.move(plugins.resolve(name), trash.resolve(name), ATOMIC_MOVE)
+    }
+    trash.deleteRecursively()
+    return known
+  }
 
   // ── Applying ────────────────────────────────────────────────────────
 
@@ -114,6 +147,7 @@ internal class DevWorldStore(private val stateDir: Path) {
   private class Commit(
       val world: String = "",
       val plugin: String = "",
+      val dependencies: List<String> = emptyList(),
       val deleted: List<String> = emptyList(),
   )
 
@@ -143,7 +177,10 @@ internal class DevWorldStore(private val stateDir: Path) {
     val changed = BundleReader(input).read(target)
     Files.createDirectories(staging)
     val marker = staging.resolve("$COMMIT.tmp")
-    Files.writeString(marker, gson.toJson(Commit(scope.world, scope.plugin, deleted)))
+    Files.writeString(
+        marker,
+        gson.toJson(Commit(scope.world, scope.plugin, scope.dependencies.toList(), deleted)),
+    )
     Files.move(marker, staging.resolve(COMMIT), ATOMIC_MOVE)
     recover()
     return AppliedDelta(changed.size, deleted.size, changed.values.sumOf { it.size })
@@ -154,7 +191,7 @@ internal class DevWorldStore(private val stateDir: Path) {
   private fun recover() {
     val commit = readCommit()
     if (commit != null) {
-      val scope = SyncScope(commit.world, commit.plugin)
+      val scope = SyncScope(commit.world, commit.plugin, commit.dependencies)
       // Files first leave, then arrive: a directory may be where a file was.
       for (path in commit.deleted) {
         val file = place(scope, path)

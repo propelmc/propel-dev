@@ -46,7 +46,8 @@ class CompanionMessageHandler(
       WorldRefresher(plugin, serverRoot)
     },
     /** Who waits for the plugin to load. */
-    private val loginLatch: DeployLoginLatch = DeployLoginLatch(),
+    private val loginLatch: DeployLoginLatch =
+        DeployLoginLatch(plugin.server.pluginManager, plugin.logger),
 ) {
   companion object {
     /** Streamed stage sent when a load request is accepted for dispatch. */
@@ -393,6 +394,7 @@ class CompanionMessageHandler(
                 durationMs = result.durationMs,
                 pluginName = request.pluginName,
                 message = result.message,
+                failedDependency = result.failedDependency,
             )
       }
 

@@ -7,7 +7,7 @@ import java.io.IOException
  * The names under which the CLI and the companion exchange files. Mirror of the CLI's `SyncPaths`;
  * the modules share no code.
  *
- * A path is logical: each side keeps the dev world, the players and the plugin's data wherever its
+ * A path is logical: each side keeps the dev world, the players and the plugins' data wherever its
  * own layout has them. It is `/`-separated and stays below its root on every system, so anything
  * that could lead elsewhere is refused before it becomes a [File].
  */
@@ -22,7 +22,7 @@ internal object SyncPaths {
   /** `data`, `stats` and `advancements`: one file each per player. */
   const val PLAYERS = "players"
 
-  /** `plugins/<name>`: what the plugin under development keeps. */
+  /** `plugins/<name>`: what the plugin under development keeps, or one that it builds on. */
   const val PLUGINS = "plugins"
 
   const val OPS = "ops.json"
@@ -38,6 +38,18 @@ internal object SyncPaths {
       path.length in 1..MAX_LENGTH &&
           path.none { it in FORBIDDEN } &&
           path.split('/').none { it.isEmpty() || it == "." || it == ".." }
+
+  /** Whether [name] can be the name of one directory, as a plugin's has to be for its data. */
+  fun isName(name: String): Boolean = isSafe(name) && '/' !in name
+
+  /**
+   * What [path] goes or stays with as a whole: its first part, or of a plugin's data the directory.
+   * One plugin's may be there while another's is not.
+   */
+  fun rootOf(path: String): String {
+    val parts = path.split('/', limit = 3)
+    return if (parts[0] == PLUGINS && parts.size > 1) "$PLUGINS/${parts[1]}" else parts[0]
+  }
 
   /** [path], or an [UnsafePathException]. */
   fun requireSafe(path: String): String =

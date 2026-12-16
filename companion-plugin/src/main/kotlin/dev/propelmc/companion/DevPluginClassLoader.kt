@@ -99,7 +99,9 @@ class DevPluginClassLoader(
         val cl = plugin.javaClass.classLoader
         if (cl === this) continue
         try {
-          return cl.loadClass(name)
+          // Each is asked for its own classes only. Paper's would search all others as well.
+          return if (cl is ConfiguredPluginClassLoader) cl.loadClass(name, false, false, true)
+          else cl.loadClass(name)
         } catch (_: ClassNotFoundException) {}
       }
       return null
@@ -114,12 +116,28 @@ class DevPluginClassLoader(
   override fun getConfiguration(): PluginMeta =
       initContext?.description ?: error("DevPluginClassLoader created without init context")
 
+  /**
+   * How Paper asks. Enabling the plugin puts this loader into the server's global group, and every
+   * other plugin's loader, the companion's included, then asks it for what it cannot find itself.
+   * Those requests are not [checkGlobal] and are answered from our own URLs only: to search further
+   * would end up in the same group again, and never return for a class that nobody has.
+   *
+   * The plugin's libraries are among our URLs, so [checkLibraries] changes nothing.
+   */
   override fun loadClass(
       name: String,
       resolve: Boolean,
       checkGlobal: Boolean,
       checkLibraries: Boolean,
-  ): Class<*> = loadClass(name, resolve) // delegate to the existing child-first override
+  ): Class<*> = if (checkGlobal) loadClass(name, resolve) else loadOwnClass(name, resolve)
+
+  private fun loadOwnClass(name: String, resolve: Boolean): Class<*> =
+      synchronized(getClassLoadingLock(name)) {
+        // The JVM also remembers classes that came from another loader through this one.
+        val own = findLoadedClass(name)?.takeIf { it.classLoader === this } ?: findClass(name)
+        if (resolve) resolveClass(own)
+        own
+      }
 
   override fun init(plugin: JavaPlugin) {
     val ctx = initContext ?: error("DevPluginClassLoader created without init context")
