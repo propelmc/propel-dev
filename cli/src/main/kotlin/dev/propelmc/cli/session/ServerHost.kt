@@ -67,9 +67,7 @@ internal class ServerHost(
     private val relay: PortRelay?,
     private val connect: () -> PropelClient,
 ) : AutoCloseable {
-  private val names =
-      "dev-${Blob.of(projectDir.canonicalPath.toByteArray()).sha256.take(HASH_CHARS)}"
-          .let { listOf(it, "$it-next") }
+  private val names = nameOf(projectDir).let { listOf(it, "$it-next") }
 
   /** The one of the [names] that the session's server has, or that the next one gets. */
   @Volatile private var name = names.first()
@@ -144,8 +142,7 @@ internal class ServerHost(
     val found = early?.found() ?: return null
     return remembered(plan)
         .find { it.digest == found.digest && it.devWorld == found.base.devWorld }
-        ?.asBase(found.base.snapshot)
-        ?.copy(toWarm = found.base.toWarm)
+        ?.let { found.base.copy(toInstall = it.waiting.orEmpty()) }
   }
 
   /** Makes the early server the session's, if there is one and it is of any use. */
@@ -487,9 +484,13 @@ internal class ServerHost(
     client.close()
   }
 
-  private companion object {
-    const val HASH_CHARS = 12
-    const val LOOKS = 3
-    const val LOOK_PAUSE_MS = 200L
+  companion object {
+    private const val HASH_CHARS = 12
+    private const val LOOKS = 3
+    private const val LOOK_PAUSE_MS = 200L
+
+    /** What the first server of a session in [projectDir] goes by. */
+    fun nameOf(projectDir: File): String =
+        "dev-${Blob.of(projectDir.canonicalPath.toByteArray()).sha256.take(HASH_CHARS)}"
   }
 }

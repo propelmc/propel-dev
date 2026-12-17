@@ -6,7 +6,6 @@ import dev.propelmc.cli.config.PropelTomlReader
 import dev.propelmc.cli.config.ReloadMode
 import dev.propelmc.cli.config.SnapshotTuning
 import dev.propelmc.cli.gradle.ProjectMetadata
-import dev.propelmc.cli.propel.Blob
 import dev.propelmc.cli.propel.HostAddress
 import dev.propelmc.cli.propel.Instance
 import dev.propelmc.cli.propel.PropelClient
@@ -18,6 +17,7 @@ import dev.propelmc.cli.server.DevCache
 import dev.propelmc.cli.server.EmbeddedJars
 import dev.propelmc.cli.server.LayerPolicy
 import dev.propelmc.cli.server.LayerZeroWarmer
+import dev.propelmc.cli.session.ServerHost
 import dev.propelmc.cli.session.SessionLimits
 import dev.propelmc.cli.testing.SessionTestBase
 import dev.propelmc.cli.testing.freePort
@@ -153,17 +153,13 @@ internal class LiveLayersTest : SessionTestBase() {
           propel = { PropelConnection().open(::println) },
       )
 
-  /** What a session calls the first server that it starts. */
-  private val serverName by lazy {
-    "dev-${Blob.of(project.canonicalPath.toByteArray()).sha256.take(12)}"
-  }
+  private val serverName by lazy { ServerHost.nameOf(project) }
 
   /** The server that was there before Gradle was done. */
   @Volatile private var early: Instance? = null
 
   /** Begins one after another that has left its build, and has Gradle wait for the early server. */
   private fun beginEarly(): Running {
-    file("build/propel").mkdirs()
     leaveBuildOf(metadata)
     early = null
     gradle.duringBuild = {
@@ -230,7 +226,6 @@ internal class LiveLayersTest : SessionTestBase() {
       assertUnheard("checkpoint:")
 
       first.stop()
-      file("build/propel").mkdirs()
       leaveBuildOf(metadata)
       val second = timed("the next session") { beginHere() }
       assertHeard("Base snapshot found")
