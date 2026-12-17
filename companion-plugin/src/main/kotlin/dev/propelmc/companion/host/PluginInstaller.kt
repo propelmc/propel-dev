@@ -6,12 +6,12 @@ import dev.propelmc.companion.CompanionIpc
 import dev.propelmc.companion.HostTransferStatus
 import dev.propelmc.companion.PropelDevCompanionPlugin
 import dev.propelmc.companion.WorldSyncHandler
-import dev.propelmc.companion.sync.BundleReader
 import dev.propelmc.companion.sync.SyncPaths
+import dev.propelmc.companion.sync.messageOf
+import dev.propelmc.companion.sync.unpackBundle
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
-import java.io.OutputStream
 import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
@@ -55,9 +55,10 @@ class PluginInstaller(
         answeringFailure(request, start, unpacked) {
           val loaded = install(request, unpacked, paths)
           unpacked.deleteRecursively()
+          val answer = { ipc.sendPluginsInstalled(installed(request, start, loaded)) }
           // A tick later, when what the plugins left to the next one is done as well: a snapshot
-          // may follow the answer.
-          threads.main { ipc.sendPluginsInstalled(installed(request, start, loaded)) }
+          // may follow the answer. Where none was loaded, a reload is waiting for it.
+          if (loaded.isEmpty()) answer() else threads.main(answer)
         }
       }
     }
@@ -94,26 +95,16 @@ class PluginInstaller(
             status = HostTransferStatus.FAILED,
             dependencies = dependencies.names,
             durationMs = System.currentTimeMillis() - start,
-            message = problem.message ?: problem.javaClass.simpleName,
+            message = messageOf(problem),
         )
     )
   }
 
-  private fun unpack(bundle: InputStream, into: File): Set<String> {
-    val target =
-        object : BundleReader.Target {
-          override fun open(path: String): OutputStream {
+  private fun unpack(bundle: InputStream, into: File): Set<String> =
+      unpackBundle(bundle, into) { path ->
             if (!hasPlace(path)) throw IOException("no place for \"$path\" in this server")
-            val file = SyncPaths.resolve(into, path)
-            file.parentFile.mkdirs()
-            return file.outputStream()
           }
-
-          override fun deleted(path: String) =
-              throw IOException("an installation deletes nothing, but names \"$path\"")
-        }
-    return BundleReader(bundle).read(target).keys
-  }
+          .keys
 
   /** A jar by its name alone, and of other files only those of a plugin. */
   private fun hasPlace(path: String): Boolean {
@@ -126,7 +117,10 @@ class PluginInstaller(
     }
   }
 
-  /** Whether [path] is below `plugins`, and nothing that Paper would take for a plugin. */
+  /**
+   * Whether [path] is below `plugins`, and nothing that Paper would take for a plugin. The CLI's
+   * `LayerPlanner` and `PluginStarts` refuse layers for a recipe with such a file.
+   */
   private fun isPluginsFile(path: String): Boolean {
     val name = path.substringAfter("${SyncPaths.PLUGINS}/", "")
     return path.startsWith("${SyncPaths.PLUGINS}/") &&
@@ -175,13 +169,22 @@ class PluginInstaller(
       move(jar, place)
       load(place)
     }
-    // As Paper starts: first those that ask for it, then the others.
-    val (early, others) = plugins.partition { it.description.load == PluginLoadOrder.STARTUP }
-    val names = (early + others).map { it.name }
-    val running = late.enable(names)
-    names.firstOrNull { it !in running }?.let { throw IOException("'$it' did not enable") }
+    // As Paper starts: first those that ask for it, then the worlds, then the others.
+    val (early, others) =
+        plugins
+            .partition { it.description.load == PluginLoadOrder.STARTUP }
+            .let { (early, others) -> early.map { it.name } to others.map { it.name } }
+    enable(early)
+    late.announceWorlds(early)
+    enable(others)
+    val names = early + others
     late.announceServerLoad(names)
     return names
+  }
+
+  private fun enable(names: List<String>) {
+    val running = late.enable(names)
+    names.firstOrNull { it !in running }?.let { throw IOException("'$it' did not enable") }
   }
 
   private fun load(jar: File): Plugin =
@@ -194,7 +197,8 @@ class PluginInstaller(
   /**
    * Takes the `paper-plugin.yml` out of a [jar] that has a `plugin.yml` beside it. Paper prefers
    * the first, and refuses to load such a plugin once it has started; by the other it is a Bukkit
-   * plugin like any. Refuses a jar for which that would leave out a part of its start.
+   * plugin like any. Refuses a jar for which that would leave out a part of its start, or would be
+   * another plugin. The CLI's `PluginDescriptor.forBukkit` sends none of these.
    */
   private fun haveBukkitTakeIt(jar: File) {
     val (bukkitYml, paperYml) =
@@ -208,18 +212,25 @@ class PluginInstaller(
     if (paperYml == null) return
     val problem =
         if (bukkitYml == null) "is a Paper plugin, which only a starting server loads"
-        else bootOnlyPartOf(paperYml)?.let { "has a $it, which only a starting server runs" }
+        else whatBukkitMisses(read(bukkitYml), read(paperYml))
     if (problem != null) throw IOException("'${jar.name}' $problem")
     // The other entries stay as they are, compressed.
     FileSystems.newFileSystem(jar.toPath()).use { Files.delete(it.getPath(PAPER_PLUGIN_YML)) }
   }
 
-  private fun bootOnlyPartOf(paperYml: String): String? =
+  private fun whatBukkitMisses(bukkit: YamlConfiguration, paper: YamlConfiguration): String? {
+    BOOT_ONLY.firstOrNull(paper::contains)?.let {
+      return "has a $it, which only a starting server runs"
+    }
+    return if (bukkit.getString(MAIN) == paper.getString(MAIN)) null
+    else "has another $MAIN class for Paper, which only a starting server runs"
+  }
+
+  private fun read(yml: String): YamlConfiguration =
       try {
-        val description = YamlConfiguration().apply { loadFromString(paperYml) }
-        BOOT_ONLY.firstOrNull(description::contains)
+        YamlConfiguration().apply { loadFromString(yml) }
       } catch (e: InvalidConfigurationException) {
-        throw IOException("a $PAPER_PLUGIN_YML cannot be read: ${e.message}", e)
+        throw IOException("a plugin's descriptor cannot be read: ${e.message}", e)
       }
 
   internal companion object {
@@ -228,7 +239,12 @@ class PluginInstaller(
     const val WAITING = "waiting"
     const val FILES = "files"
 
+    /**
+     * What of a Paper plugin only a starting server runs. Mirror of the CLI's
+     * `PluginDescriptor.BOOT_ONLY`.
+     */
     private val BOOT_ONLY = listOf("bootstrapper", "loader")
+    private const val MAIN = "main"
   }
 }
 

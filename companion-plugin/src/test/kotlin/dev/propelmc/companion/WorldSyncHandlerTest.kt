@@ -136,7 +136,7 @@ internal class WorldSyncHandlerTest : WorldSyncTestBase() {
   @Test
   fun `a deletion, broken operators and a cut off bundle fail the push`() {
     val deletion = pushBundle(bundle { deleted("world/level.dat") })
-    assertTrue(deletion.message!!.contains("a push deletes nothing"), deletion.message)
+    assertTrue(deletion.message!!.contains("deletes nothing"), deletion.message)
 
     val operators = push("world/level.dat" to "x", "ops.json" to "nope")
     assertTrue(operators.message!!.contains("ops.json"), operators.message)

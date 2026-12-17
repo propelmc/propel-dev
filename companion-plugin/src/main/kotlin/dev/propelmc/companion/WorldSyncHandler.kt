@@ -2,16 +2,16 @@ package dev.propelmc.companion
 
 import com.google.gson.annotations.SerializedName
 import dev.propelmc.companion.host.Dependencies
-import dev.propelmc.companion.sync.BundleReader
 import dev.propelmc.companion.sync.BundleWriter
 import dev.propelmc.companion.sync.FileStamp
 import dev.propelmc.companion.sync.Operators
 import dev.propelmc.companion.sync.SyncPaths
+import dev.propelmc.companion.sync.messageOf
 import dev.propelmc.companion.sync.stampOf
+import dev.propelmc.companion.sync.unpackBundle
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
-import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.NoSuchFileException
@@ -107,19 +107,8 @@ class WorldSyncHandler(
       directory: File,
       bundle: InputStream,
   ): Unpacked {
-    val target =
-        object : BundleReader.Target {
-          override fun open(path: String): OutputStream {
-            rootOf(path, request.pluginName)
-            val file = SyncPaths.resolve(directory, path)
-            file.parentFile.mkdirs()
-            return file.outputStream()
-          }
-
-          override fun deleted(path: String) =
-              throw IOException("a push deletes nothing, but names \"$path\"")
-        }
-    return Unpacked(directory, BundleReader(bundle).read(target))
+    val files = unpackBundle(bundle, directory) { rootOf(it, request.pluginName) }
+    return Unpacked(directory, files)
   }
 
   /** The root that [path] is in. Refuses a file that belongs to nothing the CLI may send. */
@@ -433,10 +422,6 @@ class WorldSyncHandler(
     open().use { bundle.file(path, it) }
     changed++
   }
-
-  private fun messageOf(e: Exception): String =
-      if (e is IOException) e.message ?: e.javaClass.simpleName
-      else "${e.javaClass.simpleName}: ${e.message}"
 
   private companion object {
     val PLAYER_FILES = setOf("data", "stats", "advancements")

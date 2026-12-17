@@ -6,12 +6,14 @@ import dev.propelmc.companion.WorldSyncHandler
 import dev.propelmc.companion.sync.BundleWriter
 import dev.propelmc.companion.testing.JarServer
 import dev.propelmc.companion.testing.SampleLog
+import dev.propelmc.companion.testing.SamplePlugin
 import dev.propelmc.companion.testing.pluginJar
 import dev.propelmc.companion.testing.recordingLogger
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.lang.reflect.Proxy
 import java.util.jar.JarFile
+import org.bukkit.WorldCreator
 import org.bukkit.event.HandlerList
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -140,7 +142,8 @@ class PluginInstallerTest {
 
   @Test
   fun `a jar with both descriptors loses only the Paper one`() {
-    val both = jar("Trains", "load: STARTUP\n", paperYml = "name: Trains\nload: STARTUP\n")
+    val both =
+        jar("Trains", "load: STARTUP\n", paperYml = "name: Trains\nmain: $MAIN\nload: STARTUP\n")
 
     val answer = install(now = listOf(both))
 
@@ -172,6 +175,58 @@ class PluginInstallerTest {
         install(now = listOf(jar("Modern", paperYml = "name: [Modern\n"))),
     )
     assertEquals(emptyList<String>(), SampleLog.events)
+  }
+
+  @Test
+  fun `so is one that is another plugin to Paper`() {
+    val jar = jar("Modern", paperYml = "name: Modern\nmain: a.ForPaper\n")
+    assertRefused("'Modern.jar' has another main class for Paper", install(now = listOf(jar)))
+  }
+
+  @Test
+  fun `one that starts early hears of the worlds before the others are enabled`() {
+    server.createWorld(WorldCreator("void"))
+    install(now = listOf(jar("Chat"), jar("Core", "load: STARTUP\n")))
+    assertEquals(
+        listOf(
+            "enable Core with nothing",
+            "Core hears WorldInitEvent of void",
+            "Core hears WorldLoadEvent of void",
+            "enable Chat with nothing",
+        ),
+        SampleLog.events.drop(2).take(4),
+    )
+  }
+
+  @Test
+  fun `the answer leaves the plugins a tick, where any was loaded`() {
+    val ticks = ArrayDeque<() -> Unit>()
+    val threads = WorldSyncHandler.Threads(main = ticks::add, background = { it() })
+    val installer = PluginInstaller(server, root, server.logger, ipc, threads, dependencies)
+    fun handle(directory: String, jar: File, request: HostInstallPluginsRequest) =
+        installer.handle(
+            request,
+            bundle { jar.inputStream().use { file("$directory/${jar.name}", it) } }.inputStream(),
+        )
+
+    val waiting = listOf(WaitingPlugin("Trains", "Trains.jar"))
+    handle("waiting", jar("Trains"), HostInstallPluginsRequest("i", waiting = waiting))
+    ticks.removeFirst()()
+    assertEquals(HostTransferStatus.OK, answers.single().status, "a reload waits for this one")
+    assertTrue(ticks.isEmpty())
+
+    answers.clear()
+    handle("now", jar("Chat"), HostInstallPluginsRequest("i", loadNow = listOf("Chat.jar")))
+    ticks.removeFirst()()
+    assertTrue(answers.isEmpty())
+    ticks.removeFirst()()
+    assertEquals(listOf("Chat"), answers.single().loaded)
+  }
+
+  @Test
+  fun `a class that is missing says so, and is no end of the server`() {
+    SampleLog.onLoad = { throw NoClassDefFoundError("a/Missing") }
+    assertRefused("NoClassDefFoundError: a/Missing", install(now = listOf(jar("Chat"))))
   }
 
   @Test
@@ -257,6 +312,10 @@ class PluginInstallerTest {
       val bad = ByteArrayOutputStream().also { out -> rawBundle(out, "files/$path") }
       assertEquals(HostTransferStatus.FAILED, send(request, bad.toByteArray()).status, path)
     }
+  }
+
+  private companion object {
+    val MAIN: String = SamplePlugin::class.java.name
   }
 
   /** What the writer itself would refuse. */
