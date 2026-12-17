@@ -254,6 +254,8 @@ internal abstract class SessionTestBase {
   protected fun assertNotSaid(text: String) =
       assertFalse(screen.writes.any { text in it }, "\"$text\" is in:\n${screen.raw}")
 
+  protected fun timesSaid(text: String) = screen.raw.split(text).size - 1
+
   /** Blocks as a terminal does, and never ends. */
   private class Keyboard : NonBlockingReader() {
     val typed = LinkedBlockingQueue<Int>()

@@ -69,12 +69,13 @@ internal class SmartColdStartTest : SessionTestBase() {
     it.substringBefore(' ') in setOf("built", "found", "spawn", "checkpoint")
   }
 
-  /** Has the next session start [snapshot] early, and Gradle wait for that. */
-  private fun expectEarly(snapshot: String) {
+  /** Has the next session start [snapshot] early, and Gradle wait for that and do [andThen]. */
+  private fun expectEarly(snapshot: String, andThen: () -> Unit = {}) {
     leaveBuildOf(shop.copy(depend = listOf("Carts")))
     gradle.duringBuild = {
       gradle.duringBuild = {}
       awaiting("early server") { "spawn $snapshot" in host.events }
+      andThen()
     }
   }
 
@@ -112,8 +113,7 @@ internal class SmartColdStartTest : SessionTestBase() {
   @Test
   fun `the next sessions start early from the same, and from layer 1 once there is one`() {
     round(WATCHING, ::beginCold).also { awaitBuilt("snp_2") }.stop()
-    val said = { screen.raw.split("Built as a whole").size }
-    val before = said()
+    val before = timesSaid("Built as a whole")
 
     repeat(2) {
       expectEarly("snp_1")
@@ -122,7 +122,7 @@ internal class SmartColdStartTest : SessionTestBase() {
       assertEquals(2, host.recipes.size, "layer 0 is there")
       running().stop()
     }
-    assertEquals(before, said(), "which is no news")
+    assertEquals(before, timesSaid("Built as a whole"), "which is no news")
 
     writeJar(file("libs/Carts.jar"), "plugin.yml" to "name: Carts\nsoftdepend: [Lib]\nversion: 2")
     assertEquals(listOf("spawn snp_2", "checkpoint snp_3"), madeOf(eventsOf { beginCold() }))
@@ -136,12 +136,7 @@ internal class SmartColdStartTest : SessionTestBase() {
   @Test
   fun `a build that changes what the early server has in it makes layer 1 instead`() {
     round(WATCHING, ::beginCold).also { awaitBuilt("snp_2") }.stop()
-    leaveBuildOf(shop.copy(depend = listOf("Carts")))
-    gradle.duringBuild = {
-      gradle.duringBuild = {}
-      awaiting("early server") { "spawn snp_1" in host.events }
-      write("dev/lines.yml", "lines: 2 of them")
-    }
+    expectEarly("snp_1") { write("dev/lines.yml", "lines: 2 of them") }
     assertEquals(
         listOf("spawn snp_1", "spawn snp_2", "checkpoint snp_3"),
         madeOf(eventsOf { beginCold() }),
@@ -154,8 +149,23 @@ internal class SmartColdStartTest : SessionTestBase() {
     round(WATCHING, ::beginCold).also { awaitBuilt("snp_2") }.stop()
     host.expire("snp_1")
     host.seemUsable += "snp_1"
+    leaveBuildOf(shop.copy(depend = listOf("Carts"))) // So the early server is refused as well.
     val events = madeOf(eventsOf { beginCold() })
     assertEquals(listOf("spawn snp_2", "checkpoint snp_3"), events)
+    assertEquals(1, host.servers.count { it.isUp })
+  }
+
+  @Test
+  fun `one that turns out to be gone at a reload does, too`() {
+    round(WATCHING, ::beginCold)
+    awaitBuilt("snp_2")
+    serverWith("world/region/r.0.0.mca", "a house")
+    host.expire("snp_1")
+    host.seemUsable += "snp_1"
+    val events = eventsOf { save(1, "added") }
+    assertEquals(listOf("spawn snp_2", "checkpoint snp_3"), madeOf(events))
+    assertEquals("a house", serverHas()["world/region/r.0.0.mca"])
+    assertEquals(1, host.servers.count { it.isUp })
   }
 
   @Test
@@ -312,8 +322,7 @@ internal class SmartColdStartTest : SessionTestBase() {
   @Test
   fun `a round that needs a snapshot ends it first, and it begins again after that`() {
     beginHeld()
-    val said = { screen.raw.split("Built as a whole").size }
-    val before = said()
+    val before = timesSaid("Built as a whole")
     val meanwhile = mutableListOf<Int>()
     host.buildProblem = { recipe ->
       if (!isLayerZero(recipe)) meanwhile += warmers().size
@@ -325,7 +334,7 @@ internal class SmartColdStartTest : SessionTestBase() {
     awaitWarmUp(2)
     openGate()
     awaitBuilt("snp_3")
-    assertEquals(before, said(), "why it is built so is said once")
+    assertEquals(before, timesSaid("Built as a whole"), "why it is built so is said once")
   }
 
   /** As Propel, which takes a moment to have the room of a build back that was cancelled. */
