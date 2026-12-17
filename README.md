@@ -17,7 +17,8 @@ propel dev clean       # delete the dev world
 method bodies is patched into the running server. Any other change gets a fresh server, with the world,
 the players and the plugin's data as they were, and the data of the plugins it depends on; whoever is
 online is handed over and stays connected.
-Only a server of another kind, as after a change to `propel.toml`, has to be joined again.
+Only a server of another kind, as after a change to the memory or the version in `propel.toml`, has to
+be joined again.
 
 | Key         |                                       |
 |-------------|---------------------------------------|
@@ -63,13 +64,15 @@ lasts, a newer build of Paper is not looked for, unless `PROPEL_DEV_REFRESH_BASE
 
 That snapshot is made in two layers. The lower one is the bare server, which all projects with the same
 version and settings share, so Paper starts once for all of them. On top of it comes a project's own,
-with the plugins that yours does not depend on and those with `load: STARTUP`. It takes seconds to make,
-and only a change of those plugins or their files makes another one.
+with the plugins that start with the server: those that yours does not depend on, and the two kinds
+above. It takes seconds to make. A change of those plugins or their files makes another one of these, and
+a change of the server itself (its version, settings, memory or files outside `plugins/`) both.
 
 Where a plugin has to be there as the server starts, or the recipe says something about that start
 (`warmup`, `ready`, `settle`, `prep` or `bake = true` under `[snapshot]`), the snapshot is built as a
 whole instead, and the session says why. `--no-layered` or `PROPEL_DEV_LAYERED=0` asks for that every
-time, for example to see whether a plugin minds being loaded late.
+time, for example to see whether a plugin minds being loaded late. One that refuses is not tried again
+until it changes, or `PROPEL_DEV_REFRESH_BASE=1` is set.
 
 Where `propel.toml` says nothing else, the server has 1536 MiB of memory and 2 to 6 CPUs, depending on
 the machine. Give it more with `memory_mib` under `[vm]`, or for all projects with
