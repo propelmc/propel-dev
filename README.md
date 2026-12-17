@@ -72,8 +72,9 @@ a change of the server itself (its version, settings, memory or files outside `p
 Where neither is there and the project takes both, the session builds the server as a whole instead,
 as that takes one server and not two, and has the lower layer made in the background while you work.
 The next sessions start from that same server for as long as nothing in it changes. The first change of
-a plugin in it or of a file that goes with one, or the end of that snapshot, has the project's own layer
-made on the lower one, and from then on the sessions start from that. A reload that needs a snapshot of
+a plugin in it, of a file that goes with one, or of what your plugin depends on has the project's own
+layer made on the lower one, and from then on the sessions start from that. If the lower one is not there
+by then, as when both have expired, the server is built as a whole again. A reload that needs a snapshot of
 its own comes before the work in the background, and nothing is said when that does not work out.
 `PROPEL_DEV_SMART_COLD=0` has both layers made at once, and so has `PROPEL_DEV_REFRESH_BASE=1`.
 

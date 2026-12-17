@@ -48,7 +48,8 @@ internal data class DevOptions(
     val refreshBase: Boolean = false,
     /**
      * Whether the first server may be built as a whole when no layer is there, which is faster, and
-     * the one that projects share be made once it runs.
+     * the one that projects share be made once it runs. The next sessions then start from the
+     * former for as long as nothing in it changes.
      */
     val smartCold: Boolean = true,
 )

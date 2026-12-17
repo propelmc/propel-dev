@@ -132,7 +132,8 @@ without the former, unless it has a `bootstrapper` or a `loader` (`BOOT_ONLY`, i
 What fails at runtime (a plugin that does not enable late, a Propel without checkpoints) throws a
 `LayerException`. In either case the server is **built as a whole**, the user is told why, and the session
 does not try the same layer 1 again. Nor does the next one if the plugins are to blame
-(`LayerProblemCache`), unless `PROPEL_DEV_REFRESH_BASE=1` asks for it.
+(`LayerProblemCache`), unless `PROPEL_DEV_REFRESH_BASE=1` asks for it. If they are not, the next one is
+free to try, but has what was built instead to start from, as below.
 
 Layer 1 is made beside the running server, under the second of a project's two names
 (`ServerHost.names`), and takes its place from there. Without room for both, the old one stops first.
@@ -144,14 +145,17 @@ as a whole, which takes one server and one snapshot of it, and not two of each. 
 was missing, and `BackgroundLayerWarmer` has it made in the quiet between two rounds, once a server runs
 whose deploy succeeded.
 
-Layer 1 is made only once something has changed. `BaseSnapshots.known` has the order in which `prepare`
-and the early server look for a snapshot, and both go by it:
+A server that was built as a whole serves until something in it changes, and only then is layer 1 made.
+`BaseSnapshots.known` has the order in which `prepare` and the early server look for a snapshot, and both
+go by it:
 
 1. layer 1, if it is there;
 2. the server that was built as a whole, if it is still there and nothing in it has changed. Then
    `toWarm` is set only if layer 0 is not there, as after a session that ended before it was made;
-3. neither: layer 1 is made on layer 0, or the server built as a whole again without one. What leads here
-   is a change of any plugin or file in the whole, also of those that wait, or that the snapshot expired.
+3. neither: layer 1 is made on layer 0, or the server built as a whole without one. What leads here is
+   that there was no whole, as on a layer 0 that somebody else had made, that it expired, or that
+   something in it has changed: the recipe or `propel.lock`, a plugin or file, also of those that wait, or
+   of the project's own plugin the packages and the plugins it builds on.
 
 `LayerPolicy.ALWAYS` leaves the second out. So does a project without a layer 1, whose snapshot is layer 0.
 
@@ -235,7 +239,7 @@ same, and ends it otherwise. What each server is sent after its start may have c
 After a cold start it is a server from the one built as a whole, whether layer 0 was made or not, and
 from layer 1 once there is one.
 
-It is a guess, so Propel is only asked which of these snapshots it still has. Nothing is built,
+It is a guess, so Propel is only asked which of these snapshots and of their layer 0 it still has. Nothing is built,
 resolved or looked up for it, and nobody hears of one that came to nothing. Whoever takes a shortcut
 here has to keep that: a newer Paper, for one, goes unnoticed until the snapshot expires.
 

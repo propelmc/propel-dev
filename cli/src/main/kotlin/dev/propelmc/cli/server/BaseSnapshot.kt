@@ -20,7 +20,8 @@ internal data class BaseSnapshot(
     /** Why it was not made in layers, whenever that is news. For the user. */
     val notLayered: String? = null,
     /**
-     * Layer 0, when all that kept it from being made in layers is that this one is not there yet.
+     * Layer 0, when this one was built as a whole, the next could be made in layers, and layer 0 is
+     * not there for that.
      */
     val toWarm: SnapshotOrder? = null,
 ) {
