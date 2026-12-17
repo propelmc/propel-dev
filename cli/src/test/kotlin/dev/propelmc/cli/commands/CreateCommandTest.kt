@@ -38,9 +38,7 @@ class CreateCommandTest : RenderTestBase() {
       host: FakePropelHost? = null,
   ): Pair<CreateCommand, RecordingTerminal> {
     val (ui, terminal) = newUi(keys, isTty)
-    val cache = home.toPath().resolve("cache")
-    val warmUp =
-        if (host == null) testWarmUp(ui, cache) else testWarmUp(ui, cache, propel = host::client)
+    val warmUp = testWarmUp(ui, home.toPath().resolve("cache"), propel = host?.let { it::client })
     return CreateCommand(ui, newPrompts(terminal), scaffolder, warmUp) to terminal
   }
 
@@ -71,8 +69,8 @@ class CreateCommandTest : RenderTestBase() {
       assertEquals(0, cmd.exitCode("shop", "--warm"))
       t.assertEmittedInOrder(
           "Shop is ready",
-          "not warmed: that takes an accepted Minecraft EULA",
-          "eula = true",
+          "not warmed: the Minecraft EULA is not accepted",
+          "eula = true, 'propel dev warm'",
       )
       assertEquals(false, recipe("shop").server.eula)
       assertEquals(emptyList<String>(), host.calls)
@@ -83,8 +81,12 @@ class CreateCommandTest : RenderTestBase() {
   fun `an EULA that was accepted at the prompt counts`() {
     FakePropelHost().use { host ->
       val (cmd, t) = newCommand(ENTER.repeat(5) + DOWN + ENTER, host = host)
+      val wasRaw = mutableListOf<Boolean>()
+      host.buildProblem = { _ -> null.also { wasRaw += t.isRaw } }
       assertEquals(0, cmd.exitCode("--warm"))
       t.assertEmittedInOrder("My Plugin is ready", "Base server ready")
+      assertEquals(1, t.rawModeEntries)
+      assertEquals(listOf(false), wasRaw, "Ctrl-C ends it")
     }
   }
 

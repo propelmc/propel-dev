@@ -1,5 +1,7 @@
 package dev.propelmc.cli.propel
 
+import java.net.URI
+import java.net.URISyntaxException
 import java.nio.file.Path
 
 /** Where a Propel daemon answers. */
@@ -34,11 +36,20 @@ internal sealed interface PropelTarget {
     private fun parseAuthority(authority: String): Tcp? {
       val host = authority.substringBeforeLast(':', "").removeSurrounding("[", "]")
       val port = authority.substringAfterLast(':').toIntOrNull()?.takeIf { it in 1..MAX_PORT }
-      return if (host.isEmpty() || '/' in host || port == null) null else Tcp(host, port)
+      if (host.isEmpty() || '/' in host || port == null) return null
+      return Tcp(host, port).takeIf { isUri(it.toString()) }
     }
+
+    /** Java finds no host in some that others take, as one with an underscore. */
+    private fun isUri(address: String) =
+        try {
+          URI(address).host != null
+        } catch (_: URISyntaxException) {
+          false
+        }
   }
 }
 
 /** `PROPEL_HOST` names no daemon. The message is meant for the user. */
 internal class InvalidPropelHostException(value: String) :
-    Exception("PROPEL_HOST is \"$value\": use unix:PATH or http://HOST:PORT")
+    PropelException("PROPEL_HOST is \"$value\": use unix:PATH or http://HOST:PORT")

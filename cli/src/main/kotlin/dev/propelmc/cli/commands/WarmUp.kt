@@ -11,6 +11,7 @@ import dev.propelmc.cli.propel.PropelUnreachableException
 import dev.propelmc.cli.server.DevCache
 import dev.propelmc.cli.server.EmbeddedJars
 import dev.propelmc.cli.server.LayerZeroWarmer
+import dev.propelmc.cli.server.LocalInputException
 import dev.propelmc.cli.server.ProjectServers
 import dev.propelmc.cli.server.SnapshotOrder
 import dev.propelmc.cli.server.WarmRefusedException
@@ -35,49 +36,96 @@ internal class WarmUp(
     private val tuning: () -> SnapshotTuning = SnapshotTuning::ofThisMachine,
     private val environment: Map<String, String> = System.getenv(),
 ) {
+  /** What has to change before there can be a server. */
+  enum class Cause {
+    /** Nobody has accepted the Minecraft EULA. */
+    EULA,
+
+    /** The recipe, a file that it goes by, or a setting in the environment. */
+    PROJECT,
+
+    /** Nothing here: the next time, it may work. */
+    PROPEL,
+  }
+
   /** Why there is no server. Both texts are for the user. */
-  class Problem(
-      val message: String,
-      val details: List<String> = emptyList(),
-      /** Whether the recipe has to be another one first. */
-      val isOfRecipe: Boolean = false,
-  )
+  class Problem(val message: String, val cause: Cause, val details: List<String> = emptyList())
 
   /**
-   * For [recipe], with what the [lock] pins of it. [refresh]: whether to ask Propel for it even if
-   * it is there, and so for a newer build of Paper. Says what it came to, unless there is a
-   * [Problem]. That is the caller's to tell.
+   * For [recipe]. [hasLock]: whether the project's `propel.lock` says what it pins of that.
+   * [refresh]: whether to ask Propel for the server even if it is there, and so for a newer build
+   * of Paper. Says what it came to, unless there is a [Problem]. That is the caller's to tell.
    */
   fun run(
       projectDir: File,
       recipe: PropelToml,
-      lock: String?,
+      hasLock: Boolean,
+      refresh: Boolean,
+  ): Problem? = problemOf { make(projectDir, recipe, hasLock, refresh) }
+
+  /**
+   * The same for the project that a command has just set up, which is done whatever comes of this,
+   * so a [Problem] is told here. [isAccepted]: whether the user has accepted the EULA in that
+   * command. Otherwise the recipe has to say so.
+   */
+  fun afterSetup(projectDir: File, isAccepted: Boolean) {
+    val problem =
+        problemOf {
+          val recipe = checkNotNull(PropelTomlReader.readProject(projectDir)) { "it was set up" }
+          make(projectDir, if (isAccepted) recipe.withEula() else recipe)
+        } ?: return
+    ui.block {
+      warning("The base server was not warmed: ${problem.message}")
+      problem.details.forEach { status(it) }
+      when (problem.cause) {
+        Cause.EULA -> status("Once propel.toml says eula = true, 'propel dev warm' makes up for it")
+        Cause.PROPEL ->
+            status("The first 'propel dev' takes longer without it. 'propel dev warm' tries again")
+        Cause.PROJECT -> {} // Neither would help.
+      }
+    }
+  }
+
+  private fun make(
+      projectDir: File,
+      recipe: PropelToml,
+      hasLock: Boolean = true,
       refresh: Boolean = false,
-  ): Problem? =
+  ) {
+    if (!Switches.wantsLayers(environment)) throw WarmRefusedException(Switches.NOT_LAYERED)
+    val known = cache()
+    val asksAnyway = refresh || Switches.wantsNewBase(environment)
+    val warmer =
+        LayerZeroWarmer(
+            projectDir.toPath(),
+            embedded(),
+            if (asksAnyway) known.withoutSnapshots() else known,
+            tuning(),
+        )
+    val lock = if (hasLock) ProjectServers.lockOf(projectDir.toPath()) else null
+    // Before Propel is woken, as there may be nothing to ask it for.
+    val order = warmer.order(recipe, lock)
+    val began = System.currentTimeMillis()
+    val result = warm(warmer, order)
+    ui.block {
+      if (result.alreadyWarm) success("Base server already warm")
+      else success("Base server ready", formatDurationMs(System.currentTimeMillis() - began))
+    }
+  }
+
+  private fun problemOf(work: () -> Unit): Problem? =
       try {
-        val known = cache()
-        val warmer =
-            LayerZeroWarmer(
-                projectDir.toPath(),
-                embedded(),
-                if (refresh || DevCommand.asksForNewBase(environment)) known.withoutSnapshots()
-                else known,
-                tuning(),
-            )
-        val result = warm(warmer, warmer.order(recipe, lock))
-        ui.block {
-          if (result.alreadyWarm) success("Base server already warm")
-          else success("Base server ready", formatDurationMs(result.durationMs))
-        }
+        work()
         null
       } catch (e: WarmRefusedException) {
-        val hint = EULA_HINT.takeIf { e.isAboutEula }
-        Problem(e.message.orEmpty(), listOfNotNull(hint), isOfRecipe = !e.isAboutEula)
+        Problem(e.message.orEmpty(), if (e.isAboutEula) Cause.EULA else Cause.PROJECT)
       } catch (e: PropelTomlException) {
-        Problem(e.headline, e.problems)
+        Problem(e.headline, Cause.PROJECT, e.problems)
+      } catch (e: LocalInputException) {
+        Problem(e.message.orEmpty(), Cause.PROJECT)
       } catch (e: IOException) {
         e.rethrowInterrupt()
-        Problem(e.message ?: e.javaClass.simpleName, detailsOf(e))
+        Problem(e.message ?: e.javaClass.simpleName, Cause.PROPEL, detailsOf(e))
       }
 
   private fun warm(warmer: LayerZeroWarmer, order: SnapshotOrder): WarmResult =
@@ -95,34 +143,6 @@ internal class WarmUp(
         is PropelUnreachableException -> listOf("'propel doctor' says what is wrong")
         else -> emptyList()
       }
-
-  /**
-   * For the project that a command has just set up, which is done whatever comes of this. Only with
-   * an accepted EULA: by its recipe, or by the command's `--eula`, which [isAccepted] tells.
-   */
-  fun afterSetup(projectDir: File, isAccepted: Boolean) {
-    val problem =
-        try {
-          val recipe = checkNotNull(PropelTomlReader.readProject(projectDir)) { "no recipe" }
-          val accepted = if (isAccepted) recipe.withEula() else recipe
-          if (accepted.server.eula == true) {
-            run(projectDir, accepted, ProjectServers.lockOf(projectDir.toPath()))
-          } else Problem("that takes an accepted Minecraft EULA")
-        } catch (e: PropelTomlException) {
-          Problem(e.headline, e.problems)
-        } ?: return
-    ui.block {
-      warning("The base server was not warmed: ${problem.message}")
-      problem.details.forEach { status(it) }
-      if (!problem.isOfRecipe) {
-        status("The first 'propel dev' takes longer without it. 'propel dev warm' tries again")
-      }
-    }
-  }
-
-  private companion object {
-    const val EULA_HINT = "To accept it, add --eula, or set eula = true in propel.toml ($EULA_URL)"
-  }
 }
 
 /** This recipe, after the user has said on the command line that they accept the EULA. */

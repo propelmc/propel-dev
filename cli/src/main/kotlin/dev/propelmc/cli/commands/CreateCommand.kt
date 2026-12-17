@@ -29,7 +29,7 @@ internal class CreateCommand(
   private val paper by paperOption("Minecraft version (default: ${Versions.PAPER_DEFAULT})")
   private val author by option("--author", "-a", help = "The plugin's author")
   private val kotlin by option("--kotlin", "-k", help = "Use Kotlin instead of Java").flag()
-  private val eula by option("--eula", help = "Accept the Minecraft EULA ($EULA_URL)").flag()
+  private val eula by eulaOption()
   private val warm by warmOption()
 
   private val workingDir = File(System.getProperty("user.dir"))
@@ -39,7 +39,10 @@ internal class CreateCommand(
   override fun run() {
     try {
       ui.header(Versions.propelDev())
-      create(directory?.let(::fromOptions) ?: ask())
+      val spec = directory?.let(::fromOptions) ?: ask()
+      // Everything is answered, and what follows can take long: Ctrl-C has to end it.
+      prompts.endInteractiveView()
+      create(spec)
     } catch (_: PromptCancelledException) {
       ui.cancelled()
       throw ProgramResult(EXIT_CANCELLED)
@@ -53,7 +56,7 @@ internal class CreateCommand(
     val dir = workingDir.resolve(path).normalize()
     val slug = slug(dir.name)
     val problem = nameProblem(slug, dir)
-    if (problem != null) fail(problem)
+    if (problem != null) ui.fail(problem)
     val author = author ?: defaultAuthor()
     return ProjectSpec(
         dir = dir,
@@ -118,7 +121,7 @@ internal class CreateCommand(
     try {
       ui.spin("Creating ${spec.name}...") { scaffolder.scaffold(spec) }
     } catch (e: IOException) {
-      fail("Could not create ${spec.dir}: ${e.message}")
+      ui.fail("Could not create ${spec.dir}: ${e.message}")
     }
     ui.block { success("${spec.displayName} is ready") }
     if (warm) warmUp.afterSetup(spec.dir, spec.eula)
@@ -131,11 +134,6 @@ internal class CreateCommand(
         eulaReminder()
       }
     }
-  }
-
-  private fun fail(message: String): Nothing {
-    ui.block { error(message) }
-    throw ProgramResult(1)
   }
 
   // ── Names ───────────────────────────────────────────────────────────

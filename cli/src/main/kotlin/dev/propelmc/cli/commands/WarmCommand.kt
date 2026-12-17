@@ -2,15 +2,11 @@ package dev.propelmc.cli.commands
 
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
-import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import dev.propelmc.cli.Versions
 import dev.propelmc.cli.config.PropelToml
-import dev.propelmc.cli.config.PropelTomlException
-import dev.propelmc.cli.config.PropelTomlReader
-import dev.propelmc.cli.gradle.PaperVersionDetector
-import dev.propelmc.cli.server.ProjectServers
+import dev.propelmc.cli.gradle.GradleBridge
 import dev.propelmc.cli.ui.TerminalUI
 import java.io.File
 
@@ -25,7 +21,7 @@ internal class WarmCommand(
 ) : CliktCommand(name = "warm") {
   private val paper by
       paperOption("Minecraft version of the server that 'propel create' would give a project")
-  private val eula by option("--eula", help = "Accept the Minecraft EULA ($EULA_URL)").flag()
+  private val eula by eulaOption()
   private val refresh by option("--refresh", help = "Look for a newer build of Paper, too").flag()
   private val projectDir = File(System.getProperty("user.dir"))
 
@@ -41,30 +37,42 @@ internal class WarmCommand(
   }
 
   private fun warm() {
-    val declared = if (paper == null) readRecipe() else null
-    val recipe = declared ?: StarterRecipe.recipe(paper ?: detected(), eula = false)
-    val lock = if (paper == null) ProjectServers.lockOf(projectDir.toPath()) else null
+    // With a version it is about a project that is yet to come, and nothing here has a say.
+    val ofProject = if (paper == null) ui.readRecipe(projectDir) else null
+    val recipe = ofProject ?: StarterRecipe.recipe(paper ?: versionHere(), eula = false)
     ui.block { info("Server:", recipe.server.type) }
     val problem =
-        warmUp.run(projectDir, if (eula) recipe.withEula() else recipe, lock, refresh) ?: return
-    fail("The base server was not warmed: ${problem.message}", problem.details)
+        warmUp.run(
+            projectDir,
+            if (eula) recipe.withEula() else recipe,
+            hasLock = paper == null,
+            refresh,
+        ) ?: return
+    val hint =
+        when {
+          problem.cause != WarmUp.Cause.EULA -> null
+          ofProject == null -> "To accept it, add --eula ($EULA_URL)"
+          else ->
+              "To accept it, add --eula, or set eula = true in ${PropelToml.FILE_NAME} ($EULA_URL)"
+        }
+    ui.fail(
+        "The base server was not warmed: ${problem.message}",
+        problem.details + listOfNotNull(hint),
+    )
   }
 
-  /** As `propel dev` picks it where there is no recipe, as far as that takes no build. */
-  private fun detected() = PaperVersionDetector.detect(projectDir) ?: Versions.PAPER_DEFAULT
-
-  private fun readRecipe(): PropelToml? =
-      try {
-        PropelTomlReader.readProject(projectDir)
-      } catch (e: PropelTomlException) {
-        fail(e.headline, e.problems)
-      }
-
-  private fun fail(message: String, details: List<String>): Nothing {
-    ui.block {
-      error(message)
-      details.forEach { status(it) }
+  /** As `propel dev` picks it where there is no recipe, but without a build of its own. */
+  private fun versionHere(): String {
+    val metadata = GradleBridge(projectDir, ui).lastMetadata()
+    StarterRecipe.versionOf(projectDir, metadata)?.let {
+      return it
     }
-    throw ProgramResult(1)
+    if (buildFileIn(projectDir) != null) {
+      ui.block {
+        warning("No Paper version found in the build, so this is for ${Versions.PAPER_DEFAULT}")
+        status("Build the project first, or name another one with --paper")
+      }
+    }
+    return Versions.PAPER_DEFAULT
   }
 }

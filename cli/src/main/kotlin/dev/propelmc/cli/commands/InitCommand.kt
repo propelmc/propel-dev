@@ -3,13 +3,10 @@ package dev.propelmc.cli.commands
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.ProgramResult
-import com.github.ajalt.clikt.parameters.options.flag
-import com.github.ajalt.clikt.parameters.options.option
 import dev.propelmc.cli.Versions
 import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.PropelTomlException
 import dev.propelmc.cli.config.PropelTomlReader
-import dev.propelmc.cli.gradle.PaperVersionDetector
 import dev.propelmc.cli.ui.EXIT_CANCELLED
 import dev.propelmc.cli.ui.InteractivePrompts
 import dev.propelmc.cli.ui.PromptCancelledException
@@ -22,7 +19,7 @@ internal class InitCommand(
     private val prompts: InteractivePrompts,
     private val warmUp: WarmUp = WarmUp(ui),
 ) : CliktCommand(name = "init") {
-  private val eula by option("--eula", help = "Accept the Minecraft EULA ($EULA_URL)").flag()
+  private val eula by eulaOption()
   private val warm by warmOption()
   private val projectDir = File(System.getProperty("user.dir"))
 
@@ -41,8 +38,7 @@ internal class InitCommand(
   }
 
   private fun init() {
-    val buildFile =
-        listOf("build.gradle.kts", "build.gradle").map { File(projectDir, it) }.find { it.isFile }
+    val buildFile = buildFileIn(projectDir)
     if (buildFile == null) {
       ui.block { error("No build.gradle.kts or build.gradle in this directory") }
       throw ProgramResult(1)
@@ -123,9 +119,10 @@ internal class InitCommand(
 
   private fun TerminalUI.checkRecipe(): Boolean =
       try {
-        PropelTomlReader.readProject(projectDir)
-        status("${PropelToml.FILE_NAME} already exists")
-        true
+        val isThere = PropelTomlReader.readProject(projectDir) != null
+        if (isThere) status("${PropelToml.FILE_NAME} already exists")
+        else error("${PropelToml.FILE_NAME} is not a file")
+        isThere
       } catch (e: PropelTomlException) {
         error("${PropelToml.FILE_NAME} already exists, but Propel would refuse it:")
         e.problems.forEach { status(it) }
@@ -133,7 +130,7 @@ internal class InitCommand(
       }
 
   private fun TerminalUI.writeRecipe(eula: Boolean): Boolean {
-    val detected = PaperVersionDetector.detect(projectDir)
+    val detected = StarterRecipe.versionOf(projectDir, metadata = null)
     if (detected == null) {
       warning("No Paper version found in the build, so propel.toml uses ${Versions.PAPER_DEFAULT}")
     }
@@ -159,3 +156,7 @@ internal class InitCommand(
     val BUILDSCRIPT_BLOCK = Regex("""^buildscript\s*\{""", RegexOption.MULTILINE)
   }
 }
+
+/** The script of the Gradle project in [directory], or null when there is none. */
+internal fun buildFileIn(directory: File): File? =
+    listOf("build.gradle.kts", "build.gradle").map { File(directory, it) }.find { it.isFile }

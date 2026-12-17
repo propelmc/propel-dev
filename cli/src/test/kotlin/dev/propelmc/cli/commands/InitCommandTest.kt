@@ -23,9 +23,7 @@ class InitCommandTest : RenderTestBase() {
       host: FakePropelHost? = null,
   ): Pair<InitCommand, RecordingTerminal> {
     val (ui, terminal) = newUi(keys, isTty)
-    val cache = home.toPath().resolve("cache")
-    val warmUp =
-        if (host == null) testWarmUp(ui, cache) else testWarmUp(ui, cache, propel = host::client)
+    val warmUp = testWarmUp(ui, home.toPath().resolve("cache"), propel = host?.let { it::client })
     return InitCommand(ui, newPrompts(terminal), warmUp) to terminal
   }
 
@@ -63,12 +61,15 @@ class InitCommandTest : RenderTestBase() {
     FakePropelHost().use { host ->
       val (cmd, t) = newCommand(isTty = false, host = host)
       assertEquals(0, cmd.exitCode("--warm"))
-      t.assertEmittedInOrder("is set up", "not warmed: that takes an accepted Minecraft EULA")
+      t.assertEmittedInOrder("is set up", "not warmed: the Minecraft EULA is not accepted")
       assertEquals(false, recipe().server.eula)
       assertEquals(emptyList<String>(), host.calls)
 
       assertEquals(0, newCommand(host = host).first.exitCode("--warm", "--eula"))
       assertEquals(1, host.recipes.size)
+      val (again, hinted) = newCommand(host = host)
+      assertEquals(0, again.exitCode("--warm"))
+      hinted.assertEmittedInOrder("Once propel.toml says eula = true, 'propel dev warm'")
       assertEquals(false, recipe().server.eula, "a recipe that is there stays as it is")
 
       write("propel.toml", file("propel.toml").readText().replace("eula = false", "eula = true"))
@@ -93,6 +94,37 @@ class InitCommandTest : RenderTestBase() {
       assertFalse(told.writes.any { "propel dev warm" in it }, "it would not help")
       assertEquals(emptyList<String>(), host.calls)
     }
+  }
+
+  @Test
+  fun `what is wrong in the project is told, without advice that would not help`() {
+    write("build.gradle.kts", ktsBuild)
+    val server = "[server]\ntype = \"paper@26.3\"\neula = true\n"
+    FakePropelHost().use { host ->
+      fun assertNotWarmed(reason: String) {
+        val (cmd, t) = newCommand(host = host)
+        assertEquals(0, cmd.exitCode("--warm"), "it is set up all the same")
+        t.assertEmittedInOrder("is set up", "not warmed: $reason")
+        assertFalse(t.writes.any { "propel dev warm" in it }, reason)
+        assertEquals(emptyList<String>(), host.calls)
+      }
+      write("propel.toml", "$server[network]\nports = [7173]\n")
+      assertNotWarmed("propel.toml has a problem")
+      write("propel.toml", "$server[[files]]\nsrc = \"ops.json\"\ndest = \"ops.json\"\n")
+      assertNotWarmed("files.src: \"ops.json\" does not exist")
+      write("propel.toml", server)
+      file("propel.lock").writeBytes(byteArrayOf(-1, -2))
+      assertNotWarmed("propel.lock cannot be read")
+    }
+  }
+
+  @Test
+  fun `a propel toml that is no file is left for the user`() {
+    write("build.gradle.kts", ktsBuild)
+    file("propel.toml").mkdir()
+    val (cmd, t) = newCommand()
+    assertEquals(1, cmd.exitCode("--warm"))
+    t.assertEmittedInOrder("propel.toml is not a file", "finish the steps")
   }
 
   @Test

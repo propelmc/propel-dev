@@ -13,8 +13,6 @@ import com.github.ajalt.clikt.parameters.types.long
 import com.github.ajalt.clikt.parameters.types.restrictTo
 import dev.propelmc.cli.Versions
 import dev.propelmc.cli.config.PropelToml
-import dev.propelmc.cli.config.PropelTomlException
-import dev.propelmc.cli.config.PropelTomlReader
 import dev.propelmc.cli.config.RequestedMode
 import dev.propelmc.cli.gradle.GradleBridge
 import dev.propelmc.cli.gradle.PaperVersionDetector
@@ -122,8 +120,8 @@ internal class DevCommand(
               port = port,
               debounceMs = debounce,
               parallelStart = EarlyStart.isWanted(environment),
-              layered = !noLayered && environment[LAYERED] != "0",
-              refreshBase = asksForNewBase(environment),
+              layered = !noLayered && Switches.wantsLayers(environment),
+              refreshBase = Switches.wantsNewBase(environment),
               smartCold = BackgroundLayerWarmer.isWanted(environment),
           )
       describe(options)
@@ -134,16 +132,7 @@ internal class DevCommand(
   }
 
   private fun readRecipe(projectDir: File): PropelToml? {
-    val recipe =
-        try {
-          PropelTomlReader.readProject(projectDir)
-        } catch (e: PropelTomlException) {
-          ui.block {
-            error(e.headline)
-            e.problems.forEach { status(it) }
-          }
-          throw ProgramResult(1)
-        }
+    val recipe = ui.readRecipe(projectDir)
     if (recipe?.server?.eula == false) {
       ui.block {
         error("The Minecraft EULA is not accepted")
@@ -197,15 +186,9 @@ internal class DevCommand(
     }
   }
 
-  companion object {
-    private const val MAX_PORT = 65_535
-    private const val MAX_DEBOUNCE_MS = 60_000L
-
-    private const val LAYERED = "PROPEL_DEV_LAYERED"
-    private const val REFRESH_BASE = "PROPEL_DEV_REFRESH_BASE"
-
-    /** Whether to have Propel look for a newer build of Paper, whatever is there. */
-    fun asksForNewBase(environment: Map<String, String>) = environment[REFRESH_BASE] == "1"
+  private companion object {
+    const val MAX_PORT = 65_535
+    const val MAX_DEBOUNCE_MS = 60_000L
   }
 }
 
@@ -221,10 +204,6 @@ internal fun runSession(
   try {
     session.run()
   } catch (e: SessionFailedException) {
-    ui.block {
-      error(e.message.orEmpty())
-      e.hints.forEach { status(it) }
-    }
-    throw ProgramResult(1)
+    ui.fail(e.message.orEmpty(), e.hints)
   }
 }

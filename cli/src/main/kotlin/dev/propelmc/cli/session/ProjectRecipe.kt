@@ -8,7 +8,6 @@ import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.PropelTomlException
 import dev.propelmc.cli.config.PropelTomlReader
 import dev.propelmc.cli.config.isOwnPlugin
-import dev.propelmc.cli.gradle.PaperVersionDetector
 import dev.propelmc.cli.gradle.ProjectMetadata
 import dev.propelmc.cli.watch.FileWatcher
 import dev.propelmc.cli.watch.WatchRoots
@@ -124,11 +123,9 @@ internal class ProjectRecipe(private val projectDir: File, initial: PropelToml?)
       }
 
   fun effective(metadata: ProjectMetadata): PropelToml =
-      declared ?: StarterRecipe.recipe(paperVersion(metadata), eula = true)
-
-  /** The metadata knows the api-version only, which for 1.21.11 is 1.21, so it comes second. */
-  private fun paperVersion(metadata: ProjectMetadata): String =
-      PaperVersionDetector.detect(projectDir)
-          ?: metadata.paperApiVersion.takeIf { it.firstOrNull()?.isDigit() == true }
-          ?: Versions.PAPER_DEFAULT
+      declared
+          ?: StarterRecipe.recipe(
+              StarterRecipe.versionOf(projectDir, metadata) ?: Versions.PAPER_DEFAULT,
+              eula = true,
+          )
 }

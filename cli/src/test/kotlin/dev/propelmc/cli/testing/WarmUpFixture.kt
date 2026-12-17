@@ -18,11 +18,11 @@ internal fun testWarmUp(
     ui: TerminalUI,
     cacheDir: Path,
     environment: Map<String, String> = emptyMap(),
-    propel: () -> PropelClient = { throw PropelUnreachableException("Propel is not set up") },
+    propel: (() -> PropelClient)? = null,
 ) =
     WarmUp(
         ui,
-        { propel() },
+        { propel?.invoke() ?: throw PropelUnreachableException("Propel is not set up") },
         { testJars },
         { DevCache(cacheDir) },
         { SnapshotTuning(vcpus = 2) },

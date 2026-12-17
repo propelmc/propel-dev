@@ -11,6 +11,8 @@ import dev.propelmc.cli.config.RemoteJar
 import dev.propelmc.cli.gradle.ProjectMetadata
 import dev.propelmc.cli.propel.BuildProgress
 import dev.propelmc.cli.propel.PropelClient
+import dev.propelmc.cli.util.rethrowInterrupt
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -37,7 +39,7 @@ internal class ProjectServers(private val projectDir: Path, cache: DevCache) {
       selection: ModeSelection,
       onProgress: (BuildProgress) -> Unit = {},
   ): ProjectServer {
-    val lock = readLock()
+    val lock = lockOf(projectDir)
     val remote = remote(client, recipe, selection, lock, onProgress)
     return ProjectServer(recipe, metadata, selection, lock, jars(remote))
   }
@@ -67,7 +69,7 @@ internal class ProjectServers(private val projectDir: Path, cache: DevCache) {
       metadata: ProjectMetadata,
       selection: ModeSelection,
   ): ProjectServer? {
-    val lock = readLock()
+    val lock = lockOf(projectDir)
     val remote = remoteJars.remembered(recipe, lock)
     if (remote == null && RecipeSynthesizer.dependsOnJars(recipe, selection)) return null
     return ProjectServer(recipe, metadata, selection, lock, jars(remote.orEmpty()))
@@ -76,15 +78,22 @@ internal class ProjectServers(private val projectDir: Path, cache: DevCache) {
   private fun jars(remote: Map<PluginSource.Remote, RemoteJar>) =
       ProjectJars(projectDir.toFile(), remote, descriptors)
 
-  private fun readLock() = lockOf(projectDir)
-
   companion object {
     const val LOCK_FILE = "propel.lock"
 
-    /** The text of the project's `propel.lock`, or null without one. */
+    /**
+     * The text of the project's `propel.lock`, or null without one. Throws a [LocalInputException]
+     * when it cannot be read.
+     */
     fun lockOf(projectDir: Path): String? {
       val lock = projectDir.resolve(LOCK_FILE)
-      return if (Files.isRegularFile(lock)) Files.readString(lock) else null
+      if (!Files.isRegularFile(lock)) return null
+      return try {
+        Files.readString(lock)
+      } catch (e: IOException) {
+        e.rethrowInterrupt()
+        throw LocalInputException("$LOCK_FILE cannot be read: $e")
+      }
     }
 
     /** Propel's own name for the phase in which it finds and downloads what a recipe names. */

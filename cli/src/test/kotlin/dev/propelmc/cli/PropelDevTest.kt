@@ -5,6 +5,7 @@ import com.github.ajalt.clikt.testing.test
 import dev.propelmc.cli.commands.DevCommand
 import dev.propelmc.cli.commands.DevOptions
 import dev.propelmc.cli.testing.RenderTestBase
+import dev.propelmc.cli.testing.testWarmUp
 import dev.propelmc.cli.ui.assertEmittedInOrder
 import dev.propelmc.cli.ui.assertViewClosed
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -21,7 +22,12 @@ class PropelDevTest : RenderTestBase() {
   private val sessions = mutableListOf<DevOptions>()
   private val program by lazy {
     val prompts = newPrompts(terminal)
-    PropelDev(ui.first, prompts, DevCommand(ui.first, prompts) { sessions += it })
+    val warmUp = testWarmUp(ui.first, home.toPath().resolve("cache"))
+    PropelDev(
+        ui.first,
+        prompts,
+        DevCommand(ui.first, prompts, emptyMap(), warmUp) { sessions += it },
+    )
   }
 
   @Test

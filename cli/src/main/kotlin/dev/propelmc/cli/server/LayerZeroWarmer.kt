@@ -9,7 +9,7 @@ import dev.propelmc.cli.propel.BuildProgress
 import dev.propelmc.cli.propel.PropelClient
 import java.nio.file.Path
 
-/** There is no server to have ready for a recipe. The message is for the user. */
+/** No server is to be had ready. The message is for the user. */
 internal class WarmRefusedException(message: String, val isAboutEula: Boolean = false) :
     Exception(message)
 

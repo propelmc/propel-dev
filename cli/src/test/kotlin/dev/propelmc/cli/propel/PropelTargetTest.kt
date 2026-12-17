@@ -45,6 +45,8 @@ class PropelTargetTest {
               "http://127.0.0.1:65536",
               "http://127.0.0.1:x",
               "http://127.0.0.1/api:7171",
+              "http://my_host:7171",
+              "http://my host:7171",
           ]
   )
   fun `refuses anything else and says what would do`(text: String) {

@@ -14,8 +14,8 @@ import org.jline.utils.NonBlockingReader
  * the non-TTY scroll-commit path.
  *
  * Pass a [scriptedReader] to drive `InteractivePrompts` keystroke input. Defaults to an empty
- * reader that always returns EOF, which is fine for `TerminalUI` tests. [enterRawMode] is a no-op
- * `AutoCloseable` — tests that care about raw-mode lifecycle can read [rawModeEntries].
+ * reader that always returns EOF, which is fine for `TerminalUI` tests. Tests that care about
+ * raw-mode lifecycle can read [rawModeEntries] and [isRaw].
  */
 class RecordingTerminal(
     override val isTty: Boolean = true,
@@ -39,6 +39,11 @@ class RecordingTerminal(
   val rawModeEntries: Int
     get() = rawModeEntryCount
 
+  /** Whether keys go to whoever reads them, so that Ctrl-C ends nothing. */
+  @Volatile
+  var isRaw = false
+    private set
+
   override fun write(text: String) {
     buffer.append(text)
   }
@@ -54,7 +59,8 @@ class RecordingTerminal(
 
   override fun enterRawMode(): AutoCloseable {
     rawModeEntryCount++
-    return AutoCloseable {}
+    isRaw = true
+    return AutoCloseable { isRaw = false }
   }
 
   /** Whether typing shows right now. */
