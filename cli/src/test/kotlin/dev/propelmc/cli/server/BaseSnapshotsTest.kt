@@ -82,7 +82,7 @@ class BaseSnapshotsTest {
         progress += "${it.phase}: ${it.msg}"
       }
 
-  /** What a server is looked for first. */
+  /** The snapshot that is looked for first. */
   private fun remembered(snapshots: BaseSnapshots = this.snapshots) =
       snapshots.remembered(recipe(), metadata, dynamic).firstOrNull()
 
@@ -372,6 +372,62 @@ class BaseSnapshotsTest {
     assertEquals("snp_2", next.snapshot.id)
     assertFalse(next.isLayered)
     assertNotNull(next.toWarm)
+  }
+
+  @Test
+  fun `it also serves when layer 1 is gone`() {
+    val onWarm = prepareCold(isWarmed = true)
+    val both = prepare(snapshots(LayerPolicy.ALWAYS))
+    assertEquals("snp_3", both.base.snapshot.id)
+    host.servers.forEach { it.end() }
+    assertEquals("snp_3", prepare(onWarm).base.snapshot.id)
+    host.expire("snp_3")
+    val again = prepare(onWarm)
+    assertWhole(null, again)
+    assertEquals("snp_1", again.base.snapshot.id)
+    assertNull(again.base.toWarm)
+  }
+
+  @Test
+  fun `layer 1 serves without the layer 0 that it was made on`() {
+    val onWarm = prepareCold(isWarmed = true)
+    prepare(snapshots(LayerPolicy.ALWAYS))
+    host.expire("snp_2")
+    val base = prepare(onWarm).base
+    assertEquals("snp_3", base.snapshot.id)
+    assertNull(base.toWarm)
+  }
+
+  @Test
+  fun `what was built because layer 1 failed serves as well, until something changes`() {
+    val onWarm = prepareCold(isWarmed = true)
+    val lib = "name: Lib\nload: STARTUP\nversion: "
+    writeJar(File(project, "libs/Lib.jar"), "plugin.yml" to "${lib}2")
+    host.behavior = Behavior(diesOn = "installPlugins")
+    assertWhole("the server stopped as it loaded the plugins", prepare(onWarm))
+    host.behavior = Behavior()
+
+    val next = snapshots(LayerPolicy.ON_WARM)
+    val again = prepare(next)
+    assertWhole(null, again)
+    assertEquals("snp_3", again.base.snapshot.id)
+    writeJar(File(project, "libs/Lib.jar"), "plugin.yml" to "${lib}3")
+    assertUpperLayerMade(next, builds = 3)
+  }
+
+  @Test
+  fun `a server that could not be built as a whole is made in layers all the same`() {
+    write("propel.toml", SERVER)
+    prepare(snapshots(LayerPolicy.ON_WARM)) // Layer 0, as it would be for any other project.
+    File(project, "empty").mkdirs()
+    write("propel.toml", PLUGINS.replace("\"libs/Lib.jar\"", "\"libs/Lib.jar\", \"empty\""))
+    val refusal =
+        assertThrows(LocalInputException::class.java) { prepare(snapshots(LayerPolicy.NEVER)) }
+    assertEquals("plugins: \"empty\" contains no .jar files", refusal.message)
+
+    val onWarm = snapshots(LayerPolicy.ON_WARM)
+    assertEquals(1, onWarm.remembered(recipe(), metadata, dynamic).count())
+    assertUpperLayerMade(onWarm, builds = 1)
   }
 
   @Test

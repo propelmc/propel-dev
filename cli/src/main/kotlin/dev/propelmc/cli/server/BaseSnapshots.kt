@@ -137,9 +137,10 @@ internal class BaseSnapshots(
               .layers(server.recipe, server.metadata, server.selection)
 
   /**
-   * The snapshots that [prepare] would be content with, the best first. It comes to the first that
-   * is still there, and may have to build one if none is. Asks nobody, Propel included, so whoever
-   * wants to use one has to [look].
+   * The snapshots that [prepare] would be content with, the best first. In layers it comes to the
+   * first that is still there, and may have to make one if none is. Otherwise there is one at most,
+   * and Propel may have a newer one for it. Asks nobody, Propel included, so whoever wants to use
+   * one has to [look].
    */
   fun remembered(
       recipe: PropelToml,
@@ -162,9 +163,20 @@ internal class BaseSnapshots(
   private fun known(server: ProjectServer, work: LayeredSnapshotPreparer.Work) = sequence {
     inLayers.remembered(work)?.let { yield(it) }
     if (policy == LayerPolicy.ON_WARM && work.hasUpperLayer) {
-      asWhole.remembered(server)?.let { yield(it.copy(toWarm = work.order)) }
+      rememberedWhole(server)?.let { yield(it.copy(toWarm = work.order)) }
     }
   }
+
+  /**
+   * Null also when the server cannot be built as a whole, such as with a directory in `plugins`
+   * that is empty. That is no reason against layers, and is said if it has to be built so.
+   */
+  private fun rememberedWhole(server: ProjectServer): RememberedSnapshot? =
+      try {
+        asWhole.remembered(server)
+      } catch (_: LocalInputException) {
+        null
+      }
 
   /** Has the layer 0 of [BaseSnapshot.toWarm] made. Any thread may call it. */
   fun warm(client: PropelClient, order: SnapshotOrder): WarmResult = layerZero.warm(client, order)
