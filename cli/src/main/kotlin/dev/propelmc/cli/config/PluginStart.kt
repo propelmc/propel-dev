@@ -19,11 +19,8 @@ internal class PluginStarts(private val jars: LocalJars) {
 
   /** [recipe] without the project's own plugin, which [metadata] is about. */
   fun of(recipe: PropelToml, metadata: ProjectMetadata): PluginStart {
-    if (asksForFirstStart(recipe)) {
-      return PluginStart.Twice("propel.toml asks for a first start (snapshot.bake)")
-    }
-    if (bringsPluginAsFile(recipe)) {
-      return PluginStart.Twice("propel.toml copies a plugin's jar into plugins/")
+    neededBy(recipe)?.let {
+      return PluginStart.Twice(it)
     }
     val split =
         split(recipe, metadata)
@@ -48,12 +45,6 @@ internal class PluginStarts(private val jars: LocalJars) {
     return (split.staying + split.waiting).find(jars::downloads)?.let(::downloading)
   }
 
-  /** Such a jar may be one more plugin, or stand for one that the recipe names as well. */
-  private fun bringsPluginAsFile(recipe: PropelToml) =
-      (recipe.files.map { it.dest } + recipe.server.seedFiles.map { it.dest }).any {
-        PLUGIN_JAR.matches(RecipePaths.normalize(it).orEmpty())
-      }
-
   companion object {
     private val PLUGIN_JAR = Regex("""plugins/[^/]+\.jar""", RegexOption.IGNORE_CASE)
     private const val EGRESS_NAT = "nat"
@@ -63,6 +54,20 @@ internal class PluginStarts(private val jars: LocalJars) {
     private const val TRANSLATES_SINCE_PATCH = 5
 
     fun asksForFirstStart(recipe: PropelToml) = recipe.snapshot.bake == true
+
+    /** Why [recipe] takes a first start, whatever its plugins are. Null when that is up to them. */
+    fun neededBy(recipe: PropelToml): String? =
+        when {
+          asksForFirstStart(recipe) -> "propel.toml asks for a first start (snapshot.bake)"
+          bringsPluginAsFile(recipe) -> "propel.toml copies a plugin's jar into plugins/"
+          else -> null
+        }
+
+    /** Such a jar may be one more plugin, or stand for one that the recipe names as well. */
+    private fun bringsPluginAsFile(recipe: PropelToml) =
+        (recipe.files.map { it.dest } + recipe.server.seedFiles.map { it.dest }).any {
+          PLUGIN_JAR.matches(RecipePaths.normalize(it).orEmpty())
+        }
 
     /**
      * Whether a plugin that downloads something would go without in a server that starts once. Only

@@ -50,13 +50,15 @@ internal data class DevOptions(
 )
 
 /**
- * `propel dev`: the dev session, and the parent of `dev init` and `dev clean`. Reads and checks
- * everything the session needs, then hands over to [startSession], which returns when it is over.
+ * `propel dev`: the dev session, and the parent of `dev init`, `dev clean` and `dev warm`. Reads
+ * and checks everything the session needs, then hands over to [startSession], which returns when it
+ * is over.
  */
 internal class DevCommand(
     private val ui: TerminalUI,
     private val prompts: InteractivePrompts,
     private val environment: Map<String, String> = System.getenv(),
+    warmUp: WarmUp = WarmUp(ui, environment = environment),
     private val startSession: (DevOptions) -> Unit = { runSession(it, ui, prompts) },
 ) : CliktCommand(name = "dev") {
   override val invokeWithoutSubcommand = true
@@ -88,7 +90,11 @@ internal class DevCommand(
           .default(RequestedMode.AUTO)
 
   init {
-    subcommands(InitCommand(ui, prompts), CleanCommand(ui, prompts))
+    subcommands(
+        InitCommand(ui, prompts, warmUp),
+        CleanCommand(ui, prompts),
+        WarmCommand(ui, warmUp),
+    )
   }
 
   override fun help(context: Context) = "Start the dev server and reload on every save"
@@ -111,7 +117,7 @@ internal class DevCommand(
               debounceMs = debounce,
               parallelStart = EarlyStart.isWanted(environment),
               layered = !noLayered && environment[LAYERED] != "0",
-              refreshBase = environment[REFRESH_BASE] == "1",
+              refreshBase = asksForNewBase(environment),
           )
       describe(options)
       startSession(options)
@@ -184,12 +190,15 @@ internal class DevCommand(
     }
   }
 
-  private companion object {
-    const val MAX_PORT = 65_535
-    const val MAX_DEBOUNCE_MS = 60_000L
+  companion object {
+    private const val MAX_PORT = 65_535
+    private const val MAX_DEBOUNCE_MS = 60_000L
 
-    const val LAYERED = "PROPEL_DEV_LAYERED"
-    const val REFRESH_BASE = "PROPEL_DEV_REFRESH_BASE"
+    private const val LAYERED = "PROPEL_DEV_LAYERED"
+    private const val REFRESH_BASE = "PROPEL_DEV_REFRESH_BASE"
+
+    /** Whether to have Propel look for a newer build of Paper, whatever is there. */
+    fun asksForNewBase(environment: Map<String, String>) = environment[REFRESH_BASE] == "1"
   }
 }
 

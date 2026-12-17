@@ -33,6 +33,7 @@ class PropelDevTest : RenderTestBase() {
         "dev",
         "dev init",
         "dev clean",
+        "dev warm",
         "create",
         "propel dev --help",
     )
@@ -81,6 +82,14 @@ class PropelDevTest : RenderTestBase() {
     assertTrue(terminal.writes.any { it.contains("Nothing to clean") })
     assertTrue(sessions.isEmpty())
     assertFalse(terminal.writes.any { it.contains("propel dev --help") }, "nor the overview")
+  }
+
+  @Test
+  fun `dev warm does not start a session`() {
+    assertEquals(1, program.exitCode("dev", "warm"))
+
+    assertTrue(terminal.writes.any { it.contains("the Minecraft EULA is not accepted") })
+    assertTrue(sessions.isEmpty())
   }
 
   @Test

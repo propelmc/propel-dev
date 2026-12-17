@@ -61,9 +61,6 @@ class RecipeSynthesizer(
   /**
    * The same server in layers, where that comes to the same: one for every project whose server is
    * like this one's, and what a running one takes to become the project's.
-   *
-   * The first is made of nothing that is the project's own, and written in one way only, so that
-   * two projects ask for the same. The companion tells the agent what to record.
    */
   fun layers(
       recipe: PropelToml,
@@ -75,24 +72,34 @@ class RecipeSynthesizer(
     val start = starts.of(others, metadata)
     return when (val placement = LayerPlanner.place(others, metadata.pluginName, start)) {
       is LayerPlanner.Placement.Refused -> Layering.Refused(placement.reason)
-      is LayerPlanner.Placement.Placed -> {
-        val bare =
-            others.copy(
-                plugins = emptyList(),
-                files = placement.ofServer.sortedBy { it.dest },
-            )
-        val base = useVoidWorld(lean(startOnce(bare, waiting = null)), isMissingSome = false)
-        val sorted = base.server.copy(properties = base.server.properties.toSortedMap())
-        Layering.Layers(
-            server = checked(addCompanion(base.copy(server = sorted), RECORD_LATER)),
-            devWorld = devWorld(recipe),
-            staying = placement.staying,
-            waiting = placement.waiting,
-            files = placement.ofStaying,
-            lateFiles = placement.late,
-        )
-      }
+      is LayerPlanner.Placement.Placed ->
+          Layering.Layers(
+              server = layerZero(recipe),
+              devWorld = devWorld(recipe),
+              staying = placement.staying,
+              waiting = placement.waiting,
+              files = placement.ofStaying,
+              lateFiles = placement.late,
+          )
     }
+  }
+
+  /**
+   * The server of [recipe] alone, where [LayerPlanner] has nothing against it. It is made of
+   * nothing that is the project's own, and written in one way only, so that two projects ask for
+   * the same, and so does whoever has it made before there is a project. The companion tells the
+   * agent what to record.
+   */
+  fun layerZero(recipe: PropelToml): PropelToml {
+    val bare =
+        recipe.copy(
+            name = null,
+            plugins = emptyList(),
+            files = LayerPlanner.filesOfServer(recipe),
+        )
+    val base = useVoidWorld(lean(startOnce(bare, waiting = null)), isMissingSome = false)
+    val sorted = base.server.copy(properties = base.server.properties.toSortedMap())
+    return checked(addCompanion(base.copy(server = sorted), RECORD_LATER))
   }
 
   private fun checked(recipe: PropelToml): PropelToml {

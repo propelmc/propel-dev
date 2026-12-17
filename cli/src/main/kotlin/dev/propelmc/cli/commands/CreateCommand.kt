@@ -7,7 +7,6 @@ import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.arguments.optional
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
-import com.github.ajalt.clikt.parameters.options.validate
 import dev.propelmc.cli.Versions
 import dev.propelmc.cli.ui.Ansi
 import dev.propelmc.cli.ui.EXIT_CANCELLED
@@ -22,17 +21,16 @@ internal class CreateCommand(
     private val ui: TerminalUI,
     private val prompts: InteractivePrompts,
     private val scaffolder: ProjectScaffolder = ProjectScaffolder(),
+    private val warmUp: WarmUp = WarmUp(ui),
 ) : CliktCommand(name = "create") {
   private val directory by
       argument("directory", help = "Where to create the project; asks when left out").optional()
   private val displayName by option("--name", "-n", help = "The plugin's display name")
-  private val paper by
-      option("--paper", help = "Minecraft version (default: ${Versions.PAPER_DEFAULT})").validate {
-        require(PAPER_VERSION.matches(it)) { "\"$it\" is not a Minecraft version, like 1.21.11" }
-      }
+  private val paper by paperOption("Minecraft version (default: ${Versions.PAPER_DEFAULT})")
   private val author by option("--author", "-a", help = "The plugin's author")
   private val kotlin by option("--kotlin", "-k", help = "Use Kotlin instead of Java").flag()
   private val eula by option("--eula", help = "Accept the Minecraft EULA ($EULA_URL)").flag()
+  private val warm by warmOption()
 
   private val workingDir = File(System.getProperty("user.dir"))
 
@@ -123,6 +121,7 @@ internal class CreateCommand(
       fail("Could not create ${spec.dir}: ${e.message}")
     }
     ui.block { success("${spec.displayName} is ready") }
+    if (warm) warmUp.afterSetup(spec.dir, spec.eula)
     ui.block {
       val path = spec.dir.relativeToOrSelf(workingDir).path
       info("cd", "$path  ${Ansi.dim("switch to your project")}")
@@ -169,7 +168,6 @@ internal class CreateCommand(
   private fun defaultAuthor(): String = System.getProperty("user.name") ?: "author"
 
   private companion object {
-    val PAPER_VERSION = Regex("""\d+\.\d+(\.\d+)?(-(pre|rc)-?\d+)?""")
     val PACKAGE = Regex("""[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*""")
 
     /** Lowercase words Java or Kotlin reserve, which a package segment must not be. */

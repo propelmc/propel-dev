@@ -20,8 +20,10 @@ import java.io.File
 internal class InitCommand(
     private val ui: TerminalUI,
     private val prompts: InteractivePrompts,
+    private val warmUp: WarmUp = WarmUp(ui),
 ) : CliktCommand(name = "init") {
   private val eula by option("--eula", help = "Accept the Minecraft EULA ($EULA_URL)").flag()
+  private val warm by warmOption()
   private val projectDir = File(System.getProperty("user.dir"))
 
   override fun help(context: Context) = "Add Propel Dev to an existing Gradle project"
@@ -66,6 +68,7 @@ internal class InitCommand(
       if (!hasRecipe && !accepted) eulaReminder()
       status("Run 'propel dev' to start developing")
     }
+    if (warm) warmUp.afterSetup(projectDir, accepted)
   }
 
   /** Each step answers false when it left something for the user to do. */

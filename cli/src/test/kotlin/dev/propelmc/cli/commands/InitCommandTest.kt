@@ -1,7 +1,10 @@
 package dev.propelmc.cli.commands
 
 import dev.propelmc.cli.config.PropelTomlReader
+import dev.propelmc.cli.testing.FakePropelHost
 import dev.propelmc.cli.testing.RenderTestBase
+import dev.propelmc.cli.testing.isLayerZero
+import dev.propelmc.cli.testing.testWarmUp
 import dev.propelmc.cli.ui.EXIT_CANCELLED
 import dev.propelmc.cli.ui.RecordingTerminal
 import dev.propelmc.cli.ui.assertEmittedInOrder
@@ -14,9 +17,16 @@ import org.junit.jupiter.api.Test
 
 class InitCommandTest : RenderTestBase() {
 
-  private fun newCommand(keys: String = ""): Pair<InitCommand, RecordingTerminal> {
-    val (ui, terminal) = newUi(keys)
-    return InitCommand(ui, newPrompts(terminal)) to terminal
+  private fun newCommand(
+      keys: String = "",
+      isTty: Boolean = true,
+      host: FakePropelHost? = null,
+  ): Pair<InitCommand, RecordingTerminal> {
+    val (ui, terminal) = newUi(keys, isTty)
+    val cache = home.toPath().resolve("cache")
+    val warmUp =
+        if (host == null) testWarmUp(ui, cache) else testWarmUp(ui, cache, propel = host::client)
+    return InitCommand(ui, newPrompts(terminal), warmUp) to terminal
   }
 
   private val ktsBuild =
@@ -31,6 +41,70 @@ class InitCommandTest : RenderTestBase() {
           .trimIndent()
 
   private fun recipe() = PropelTomlReader.readProject(canonicalTempDir)!!
+
+  // ── With --warm ─────────────────────────────────────────────────────
+
+  @Test
+  fun `the base server can be made right away`() {
+    write("build.gradle.kts", ktsBuild)
+    FakePropelHost().use { host ->
+      val (cmd, t) = newCommand(isTty = false, host = host)
+      assertEquals(0, cmd.exitCode("--eula", "--warm"))
+      t.assertEmittedInOrder("Propel Dev is set up", "Base server ready")
+      t.assertViewClosed()
+      assertTrue(isLayerZero(host.recipes.single()))
+      assertEquals("paper@1.21.4", PropelTomlReader.read(host.recipes.single()).server.type)
+    }
+  }
+
+  @Test
+  fun `only with an accepted EULA, by the recipe that is there or on the command line`() {
+    write("build.gradle.kts", ktsBuild)
+    FakePropelHost().use { host ->
+      val (cmd, t) = newCommand(isTty = false, host = host)
+      assertEquals(0, cmd.exitCode("--warm"))
+      t.assertEmittedInOrder("is set up", "not warmed: that takes an accepted Minecraft EULA")
+      assertEquals(false, recipe().server.eula)
+      assertEquals(emptyList<String>(), host.calls)
+
+      assertEquals(0, newCommand(host = host).first.exitCode("--warm", "--eula"))
+      assertEquals(1, host.recipes.size)
+      assertEquals(false, recipe().server.eula, "a recipe that is there stays as it is")
+
+      write("propel.toml", file("propel.toml").readText().replace("eula = false", "eula = true"))
+      val (accepted, told) = newCommand(host = host)
+      assertEquals(0, accepted.exitCode("--warm"))
+      told.assertEmittedInOrder("Base server already warm")
+    }
+  }
+
+  @Test
+  fun `the project is set up also when nothing can be warmed`() {
+    write("build.gradle.kts", ktsBuild)
+    val (cmd, t) = newCommand()
+    assertEquals(0, cmd.exitCode("--eula", "--warm"))
+    t.assertEmittedInOrder("is set up", "not warmed: Propel is not set up", "propel dev warm")
+
+    write("propel.toml", "[server]\ntype = \"folia@1.21.11\"\neula = true\n")
+    FakePropelHost().use { host ->
+      val (folia, told) = newCommand(host = host)
+      assertEquals(0, folia.exitCode("--warm"))
+      told.assertEmittedInOrder("is set up", "not warmed: folia cannot load a plugin late")
+      assertFalse(told.writes.any { "propel dev warm" in it }, "it would not help")
+      assertEquals(emptyList<String>(), host.calls)
+    }
+  }
+
+  @Test
+  fun `a project that is not set up yet has nothing to warm`() {
+    write("build.gradle.kts", "buildscript {\n}\n")
+    FakePropelHost().use { host ->
+      assertEquals(1, newCommand(host = host).first.exitCode("--eula", "--warm"))
+      assertEquals(emptyList<String>(), host.calls)
+    }
+  }
+
+  // ── What it adds ────────────────────────────────────────────────────
 
   @Test
   fun `a directory without a build is refused`() {

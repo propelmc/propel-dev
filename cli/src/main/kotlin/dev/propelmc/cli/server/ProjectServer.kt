@@ -76,13 +76,16 @@ internal class ProjectServers(private val projectDir: Path, cache: DevCache) {
   private fun jars(remote: Map<PluginSource.Remote, RemoteJar>) =
       ProjectJars(projectDir.toFile(), remote, descriptors)
 
-  private fun readLock(): String? {
-    val lock = projectDir.resolve(LOCK_FILE)
-    return if (Files.isRegularFile(lock)) Files.readString(lock) else null
-  }
+  private fun readLock() = lockOf(projectDir)
 
   companion object {
     const val LOCK_FILE = "propel.lock"
+
+    /** The text of the project's `propel.lock`, or null without one. */
+    fun lockOf(projectDir: Path): String? {
+      val lock = projectDir.resolve(LOCK_FILE)
+      return if (Files.isRegularFile(lock)) Files.readString(lock) else null
+    }
 
     /** Propel's own name for the phase in which it finds and downloads what a recipe names. */
     private const val RESOLVE = "resolve"

@@ -34,8 +34,7 @@ internal object LayerPlanner {
     class Placed(
         val staying: List<PluginJar>,
         val waiting: List<PluginJar>,
-        /** The recipe's files by where they go: into the bare server, or after it. */
-        val ofServer: List<FileCopy>,
+        /** The recipe's files for `plugins`, by whom they are for. */
         val ofStaying: List<FileCopy>,
         val late: List<FileCopy>,
     ) : Placement
@@ -53,18 +52,30 @@ internal object LayerPlanner {
     (ofServer(recipe) ?: ofAny(split) ?: ofStaying(recipe, split.staying))?.let {
       return Placement.Refused(it)
     }
-    val (ofPlugins, ofServer) = recipe.files.partition { it.isIn("plugins") }
+    val ofPlugins = recipe.files.filter { it.isIn("plugins") }
     val comesLate = split.waiting.map { it.descriptor.name } + ownPlugin
     val (late, ofStaying) =
         ofPlugins.partition { file -> comesLate.any { file.isIn("plugins/$it") } }
     return Placement.Placed(
         staying = PluginClassifier.inLoadOrder(split.staying.map(::whenRunning)),
         waiting = split.waiting,
-        ofServer = ofServer,
         ofStaying = ofStaying,
         late = late,
     )
   }
+
+  /**
+   * Why there is no layer 0 for [recipe], as far as it tells by itself. Its plugins may still have
+   * something against layers.
+   */
+  fun problemOf(recipe: PropelToml): String? =
+      if (!ModeSelection.runsCompanion(recipe.server)) {
+        "${recipe.server.software} cannot load a plugin late"
+      } else PluginStarts.neededBy(recipe) ?: ofServer(recipe)
+
+  /** What goes into layer 0 of what [recipe] copies. */
+  fun filesOfServer(recipe: PropelToml): List<FileCopy> =
+      recipe.files.filterNot { it.isIn("plugins") }.sortedBy { it.dest }
 
   /** Why [recipe] describes no server that other projects could have as well. */
   private fun ofServer(recipe: PropelToml): String? =

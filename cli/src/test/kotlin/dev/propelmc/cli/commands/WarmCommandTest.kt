@@ -1,0 +1,188 @@
+package dev.propelmc.cli.commands
+
+import dev.propelmc.cli.config.PropelTomlReader
+import dev.propelmc.cli.propel.PropelClient
+import dev.propelmc.cli.testing.FakePropelHost
+import dev.propelmc.cli.testing.FakePropelHost.Problem
+import dev.propelmc.cli.testing.RenderTestBase
+import dev.propelmc.cli.testing.isLayerZero
+import dev.propelmc.cli.testing.testWarmUp
+import dev.propelmc.cli.ui.RecordingTerminal
+import dev.propelmc.cli.ui.assertEmittedInOrder
+import dev.propelmc.cli.ui.assertViewClosed
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class WarmCommandTest : RenderTestBase() {
+
+  private val host = FakePropelHost()
+
+  @AfterEach fun endPropel() = host.close()
+
+  /** Never on a terminal: nothing here may ask. */
+  private fun newCommand(
+      environment: Map<String, String> = emptyMap(),
+      propel: (() -> PropelClient)? = host::client,
+  ): Pair<WarmCommand, RecordingTerminal> {
+    val (ui, terminal) = newUi(isTty = false)
+    val cache = home.toPath().resolve("cache")
+    val warmUp =
+        if (propel == null) testWarmUp(ui, cache, environment)
+        else testWarmUp(ui, cache, environment, propel)
+    return WarmCommand(ui, warmUp) to terminal
+  }
+
+  private fun writeRecipe(more: String = "", eula: Boolean = true) =
+      write("propel.toml", "[server]\ntype = \"paper@26.3\"\neula = $eula\n$more")
+
+  private fun assertRefused(vararg said: String, args: List<String> = emptyList()) {
+    val (cmd, t) = newCommand()
+    assertEquals(1, cmd.exitCode(*args.toTypedArray()))
+    t.assertEmittedInOrder(*said)
+    t.assertViewClosed()
+    assertEquals(emptyList<String>(), host.calls, "Propel is not even woken")
+  }
+
+  @Test
+  fun `the project's server is made, and then it is there`() {
+    val recipe = writeRecipe().readText()
+    val (cmd, t) = newCommand()
+    assertEquals(0, cmd.exitCode())
+    t.assertEmittedInOrder("paper@26.3", "Base server ready")
+    t.assertViewClosed()
+    assertTrue(isLayerZero(host.recipes.single()))
+
+    val (again, told) = newCommand()
+    assertEquals(0, again.exitCode())
+    told.assertEmittedInOrder("Base server already warm")
+    assertEquals(1, host.recipes.size)
+    assertEquals(recipe, file("propel.toml").readText())
+    assertEquals(listOf("propel.toml"), canonicalTempDir.list()!!.toList())
+  }
+
+  @Test
+  fun `a newer Paper is looked for on request`() {
+    writeRecipe()
+    newCommand().first.exitCode()
+    newCommand().first.exitCode("--refresh")
+    newCommand(mapOf("PROPEL_DEV_REFRESH_BASE" to "1")).first.exitCode()
+    assertEquals(3, host.recipes.size)
+  }
+
+  @Test
+  fun `the project's lock has its say`() {
+    writeRecipe()
+    write("propel.lock", "version = 1\n[server]\nbuild = 273\n")
+    newCommand().first.exitCode()
+    newCommand().first.exitCode("--paper", "26.3", "--eula")
+    assertEquals(listOf(true, false), host.locks.map { "build = 273" in it })
+  }
+
+  // ── The EULA ────────────────────────────────────────────────────────
+
+  @Test
+  fun `nothing starts without an accepted EULA, and nobody is asked about it`() {
+    writeRecipe(eula = false)
+    assertRefused("the Minecraft EULA is not accepted", "--eula")
+    assertRefused("the Minecraft EULA is not accepted", args = listOf("--paper", "26.3"))
+    file("propel.toml").delete()
+    assertRefused("the Minecraft EULA is not accepted")
+  }
+
+  @Test
+  fun `one that another version's recipe accepts is not accepted for this one`() {
+    writeRecipe(eula = true)
+    assertRefused("the Minecraft EULA is not accepted", args = listOf("--paper", "1.21.11"))
+  }
+
+  @Test
+  fun `it can be accepted on the command line, which changes no file`() {
+    val recipe = writeRecipe(eula = false).readText()
+    assertEquals(0, newCommand().first.exitCode("--eula"))
+    assertEquals(true, PropelTomlReader.read(host.recipes.single()).server.eula)
+    assertEquals(recipe, file("propel.toml").readText())
+  }
+
+  // ── Without a project ───────────────────────────────────────────────
+
+  @Test
+  fun `without a project it is the server that one would be created with`() {
+    val (cmd, t) = newCommand()
+    assertEquals(0, cmd.exitCode("--paper", "26.2", "--eula"))
+    t.assertEmittedInOrder("paper@26.2", "Base server ready")
+
+    write("propel.toml", StarterRecipe.text("26.2", eula = true))
+    val (inProject, told) = newCommand()
+    assertEquals(0, inProject.exitCode())
+    told.assertEmittedInOrder("Base server already warm")
+  }
+
+  @Test
+  fun `without a version it is the one of the build, or the usual one`() {
+    newCommand().first.exitCode("--eula")
+    write("build.gradle.kts", "compileOnly(\"io.papermc.paper:paper-api:26.1.2.build.+\")")
+    newCommand().first.exitCode("--eula")
+    assertEquals(
+        listOf("paper@1.21.11", "paper@26.1.2"),
+        host.recipes.map { PropelTomlReader.read(it).server.type },
+    )
+  }
+
+  @Test
+  fun `a malformed version is a usage error`() {
+    assertEquals(1, newCommand().first.exitCode("--eula", "--paper", "latest"))
+    assertTrue(host.calls.isEmpty())
+  }
+
+  // ── What goes wrong ─────────────────────────────────────────────────
+
+  @Test
+  fun `a project with a server of its own is refused, but for another version`() {
+    write("propel.toml", "[server]\ntype = \"paper\"\njar = \"server.jar\"\neula = true\n")
+    assertRefused("the server's jar is the project's own")
+    write("propel.toml", "[server]\ntype = \"folia@1.21.11\"\neula = true\n")
+    assertRefused("folia cannot load a plugin late")
+    assertEquals(0, newCommand().first.exitCode("--eula", "--paper", "1.21.11"))
+  }
+
+  @Test
+  fun `a recipe that Propel would refuse is refused, with every problem`() {
+    writeRecipe("ports = 3\nops = 4\n")
+    assertRefused("propel.toml has problems", "server.ports", "server.ops")
+  }
+
+  @Test
+  fun `so is one that takes a file which is not there`() {
+    writeRecipe("[[files]]\nsrc = \"ops.json\"\ndest = \"ops.json\"\n")
+    assertRefused("files.src: \"ops.json\" does not exist")
+  }
+
+  @Test
+  fun `a port that the companion needs is the recipe's problem`() {
+    writeRecipe("[network]\nports = [7173]\n")
+    assertRefused("propel.toml has a problem", "7173 is reserved")
+  }
+
+  @Test
+  fun `without Propel it fails and says what to do`() {
+    writeRecipe()
+    val (cmd, t) = newCommand(propel = null)
+    assertEquals(1, cmd.exitCode())
+    t.assertEmittedInOrder("not warmed: Propel is not set up", "propel doctor")
+    t.assertViewClosed()
+  }
+
+  @Test
+  fun `a build that fails is told with what the server said last`() {
+    writeRecipe()
+    val details = """{"log_tail":["no such world"],"problems":["server.type: none"]}"""
+    host.buildProblem = { Problem("boot_failed", "it did not start", details) }
+    val (cmd, t) = newCommand()
+    assertEquals(1, cmd.exitCode())
+    t.assertEmittedInOrder("not warmed: it did not start", "no such world", "server.type: none")
+    assertFalse(t.writes.any { "Base server ready" in it })
+  }
+}

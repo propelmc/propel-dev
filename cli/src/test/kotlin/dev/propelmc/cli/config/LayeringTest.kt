@@ -76,6 +76,20 @@ class LayeringTest {
       plugins: Map<PluginSource, PluginDescriptor> = installed,
   ) = assertEquals(reason, (layering(recipe, plugins) as Layering.Refused).reason)
 
+  @Test
+  fun `layer 0 is the same for whoever does not know the project's plugin`() {
+    val own = PluginSource.Path("libs/Shop.jar")
+    val withOwn = recipe.copy(plugins = recipe.plugins + own, files = listOf(inLib, beside))
+    val plugins = installed + (own to PluginDescriptor("Shop"))
+    val known = layers(withOwn, plugins).server
+    val unknown = RecipeSynthesizer(Jars(emptyMap()), SnapshotTuning(vcpus = 6)).layerZero(withOwn)
+    assertEquals(PropelTomlWriter.write(known), PropelTomlWriter.write(unknown))
+    assertNull(LayerPlanner.problemOf(withOwn))
+  }
+
+  private val inLib = FileCopy("dev/lib.yml", "plugins/Lib/config.yml")
+  private val beside = FileCopy("dev/ops.json", "ops.json")
+
   private fun List<PluginJar>.names() = map { it.descriptor.name }
 
   // ── The bottom layer ────────────────────────────────────────────────
