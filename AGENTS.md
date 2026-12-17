@@ -140,7 +140,7 @@ Its first token is in the snapshot's memory, so it is good for that one server: 
 the session's with its metadata.
 
 **When neither layer is there** and the project has a layer 1 (`LayerPolicy.ON_WARM`), the server is built
-as a whole, which takes one start of Paper and not two. `BaseSnapshot.toWarm` then has the layer 0 that
+as a whole, which takes one server and one snapshot of it, and not two of each. `BaseSnapshot.toWarm` then has the layer 0 that
 was missing, and `BackgroundLayerWarmer` has it made in the quiet between two rounds, once a server runs
 whose deploy succeeded. The next snapshot that is needed finds it and is made in layers. Until then it is
 in nobody's way:
@@ -149,12 +149,16 @@ in nobody's way:
 - Before the session asks for a snapshot or a new server, and as it ends, it is interrupted and waited
   for. That ends its connection, and with it Propel's build. Only what was broken off so is tried again,
   once it is quiet. Patches and resets go on beside it.
+- Propel takes a moment to have the room of a broken-off build back, and tells nobody who waits for it.
+  So what comes next is asked for again until there is room (`onceThereIsRoom`), before an old server
+  would have to stop for it. A reset that finds no room beside it goes on as a new server.
 - It makes layer 0 alone. Layer 1 takes a server, and only the session starts those.
 
 `propel dev warm`, and `--warm` of `create` and `dev init` (all three `WarmUp`), make the same layer 0
 ahead of time. `RecipeSynthesizer.layerZero` needs nothing but the recipe for it, so it is the very one
 that a session asks for later. Whether the plugins have something against layers is not known by then:
-`LayerPlanner.problemOf` says only what the recipe tells by itself.
+`LayerPlanner.problemOf` says only what the recipe tells by itself. Without a `propel.toml`, all go by
+`StarterRecipe.versionOf`.
 
 ### The plugins it builds on
 
@@ -216,6 +220,7 @@ knows the id that Propel gave it, or that of the layer 0 which the name of layer
 Gradle is done, the round takes the server over if the plan and every file in the snapshot are still the
 same, and ends it otherwise. What each server is sent after its start may have changed meanwhile.
 After a session that ended before its layer 0 was made, it is a server from the one built as a whole.
+After one whose layer 0 was made there is none, as layer 1 is yet to come: the round makes it.
 
 It is a guess, so Propel is only asked whether it still has that one snapshot. Nothing is built,
 resolved or looked up for it, and nobody hears of one that came to nothing. Whoever takes a shortcut
@@ -226,9 +231,9 @@ here has to keep that: a newer Paper, for one, goes unnoticed until the snapshot
 | Variable | |
 |---|---|
 | `PROPEL_DEV_PARALLEL_START=0` | no early server |
-| `PROPEL_DEV_LAYERED=0` | the snapshot is built as a whole, as with `--no-layered` |
+| `PROPEL_DEV_LAYERED=0` | the snapshot is built as a whole, as with `--no-layered`, and there is nothing to warm |
 | `PROPEL_DEV_SMART_COLD=0` | both layers are made at once when neither is there, not the server as a whole first. So it is with `PROPEL_DEV_REFRESH_BASE=1` |
-| `PROPEL_DEV_REFRESH_BASE=1` | the first time that a session needs a snapshot, Propel is asked to build it, and so looks for a newer Paper |
+| `PROPEL_DEV_REFRESH_BASE=1` | the first time that a session needs a snapshot, Propel is asked to build it, and so looks for a newer Paper. So it is with `propel dev warm` and `--warm` |
 | `PROPEL_DEV_MEMORY_MIB=N` | the server's memory in dynamic mode, where the recipe has neither `vm.memory_mib` nor `java.heap` (1536) |
 | `PROPEL_DEV_WARMUP_WORLD=1` | load a world before the snapshot |
 
@@ -239,7 +244,9 @@ here has to keep that: a newer Paper, for one, goes unnoticed until the snapshot
 - **What Propel would refuse, the reader refuses**, with every problem listed. No key is ignored
   and no default is made up: an absent field stays null.
 - **The EULA is never accepted on the user's behalf**, not even by pressing Enter. Nor is a server
-  warmed without it: `eula = true` in the recipe, or `--eula` on that very command line.
+  warmed without it: `propel dev warm` takes `eula = true` in the recipe or `--eula` on that very
+  command line, and `--warm` also a yes at the command's own prompt. What `propel dev` remembers of a
+  project without a recipe (`EulaRecord`) is good for its sessions alone.
 - **A patch is applied only when both sides agree on what is running.** When in doubt, escalate
   with a named reason: a needless swap is cheap, stale code is not.
 - **One load per server**, of the plugin and of each that it builds on. There is no unload, and there
@@ -329,7 +336,8 @@ written by hand are fine for edge cases only.
   what happened, in order, and `calls` every request. `published` are the plugins it can resolve,
   and `isOld` makes it a Propel that resolves none and takes no checkpoints. `room` is for how many
   servers it has memory. No unit test may start a session with the
-  default `SessionServices`: they reach the developer's own Propel, and the cache in their home.
+  default `SessionServices`, or warm with the default `WarmUp`: they reach the developer's own Propel,
+  and the cache in their home. `testWarmUp` has another one.
 - `PluginJarFixtures` writes plugin jars, down to classes that name an address.
 - `StateTransferLoopbackTest` runs the CLI's real client against the companion's real server. For it
   alone the companion's *tests* depend on `:cli`, and for `AgentAccessTest` on `:agent`.
@@ -339,7 +347,7 @@ written by hand are fine for edge cases only.
   unloads or remaps, so a change there also needs `:cli:liveTest`, on a Paper of each world layout
   (26.3 and 1.21.11). `LiveSessionTest` goes through the steps with a snapshot that is built as a whole,
   for which 26.3 starts the server once, and 1.21.11 twice. `LiveLayersTest` runs whole sessions in
-  layers, and one that has to do without them. What it does not implement skips a test instead of failing it.
+  layers, one that comes to them from a cold start, and one that has to do without them. What it does not implement skips a test instead of failing it.
 
 ## Conventions
 
