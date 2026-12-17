@@ -38,12 +38,12 @@ internal data class WaitingPlugin(val name: String, val jar: String, val provide
  * `HostPluginsInstalled`.
  */
 internal data class PluginsInstalled(
-    val requestId: String = "",
-    val status: TransferStatus? = null,
+    override val requestId: String = "",
+    override val status: TransferStatus? = null,
     /** The plugins that run now. */
     val loaded: List<String> = emptyList(),
     /** Whose data is to be kept from here on, as in the `welcome`. */
     val dependencies: List<String> = emptyList(),
     val durationMs: Long = 0,
-    val message: String? = null,
-)
+    override val message: String? = null,
+) : BundleReport
