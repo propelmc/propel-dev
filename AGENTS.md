@@ -142,8 +142,20 @@ the session's with its metadata.
 **When neither layer is there** and the project has a layer 1 (`LayerPolicy.ON_WARM`), the server is built
 as a whole, which takes one server and one snapshot of it, and not two of each. `BaseSnapshot.toWarm` then has the layer 0 that
 was missing, and `BackgroundLayerWarmer` has it made in the quiet between two rounds, once a server runs
-whose deploy succeeded. The next snapshot that is needed finds it and is made in layers. Until then it is
-in nobody's way:
+whose deploy succeeded.
+
+Layer 1 is made only once something has changed. `BaseSnapshots.known` has the order in which `prepare`
+and the early server look for a snapshot, and both go by it:
+
+1. layer 1, if it is there;
+2. the server that was built as a whole, if it is still there and nothing in it has changed. Then
+   `toWarm` is set only if layer 0 is not there, as after a session that ended before it was made;
+3. neither: layer 1 is made on layer 0, or the server built as a whole again without one. What leads here
+   is a change of any plugin or file in the whole, also of those that wait, or that the snapshot expired.
+
+`LayerPolicy.ALWAYS` leaves the second out. So does a project without a layer 1, whose snapshot is layer 0.
+
+Layer 0 is in nobody's way while it is made:
 
 - It never prints, and what goes wrong with it is dropped and not tried again in the session.
 - Before the session asks for a snapshot or a new server, and as it ends, it is interrupted and waited
@@ -216,13 +228,14 @@ When a session begins, `build/propel/metadata.json` still has what the last buil
 same again, its server can start while Gradle compiles. Never natively, where the server takes the new
 jar. `Planner.foresee` makes the plan for it,
 `BaseSnapshots.remembered` works out the request for its snapshot without Propel, and `SnapshotIdCache`
-knows the id that Propel gave it, or that of the layer 0 which the name of layer 1 builds on. Once
+knows the id that Propel gave it, or that of the layer 0 which the name of layer 1 builds on. There may
+be two, layer 1 and the server built as a whole, and it starts from the first that Propel still has. Once
 Gradle is done, the round takes the server over if the plan and every file in the snapshot are still the
 same, and ends it otherwise. What each server is sent after its start may have changed meanwhile.
-After a session that ended before its layer 0 was made, it is a server from the one built as a whole.
-After one whose layer 0 was made there is none, as layer 1 is yet to come: the round makes it.
+After a cold start it is a server from the one built as a whole, whether layer 0 was made or not, and
+from layer 1 once there is one.
 
-It is a guess, so Propel is only asked whether it still has that one snapshot. Nothing is built,
+It is a guess, so Propel is only asked which of these snapshots it still has. Nothing is built,
 resolved or looked up for it, and nobody hears of one that came to nothing. Whoever takes a shortcut
 here has to keep that: a newer Paper, for one, goes unnoticed until the snapshot expires.
 
@@ -232,7 +245,7 @@ here has to keep that: a newer Paper, for one, goes unnoticed until the snapshot
 |---|---|
 | `PROPEL_DEV_PARALLEL_START=0` | no early server |
 | `PROPEL_DEV_LAYERED=0` | the snapshot is built as a whole, as with `--no-layered`, and there is nothing to warm |
-| `PROPEL_DEV_SMART_COLD=0` | both layers are made at once when neither is there, not the server as a whole first. So it is with `PROPEL_DEV_REFRESH_BASE=1` |
+| `PROPEL_DEV_SMART_COLD=0` | both layers are made at once when neither is there, not the server as a whole first, and one that was built so is not used. So it is with `PROPEL_DEV_REFRESH_BASE=1` |
 | `PROPEL_DEV_REFRESH_BASE=1` | the first time that a session needs a snapshot, Propel is asked to build it, and so looks for a newer Paper. So it is with `propel dev warm` and `--warm` |
 | `PROPEL_DEV_MEMORY_MIB=N` | the server's memory in dynamic mode, where the recipe has neither `vm.memory_mib` nor `java.heap` (1536) |
 | `PROPEL_DEV_WARMUP_WORLD=1` | load a world before the snapshot |

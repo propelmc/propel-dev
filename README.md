@@ -71,15 +71,19 @@ a change of the server itself (its version, settings, memory or files outside `p
 
 Where neither is there and the project takes both, the session builds the server as a whole instead,
 as that takes one server and not two, and has the lower layer made in the background while you work.
-From the next change of the server on, or the next session, the snapshot is made in layers. A reload
-that needs a snapshot of its own comes before this, and nothing is said when it does not work out.
+The next sessions start from that same server for as long as nothing in it changes. The first change of
+a plugin in it or of a file that goes with one, or the end of that snapshot, has the project's own layer
+made on the lower one, and from then on the sessions start from that. A reload that needs a snapshot of
+its own comes before the work in the background, and nothing is said when that does not work out.
 `PROPEL_DEV_SMART_COLD=0` has both layers made at once, and so has `PROPEL_DEV_REFRESH_BASE=1`.
 
 `propel dev warm` makes the lower layer ahead of time, and is done at once if it is there. In a project
 it goes by `propel.toml`. With `--paper 26.3` it is the server that `propel create` gives a project of
-that version, so it needs no project at all. `--refresh` looks for a newer build of Paper. It asks no
-questions, so it can run unattended, but only with an accepted Minecraft EULA: `eula = true` in
-`propel.toml`, or `--eula`. Without a `propel.toml` it goes by the Paper version of the build.
+that version, so it needs no project at all. `--refresh` looks for a newer build of Paper. A project
+whose server was built as a whole gets that one with its next change, or with `PROPEL_DEV_REFRESH_BASE=1`.
+The command asks no questions, so it can run unattended, but only with an accepted Minecraft EULA:
+`eula = true` in `propel.toml`, or `--eula`. Without a `propel.toml` it goes by the Paper version of the
+build.
 `propel create --warm` and `propel dev init --warm` do the same for the project they set up, which is done
 whatever comes of it. Servers that cannot share this layer are refused: Folia, Fabric, one with a jar of
 its own, with a plugin's jar or an update that `[[files]]` copies into `plugins/`, with `[java]`
