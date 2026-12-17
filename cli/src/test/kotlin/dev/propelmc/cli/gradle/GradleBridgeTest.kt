@@ -90,6 +90,19 @@ class GradleBridgeTest {
     assertEquals(emptyList<CompileError>(), GradleBridge.compileErrors(output))
   }
 
+  // ── The JDK ───────────────────────────────────────────────────────
+
+  @Test
+  fun `without a JDK no build is tried, and the user is told why`() {
+    val terminal = RecordingTerminal()
+    GradleBridge(tempDir, TerminalUI(terminal)) { BuildJdk.Choice.Missing }
+        .use { bridge ->
+          assertEquals(MetadataResult.TaskFailed, bridge.metadata())
+          assertEquals(MetadataResult.TaskFailed, bridge.metadataFast())
+        }
+    assertTrue(terminal.writes.any { BuildJdk.MISSING in it }, "${terminal.writes}")
+  }
+
   // ── metadata.json ─────────────────────────────────────────────────
 
   private fun bridge() = GradleBridge(tempDir, TerminalUI(RecordingTerminal()))

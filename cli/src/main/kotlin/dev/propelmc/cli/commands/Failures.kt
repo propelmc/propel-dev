@@ -54,7 +54,7 @@ internal fun failureOf(
         is PropelTooOldException -> Failure(PropelTooOldException.MESSAGE, listOf(UPDATE))
         is PropelProtocolException -> Failure(own, listOf(UPDATE))
         is PropelUnreachableException -> Failure(own, listOf(DOCTOR))
-        is PropelApiException -> runtimeFailure(e.code, os) ?: Failure(own)
+        is PropelApiException -> runtimeFailure(e, os) ?: Failure(own)
         else -> Failure(own)
       }
   if (!verbose) return failure
@@ -67,9 +67,9 @@ internal fun failureOf(
   return Failure(failure.headline, failure.hints + listOfNotNull(said))
 }
 
-/** What an error of Propel's [code] that is about the runtime itself comes to. */
-private fun runtimeFailure(code: String, os: String): Failure? =
-    when (code) {
+/** What an error of Propel's that is about the runtime itself comes to. */
+private fun runtimeFailure(e: PropelApiException, os: String): Failure? =
+    when (e.code) {
       PropelApiException.DAEMON_UNREACHABLE,
       PropelApiException.UNAUTHORIZED -> Failure("Propel's runtime does not answer", listOf(DOCTOR))
       PropelApiException.KVM_ENTRY_FAILED ->
@@ -81,21 +81,29 @@ private fun runtimeFailure(code: String, os: String): Failure? =
       PropelApiException.NOT_IMPLEMENTED ->
           Failure("Your Propel runtime cannot do this yet", listOf(UPDATE))
       PropelApiException.CAPACITY_EXHAUSTED ->
-          Failure("Propel has no room for another server", listOf(roomHint(os)))
+          Failure(
+              "Propel has no room for another server",
+              listOf(if (e.isOutOfSlots) STOP_OTHERS else roomHint(os)),
+          )
       PropelApiException.IN_USE ->
           Failure("Propel is still busy with it", listOf("Try again once it is done"))
       else -> null
     }
 
-/** Where the room for servers comes from on [os]. */
+/**
+ * Where the memory for servers comes from on [os]. **Mirrors `propel config` (`src/commands/
+ * config.rs` of `propelmc/propel`)**, which sets it on macOS and says where it is set on Windows.
+ */
 private fun roomHint(os: String): String =
     when {
       os.startsWith("Mac", ignoreCase = true) ->
-          "Stop other Propel servers, or give Propel more memory: 'propel config --memory <GiB>'"
+          "$STOP_OTHERS, or give Propel more memory: 'propel config --memory <GiB>'"
       os.startsWith("Windows", ignoreCase = true) ->
-          "Stop other Propel servers, or give WSL more memory in %UserProfile%\\.wslconfig"
-      else -> "Stop other Propel servers, or free memory on this machine"
+          "$STOP_OTHERS, or give WSL more memory in %UserProfile%\\.wslconfig"
+      else -> "$STOP_OTHERS, or free memory on this machine"
     }
+
+private const val STOP_OTHERS = "Stop other Propel servers"
 
 internal const val DOCTOR = "'propel doctor' says what is wrong"
 internal const val UPDATE = "Run 'propel update'"

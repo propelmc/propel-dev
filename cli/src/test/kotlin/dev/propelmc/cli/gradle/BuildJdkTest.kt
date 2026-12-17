@@ -6,13 +6,14 @@ import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.DisabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 
-@DisabledOnOs(OS.WINDOWS, disabledReason = "makes POSIX executables and splits the PATH on ':'")
+@DisabledOnOs(OS.WINDOWS, disabledReason = "makes POSIX executables")
 class BuildJdkTest {
 
   @TempDir lateinit var temp: Path
@@ -36,13 +37,20 @@ class BuildJdkTest {
           .choose()
 
   /** A Java installation at [name]: `bin/java` and a `release` file. */
-  private fun jdk(name: String, release: Boolean = true): Path {
+  private fun jdk(name: String, release: Boolean = true, version: String = "21.0.5"): Path {
     val home = temp.resolve(name)
     val java = Files.createDirectories(home.resolve("bin")).resolve("java")
     Files.writeString(java, "#!/bin/sh\n")
     Files.setPosixFilePermissions(java, PosixFilePermissions.fromString("rwxr-xr-x"))
-    if (release) Files.writeString(home.resolve("release"), "JAVA_VERSION=\"21\"\n")
+    if (release) Files.writeString(home.resolve("release"), "JAVA_VERSION=\"$version\"\n")
     return home
+  }
+
+  private fun script(name: String, text: String): Path {
+    val file = temp.resolve(name)
+    Files.writeString(file, "#!/bin/sh\n$text\n")
+    Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rwxr-xr-x"))
+    return file
   }
 
   private fun home(choice: BuildJdk.Choice) =
@@ -111,6 +119,50 @@ class BuildJdkTest {
   }
 
   @Test
+  fun `a quoted JAVA_HOME is the path inside the quotes, and one no path can be is none`() {
+    env = mapOf("JAVA_HOME" to "\"${jdk("quoted")}\"")
+    assertEquals(jdk("quoted"), home(choose()).path)
+
+    env = mapOf("JAVA_HOME" to "/a\u0000b", "PATH" to "/a\u0000b:${temp.resolve("none")}")
+    assertSame(BuildJdk.Choice.Missing, choose())
+  }
+
+  @Test
+  fun `the bundled runtime is never handed to Gradle, nor a Java older than Gradle takes`() {
+    val bundled = jdk("bundled")
+    env = mapOf("JAVA_HOME" to "$bundled", "PATH" to "${bundled.resolve("bin")}")
+    assertSame(
+        BuildJdk.Choice.Missing,
+        BuildJdk(
+                project,
+                { (mapOf("GRADLE_USER_HOME" to "$gradleHome") + env)[it] },
+                "Linux",
+                false,
+                bundled,
+            ) {
+              null
+            }
+            .choose(),
+    )
+
+    env = mapOf("JAVA_HOME" to "${jdk("eleven", version = "11.0.2")}")
+    assertSame(BuildJdk.Choice.Missing, choose())
+    env = mapOf("JAVA_HOME" to "${jdk("eight", version = "1.8.0_402")}")
+    assertSame(BuildJdk.Choice.Missing, choose())
+    env = mapOf("JAVA_HOME" to "${jdk("seventeen", version = "17")}")
+    assertEquals(jdk("seventeen", version = "17"), home(choose()).path)
+  }
+
+  @Test
+  fun `the PATH is split as on the machine it is`() {
+    val onPath = jdk("windows-path")
+    env = mapOf("PATH" to "${temp.resolve("none")};${onPath.resolve("bin")}")
+    assertSame(BuildJdk.Choice.Missing, choose())
+    Files.copy(onPath.resolve("bin/java"), onPath.resolve("bin/java.exe"))
+    assertEquals(onPath, home(choose(os = "Windows 11")).path)
+  }
+
+  @Test
   fun `a stub without a release file is no installation`() {
     env = mapOf("PATH" to "${jdk("stub", release = false).resolve("bin")}")
     assertSame(BuildJdk.Choice.Missing, choose())
@@ -146,9 +198,12 @@ class BuildJdkTest {
   }
 
   @Test
-  fun `a machine without java_home is asked in vain`() {
-    val choice = BuildJdk(project, { null }, "Mac OS X", isJdk = false).choose()
-    assertSame(BuildJdk.Choice.Missing, choice)
+  fun `java_home is asked with a time limit, and what it says only when it succeeds`() {
+    assertEquals("/jdk/home", BuildJdk.askMacOs(listOf("${script("ok", "echo /jdk/home")}")))
+    assertNull(BuildJdk.askMacOs(listOf("${script("fails", "echo /jdk/home; exit 1")}")))
+    assertNull(BuildJdk.askMacOs(listOf("${script("silent", "true")}")))
+    assertNull(BuildJdk.askMacOs(listOf("${temp.resolve("none")}")))
+    assertNull(BuildJdk.askMacOs(listOf("${script("slow", "sleep 30")}")))
   }
 
   @Test

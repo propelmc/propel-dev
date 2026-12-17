@@ -68,7 +68,7 @@ jobs:
       - name: the tag is the build's version
         run: |
           set -euo pipefail
-          v=$(sed -n 's/^version = "\(.*\)"$/\1/p' buildSrc/src/main/kotlin/propel-dev.java.gradle.kts)
+          v=$(scripts/version.sh)
           test "v$v" = "$GITHUB_REF_NAME" || { echo "::error::the build says $v, the tag is $GITHUB_REF_NAME"; exit 1; }
 
   build:
@@ -200,7 +200,7 @@ jobs:
         if: steps.keys.outputs.ok == 'true'
         run: |
           set -euo pipefail
-          v=$(sed -n 's/^version = "\(.*\)"$/\1/p' buildSrc/src/main/kotlin/propel-dev.java.gradle.kts)
+          v=$(scripts/version.sh)
           test "v$v" = "$GITHUB_REF_NAME" || { echo "::error::the build says $v, the tag is $GITHUB_REF_NAME"; exit 1; }
       - if: steps.keys.outputs.ok == 'true'
         uses: actions/setup-java@v5

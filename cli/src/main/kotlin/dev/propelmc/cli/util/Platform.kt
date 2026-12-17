@@ -2,6 +2,8 @@ package dev.propelmc.cli.util
 
 import java.io.Console
 import java.io.File
+import java.nio.file.InvalidPathException
+import java.nio.file.Path
 import java.util.Locale
 
 internal object Platform {
@@ -24,6 +26,30 @@ internal object Platform {
       } catch (_: NoSuchMethodException) {
         true
       }
+
+  /** [text] as a path, or null for one that no path can be, such as a `"` in it on Windows. */
+  fun pathOf(text: String): Path? =
+      try {
+        Path.of(text)
+      } catch (_: InvalidPathException) {
+        null
+      }
+
+  /**
+   * [name] in each directory of the [path] (a `PATH`, split by `;` on Windows and `:` elsewhere),
+   * in its order, whether it is there or not. Only absolute directories count: a relative one, such
+   * as `.`, would have the working directory decide what runs.
+   */
+  fun onPath(path: String?, name: String, windows: Boolean = isWindows): Sequence<Path> =
+      path
+          .orEmpty()
+          .split(if (windows) ';' else ':')
+          .asSequence()
+          .map { it.trim().removeSurrounding("\"") }
+          .filter { it.isNotEmpty() }
+          .mapNotNull(::pathOf)
+          .filter { it.isAbsolute }
+          .mapNotNull { dir -> pathOf(name)?.let(dir::resolve) }
 
   /** The bytes in every file under [path], or in [path] itself when it is a file. */
   fun size(path: File): Long = path.walkTopDown().filter { it.isFile }.sumOf { it.length() }

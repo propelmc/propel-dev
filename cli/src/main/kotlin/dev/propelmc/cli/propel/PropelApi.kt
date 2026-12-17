@@ -5,7 +5,7 @@ import com.google.gson.JsonObject
 import dev.propelmc.cli.config.PluginSource
 
 /*
- * The parts of Propel's HTTP API v1 that a dev session uses, as `docs/api-v1.md` in Propel has
+ * The parts of Propel's HTTP API v1 that a dev session uses, as `docs/api-v1.md` of `propelmc/engine` has
  * them. Field names become snake_case on the wire. Propel may add fields to an answer, so what is
  * not listed here is ignored, and every field has a default; it refuses unknown ones in a request.
  */

@@ -36,7 +36,6 @@ class PropelEnvironmentTest {
         environment("PROPEL_ENGINE" to "/opt/engine", "PATH" to "${temp.resolve("bin")}")
 
     assertEquals(Path.of("/opt/engine"), environment.engine())
-    assertTrue(environment.isEngineOverridden)
   }
 
   @Test
@@ -47,7 +46,6 @@ class PropelEnvironmentTest {
     val environment = environment("PATH" to path.joinToString(":"))
 
     assertEquals(second, environment.engine())
-    assertFalse(environment.isEngineOverridden)
   }
 
   @Test
@@ -84,7 +82,6 @@ class PropelEnvironmentTest {
   @Test
   fun `the flags of propel`() {
     val none = environment()
-    assertNull(none.frontDoor)
     assertFalse(none.json)
     assertFalse(none.quiet)
     assertEquals(0, none.verbose)
@@ -96,7 +93,6 @@ class PropelEnvironmentTest {
             "PROPEL_QUIET" to "1",
             "PROPEL_VERBOSE" to "2",
         )
-    assertEquals("/home/u/.propel/bin/propel", all.frontDoor)
     assertTrue(all.json)
     assertTrue(all.quiet)
     assertEquals(2, all.verbose)
@@ -104,6 +100,7 @@ class PropelEnvironmentTest {
     val off = environment("PROPEL_JSON" to "0", "PROPEL_VERBOSE" to "lots")
     assertFalse(off.json)
     assertEquals(0, off.verbose)
+    assertEquals(0, environment("PROPEL_VERBOSE" to "-3").verbose)
   }
 
   @Test
@@ -186,9 +183,14 @@ class PropelEnvironmentTest {
   fun `a token with an embedded line break is refused without leaking its value`() {
     val secret = "super-secret-value\ninjected: header"
     val error =
-        assertThrows(PropelProtocolException::class.java) {
+        assertThrows(PropelUnreachableException::class.java) {
           environment("PROPEL_API_TOKEN" to secret).explicitToken()
         }
     assertFalse(error.message!!.contains("super-secret-value"), error.message)
+  }
+
+  @Test
+  fun `a directory that no path can name is none`() {
+    assertNull(environment("PROPEL_ENGINE" to "C:\\a\u0000b").engine())
   }
 }

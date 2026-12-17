@@ -1,5 +1,6 @@
 package dev.propelmc.cli.commands
 
+import com.google.gson.JsonParser
 import dev.propelmc.cli.propel.PropelApiException
 import dev.propelmc.cli.propel.PropelProtocolException
 import dev.propelmc.cli.propel.PropelTooOldException
@@ -72,6 +73,19 @@ class FailuresTest {
         failure(full, "Windows 11")[1],
     )
     assertEquals("Stop other Propel servers, or free memory on this machine", failure(full)[1])
+  }
+
+  @Test
+  fun `without a server slot, more memory is no help`() {
+    for (unit in listOf("slots", "instances")) {
+      val details = JsonParser.parseString("{\"unit\":\"$unit\"}").asJsonObject
+      val full = PropelApiException(503, "capacity_exhausted", engineWords, details = details)
+      assertEquals(
+          listOf("Propel has no room for another server", "Stop other Propel servers"),
+          failure(full, "Mac OS X"),
+          unit,
+      )
+    }
   }
 
   @Test

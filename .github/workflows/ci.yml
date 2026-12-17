@@ -81,7 +81,7 @@ jobs:
       - run: ./gradlew :cli:bundleArchive -x test --console=plain
       - name: version
         id: version
-        run: echo "version=$(sed -n 's/^version = "\(.*\)"$/\1/p' buildSrc/src/main/kotlin/propel-dev.java.gradle.kts)" >> "$GITHUB_OUTPUT"
+        run: echo "version=$(scripts/version.sh)" >> "$GITHUB_OUTPUT"
       - name: run it without Java (tar.gz)
         if: runner.os != 'Windows'
         run: scripts/smoke-bundle.sh cli/build/dist/propel-dev-*.tar.gz "${{ steps.version.outputs.version }}"

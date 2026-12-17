@@ -39,6 +39,18 @@ internal class PropelApiException(
   val isCapacityExhausted: Boolean
     get() = code == CAPACITY_EXHAUSTED
 
+  /**
+   * Whether `connect` may set it right: the token was refused (a runtime set up again has another),
+   * or the daemon is going down (an upgrade, a stop), and `connect` starts it again.
+   */
+  val callsForConnect: Boolean
+    get() = code == UNAUTHORIZED || code == DAEMON_UNREACHABLE
+
+  /** Whether servers are what there is no room for, not memory: more memory gives none. */
+  val isOutOfSlots: Boolean
+    get() =
+        details?.get("unit")?.takeIf { it.isJsonPrimitive }?.asString in setOf("slots", "instances")
+
   /** Whether there is no such thing, or not any more. */
   val isNotFound: Boolean
     get() = code == NOT_FOUND
@@ -91,10 +103,7 @@ internal class PropelUnreachableException(message: String, cause: Throwable? = n
 internal class PropelProtocolException(message: String, cause: Throwable? = null) :
     PropelException(message, cause)
 
-/**
- * The runtime lacks [missing], which Propel Dev cannot do without ([Features.REQUIRED]), or speaks
- * another version of the API.
- */
+/** The runtime lacks [missing], which Propel Dev cannot do without ([Features.REQUIRED]). */
 internal class PropelTooOldException(val missing: List<String>) : PropelException(MESSAGE) {
   companion object {
     const val MESSAGE = "Your Propel runtime is too old for this version of Propel Dev"

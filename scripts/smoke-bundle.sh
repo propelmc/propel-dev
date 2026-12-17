@@ -5,7 +5,8 @@
 #
 #   scripts/smoke-bundle.sh ARCHIVE [VERSION]
 #
-# Windows' .zip is smoked by ci.yml itself, through bin/propel-dev.cmd.
+# Windows' .zip is smoked by smoke-bundle.ps1, through bin/propel-dev.cmd. The archive is unpacked
+# into a directory with a space in its name, as a user's home may have.
 set -euo pipefail
 
 archive=${1:?usage: $0 ARCHIVE [VERSION]}
@@ -13,13 +14,14 @@ version=${2:-}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-mkdir -p "$work/install" "$work/tools" "$work/home" "$work/projects"
-tar -xzf "$archive" -C "$work/install"
+install="$work/propel dev"
+mkdir -p "$install" "$work/tools" "$work/home" "$work/projects"
+tar -xzf "$archive" -C "$install"
 for tool in sh dirname readlink chmod uname cat ls; do
   ln -s "$(command -v "$tool")" "$work/tools/$tool"
 done
 # A link onto the PATH, as a user would make one, must lead to the archive's own bin/.
-ln -s "$work/install/bin/propel-dev" "$work/tools/propel-dev"
+ln -s "$install/bin/propel-dev" "$work/tools/propel-dev"
 
 run() {
   env -i HOME="$work/home" PATH="$work/tools" TERM=dumb LANG=C.UTF-8 "$@"
@@ -37,24 +39,21 @@ case $out in
   *) echo "smoke: --version said '$out'" >&2; exit 1 ;;
 esac
 
+# jq runs outside the stripped environment, on what the archive printed.
+check() { # ID STATUS [SUMMARY-PREFIX]: the --doctor --json row ID says so
+  jq -e --arg id "$1" --arg status "$2" --arg prefix "${3:-}" \
+    '.checks[] | select(.id == $id) | .status == $status and (.summary | startswith($prefix))' \
+    <<< "$doctor" > /dev/null
+}
 doctor=$(cd "$work/projects" && run propel-dev --doctor --json)
 echo "$doctor"
-case $doctor in
-  *'"id":"java","title":"Java runtime","status":"pass","summary":"bundled Java '*) ;;
-  *) echo "smoke: --doctor --json did not find the bundled runtime" >&2; exit 1 ;;
-esac
-case $doctor in
-  *'"id":"jars","title":"Companion and agent","status":"pass"'*) ;;
-  *) echo "smoke: the embedded jars are broken" >&2; exit 1 ;;
-esac
+check java pass "bundled Java " || { echo "smoke: --doctor --json did not find the bundled runtime" >&2; exit 1; }
+check jars pass || { echo "smoke: the embedded jars are broken" >&2; exit 1; }
 
 run propel-dev --help | grep -q "Usage: propel dev"
 
 (cd "$work/projects" && run propel-dev new smoke --author Smoke < /dev/null)
 test -f "$work/projects/smoke/propel.toml"
-recipe=$(cd "$work/projects/smoke" && run propel-dev --doctor --json)
-case $recipe in
-  *'"id":"recipe","title":"propel.toml","status":"pass"'*) ;;
-  *) echo "smoke: the new project's recipe is not valid: $recipe" >&2; exit 1 ;;
-esac
+doctor=$(cd "$work/projects/smoke" && run propel-dev --doctor --json)
+check recipe pass || { echo "smoke: the new project's recipe is not valid: $doctor" >&2; exit 1; }
 echo "smoke: $archive runs without Java"

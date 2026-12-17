@@ -45,6 +45,27 @@ internal class ServerHostTest : SessionTestBase() {
     assertEquals(1, host.events.count { it.startsWith("built") })
   }
 
+  // ── Connecting again ────────────────────────────────────────────────
+
+  /** A spawn refused with [code] until Propel is connected to again, as `connect` would mend it. */
+  private fun mendedByConnect(code: String) {
+    host.spawnProblem = Problem(code, "refused")
+    var connects = 0
+    round(WATCHING) {
+      begin(parallelStart = false) {
+        if (connects++ > 0) host.spawnProblem = null
+        host.client()
+      }
+    }
+    assertEquals(2, connects)
+    assertTrue(host.live!!.isUp)
+  }
+
+  @Test
+  fun `a token that is refused has Propel connected to again`() = mendedByConnect("unauthorized")
+
+  @Test fun `so has a daemon that goes down`() = mendedByConnect("daemon_unreachable")
+
   // ── Room ────────────────────────────────────────────────────────────
 
   @Test

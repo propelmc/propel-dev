@@ -120,10 +120,17 @@ abstract class JlinkRuntime : DefaultTask() {
     // jlink refuses to write into a directory that is there.
     files.delete { delete(out) }
     val home = launcher.get().metadata.installationPath.asFile
-    val jlink = home.resolve("bin").listFiles { f -> f.nameWithoutExtension == "jlink" }?.first()
+    val jlink =
+        checkNotNull(
+            home.resolve("bin").listFiles { f -> f.nameWithoutExtension == "jlink" }?.firstOrNull()
+        ) {
+          "$home has no jlink"
+        }
+    // Debian's openjdk-21-jdk leaves them to openjdk-21-jmods, and jlink then finds no module.
+    check(home.resolve("jmods").isDirectory) { "$home has no jmods: jlink links from them" }
     exec.exec {
       commandLine(
-          checkNotNull(jlink) { "$home has no jlink" },
+          jlink,
           "--add-modules",
           modules.get().joinToString(","),
           "--strip-debug",
@@ -150,6 +157,12 @@ fun hostTarget(): String {
 
 val target = hostTarget()
 
+/** Executables stay executable, and nothing is writable but by its owner. */
+val keepModes =
+    Action<FileCopyDetails> {
+      permissions { unix(if (file.canExecute()) "rwxr-xr-x" else "rw-r--r--") }
+    }
+
 val jlinkRuntime =
     tasks.register<JlinkRuntime>("jlinkRuntime") {
       description = "Links the Java runtime that the release archive carries."
@@ -173,7 +186,7 @@ val bundle =
       from(jlinkRuntime) { into("runtime") }
       into(layout.buildDirectory.dir("bundle"))
       // Executables stay so, and jlink's read-only legal notices become writable for the next sync.
-      eachFile { permissions { unix(if (file.canExecute()) "rwxr-xr-x" else "rw-r--r--") } }
+      eachFile(keepModes)
     }
 
 val archiveName = "propel-dev-${project.version}-$target"
@@ -202,6 +215,6 @@ bundleArchive.configure {
   // owner.
   isPreserveFileTimestamps = false
   isReproducibleFileOrder = true
-  eachFile { permissions { unix(if (file.canExecute()) "rwxr-xr-x" else "rw-r--r--") } }
+  eachFile(keepModes)
   dirPermissions { unix("rwxr-xr-x") }
 }

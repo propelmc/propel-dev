@@ -60,7 +60,7 @@ logic in `buildSrc/`.
     `PropelEnvironment` is what the front door hands over. `PropelClient` has one function per
     endpoint. `Features` is what the runtime offers: without a required one nothing starts (`propel
     update`), without `instances.checkpoint` or `plugins.resolve` the plan does without, never trying
-    a route to read its refusal. **Mirrors Propel's `docs/api-v1.md`.**
+    a route to read its refusal. **Mirrors `docs/api-v1.md` of the runtime (`propelmc/engine`).**
   - `session/`: the dev loop. `PropelDevSession` collects what happens (saves, keys, a server that
     is gone) and has `ReloadLoop` deal with it, round by round, on one thread. Each round compiles
     once. `EarlyStart` is the first round's server, started while Gradle still compiles.
@@ -75,7 +75,8 @@ logic in `buildSrc/`.
     `LayerZeroWarmer` does so for a recipe whose plugin nobody has built.
     `CompanionJarRewriter` gives the companion the plugin's `depend`s. `RemoteJars` has Propel find
     and hand over the jars that a recipe names by where they are published. `DevCache` keeps them,
-    and what is worth knowing again in the next session, in `~/.propel/dev-cache`.
+    and what is worth knowing again in the next session, in `dev-cache` of `propel`'s directory
+    (`PropelEnvironment.home`).
   - `sync/`: `StateSync` carries the dev world, its players, the operators and the data of the
     plugin and of those it builds on into a new server and back out of the old one. `SyncPaths` is
     the only way from a received name to a file.
@@ -301,7 +302,7 @@ here has to keep that: a newer Paper, for one, goes unnoticed until the snapshot
   project are refused (`SessionLock`), and so is `propel dev clean` beside one.
 - **Only Propel knows where plugins are published.** The CLI asks it which jars a recipe means and for
   their bytes, and contacts nobody else.
-- **The cache is never trusted.** `~/.propel/dev-cache` may be deleted, broken or out of date at any
+- **The cache is never trusted.** `dev-cache` may be deleted, broken or out of date at any
   time, which costs a session time and nothing else. A jar from it is used only if its digest is right,
   and goes after a month if no request that is remembered came to it.
 - **`warmup_join` is left to the recipe**, and so to Propel's default, which spares the first player
@@ -384,9 +385,12 @@ written by hand are fine for edge cases only.
 
 A release of Propel Dev is a module of `propel`: one archive per target, holding `bin/propel-dev`
 (`bin/propel-dev.cmd` on Windows), `lib/propel-dev.jar` and `runtime/`, a `jlink` image of the
-modules in `cli/src/main/resources/runtime-modules.txt`, so it needs no Java of the user's. A
-module the program comes to use (`jdeps --print-module-deps` on the shadow jar) goes in that file,
-which `--doctor` checks too. `.github/workflows/release.yml` builds the four targets on a `v*` tag,
+modules in `cli/src/main/resources/runtime-modules.txt`, so it needs no Java of the user's. That
+list is curated: what `jdeps --print-module-deps` on the shadow jar says, without `java.compiler`,
+`java.desktop` and `java.sql`, which only code that never runs names (annotations, SnakeYAML's bean
+introspection, Gson's SQL adapters), and with `jdk.charsets` and `jdk.crypto.ec`, which jdeps cannot
+see as they are service providers. Never `jdk.compiler`: its absence is how `BuildJdk` tells that
+the runtime is no JDK. `--doctor` checks the list too. `.github/workflows/release.yml` builds the four targets on a `v*` tag,
 writes `module.json` and `SHA256SUMS` (`scripts/module-manifest.sh`), signs both with minisign and
 drafts the GitHub release; `.github/README.md` has the secrets.
 

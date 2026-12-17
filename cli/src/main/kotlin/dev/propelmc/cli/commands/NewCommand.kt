@@ -125,12 +125,15 @@ internal class NewCommand(
     }
     ui.block { success("${spec.displayName} is ready") }
     if (warm) warmUp.afterSetup(spec.dir, spec.eula)
+    if (ui.quiet && spec.eula) return
     ui.block {
-      val path = spec.dir.relativeToOrSelf(workingDir).path
-      info("cd", "$path  ${Ansi.dim("switch to your project")}")
-      info("propel", "dev  ${Ansi.dim("start the dev server")}")
+      if (!ui.quiet) {
+        val path = spec.dir.relativeToOrSelf(workingDir).path
+        info("cd", "$path  ${Ansi.dim("switch to your project")}")
+        info("propel", "dev  ${Ansi.dim("start the dev server")}")
+      }
       if (!spec.eula) {
-        blank()
+        if (!ui.quiet) blank()
         eulaReminder()
       }
     }

@@ -2,8 +2,8 @@ package dev.propelmc.cli.propel
 
 /**
  * What a Propel runtime offers: the `features` of `GET /v1/health` and of `propel-engine connect
- * --json`. **Mirrors the catalog in Propel's `docs/api-v1.md`.** Propel Dev looks at them before it
- * plans, instead of trying a route and reading its refusal:
+ * --json`. **Mirrors the catalog in `docs/api-v1.md` of `propelmc/engine`.** Propel Dev looks at
+ * them before it plans, instead of trying a route and reading its refusal:
  * - without one of [REQUIRED] it does not start at all ([requireAll]);
  * - without [CHECKPOINT] (a gVisor runtime) a server is built as a whole, never in layers;
  * - without [PLUGINS_RESOLVE] the jars of published plugins are known only from the cache.
@@ -43,6 +43,9 @@ internal class Features(names: Collection<String>) {
     /**
      * What every session takes: the blobs carry the plugins, the metadata the session's token, and
      * without renewed random generators the servers of one snapshot would share entity ids.
+     *
+     * `engine_min` in `scripts/module-manifest.sh` is the first runtime with all of them: one added
+     * here raises it there, or `propel update` would keep a runtime that this refuses.
      */
     val REQUIRED = listOf(BLOBS, METADATA, RENEW_ENTROPY)
   }

@@ -82,7 +82,9 @@ internal class Doctor(
               jar.parent.fileName.toString() == "lib"
             }
           } catch (@Suppress("TooGenericExceptionCaught") _: Exception) {
-            null // Not from a jar on this file system: no installation either.
+            // A null code source, a location that is no URI or on no file system, a security
+            // manager: each comes as another exception, and each means no installation.
+            null
           }
     }
   }
@@ -90,10 +92,10 @@ internal class Doctor(
   fun checks(): List<Check> = listOfNotNull(java(), jars(), jdk(), recipe())
 
   /** Prints [checks] and says how it ends: 1 when one failed. */
-  fun run(ui: TerminalUI, json: Boolean, out: (String) -> Unit): Int {
+  fun run(ui: TerminalUI, json: Boolean): Int {
     val checks = checks()
     if (json) {
-      out(toJson(checks))
+      ui.data(toJson(checks))
     } else {
       ui.block {
         checks.forEach { show(it) }
@@ -123,7 +125,8 @@ internal class Doctor(
   private fun java(): Check {
     val version = runtime.version
     val missing = JavaRuntime.MODULES.filterNot(runtime.hasModule)
-    val where = if (isBundled()) "bundled Java $version" else "Java $version at ${runtime.home}"
+    val bundled = isBundled()
+    val where = if (bundled) "bundled Java $version" else "Java $version at ${runtime.home}"
     return when {
       version.feature() < MIN_JAVA ->
           Check(
@@ -131,7 +134,7 @@ internal class Doctor(
               JAVA_TITLE,
               Status.FAIL,
               "$where: Propel Dev needs $MIN_JAVA or later",
-              REINSTALL,
+              if (bundled) REINSTALL else "Run Propel Dev on Java $MIN_JAVA or later",
           )
       missing.isNotEmpty() ->
           Check(
@@ -139,9 +142,9 @@ internal class Doctor(
               JAVA_TITLE,
               Status.FAIL,
               "$where lacks ${missing.joinToString()}",
-              REINSTALL,
+              if (bundled) REINSTALL else "Run Propel Dev on a full Java $MIN_JAVA or later",
           )
-      runtime.bundled != null && Files.isDirectory(runtime.bundled) && !isBundled() ->
+      runtime.bundled != null && Files.isDirectory(runtime.bundled) && !bundled ->
           Check(
               JAVA,
               JAVA_TITLE,
@@ -179,7 +182,14 @@ internal class Doctor(
         }
     return if (problem == null) {
       Check(JARS, JARS_TITLE, Status.PASS, "the companion plugin and the agent are readable")
-    } else Check(JARS, JARS_TITLE, Status.FAIL, problem, REINSTALL)
+    } else
+        Check(
+            JARS,
+            JARS_TITLE,
+            Status.FAIL,
+            problem,
+            if (runtime.bundled != null) REINSTALL else null,
+        )
   }
 
   /** What is wrong with the jar [bytes], or null; [isComplete] looks at its entries' names. */
@@ -199,53 +209,57 @@ internal class Doctor(
     }
   }
 
-  private fun jdk(): Check =
-      when (val choice = buildJdk()) {
-        is BuildJdk.Choice.Default -> Check(JDK, JDK_TITLE, Status.PASS, choice.source)
-        is BuildJdk.Choice.Home ->
-            Check(JDK, JDK_TITLE, Status.PASS, "${choice.path} (${choice.source})")
-        is BuildJdk.Choice.Missing ->
-            Check(
-                JDK,
-                JDK_TITLE,
-                Status.WARN,
-                "no JDK found",
-                "Install a JDK (17 or later), or set JAVA_HOME: Gradle needs one to build the plugin",
-            )
-      }
-
-  /** Only in a project: a Gradle build, or a directory with a `propel.toml`. */
-  private fun recipe(): Check? {
-    val file = File(projectDir, PropelToml.FILE_NAME)
-    if (!file.isFile) {
-      if (GRADLE_FILES.none { File(projectDir, it).isFile }) return null
-      return Check(
-          RECIPE,
-          RECIPE_TITLE,
-          Status.SKIP,
-          "this project has none: 'propel dev init' writes one",
-      )
-    }
-    return try {
-      val recipe = checkNotNull(PropelTomlReader.readProject(projectDir)) { "it is there" }
-      Check(RECIPE, RECIPE_TITLE, Status.PASS, "valid, for ${recipe.server.type}")
-    } catch (e: PropelTomlException) {
-      Check(
-          RECIPE,
-          RECIPE_TITLE,
-          Status.FAIL,
-          e.headline,
-          "Correct ${PropelToml.FILE_NAME}",
-          e.problems.joinToString("\n").ifEmpty { null },
-      )
-    } catch (e: IOException) {
-      Check(RECIPE, RECIPE_TITLE, Status.FAIL, "it cannot be read: ${e.message}")
+  private fun jdk(): Check {
+    val choice =
+        try {
+          buildJdk()
+        } catch (@Suppress("TooGenericExceptionCaught") e: RuntimeException) {
+          // One check that cannot tell must not cost `propel doctor` the others.
+          return Check(JDK, JDK_TITLE, Status.WARN, "cannot tell: $e", BuildJdk.MISSING)
+        }
+    return when (choice) {
+      is BuildJdk.Choice.Default -> Check(JDK, JDK_TITLE, Status.PASS, choice.source)
+      is BuildJdk.Choice.Home ->
+          Check(JDK, JDK_TITLE, Status.PASS, "${choice.path} (${choice.source})")
+      is BuildJdk.Choice.Missing ->
+          Check(JDK, JDK_TITLE, Status.WARN, "no JDK found", BuildJdk.MISSING)
     }
   }
 
+  /** Only in a project: a Gradle build, or a directory with a `propel.toml`. */
+  private fun recipe(): Check? =
+      try {
+        PropelTomlReader.readProject(projectDir)?.let {
+          Check(RECIPE, RECIPE_TITLE, Status.PASS, "valid, for ${it.server.type}")
+        }
+            ?: if (GRADLE_FILES.none { File(projectDir, it).isFile }) null
+            else
+                Check(
+                    RECIPE,
+                    RECIPE_TITLE,
+                    Status.SKIP,
+                    "this project has none: 'propel dev init' writes one",
+                )
+      } catch (e: PropelTomlException) {
+        // `propel doctor` shows the detail only with -v, so the summary says what is wrong.
+        val more = e.problems.size - 1
+        Check(
+            RECIPE,
+            RECIPE_TITLE,
+            Status.FAIL,
+            e.problems.firstOrNull()?.let { if (more > 0) "$it, and $more more" else it }
+                ?: e.headline,
+            "Correct ${PropelToml.FILE_NAME}",
+            e.problems.joinToString("\n").ifEmpty { null },
+        )
+      } catch (e: IOException) {
+        Check(RECIPE, RECIPE_TITLE, Status.FAIL, "it cannot be read: ${e.message}")
+      }
+
   companion object {
     const val MIN_JAVA = 21
-    const val REINSTALL = "propel update dev"
+    /** `propel update dev` keeps an installation of the same version as it is. */
+    const val REINSTALL = "propel uninstall dev, then propel install dev"
 
     private const val JAVA = "java"
     private const val JAVA_TITLE = "Java runtime"

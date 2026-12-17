@@ -189,6 +189,9 @@ internal class BlockState(
     return listOf(WriteLine(), WriteLine(subtitleLine))
   }
 
+  /** A line for a program to read, outside any block. */
+  fun data(line: String): List<RenderOp> = listOf(WriteLine(line))
+
   /** Trailing blank line at command end. Idempotent within a single view (reset by [header]). */
   fun endView(): List<RenderOp> {
     if (viewClosed) return emptyList()

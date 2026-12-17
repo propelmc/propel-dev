@@ -9,6 +9,7 @@ import dev.propelmc.cli.propel.Blob
 import dev.propelmc.cli.propel.BuildProgress
 import dev.propelmc.cli.propel.HostAddress
 import dev.propelmc.cli.propel.Instance
+import dev.propelmc.cli.propel.PropelApiException
 import dev.propelmc.cli.propel.PropelClient
 import dev.propelmc.cli.propel.PropelException
 import dev.propelmc.cli.propel.PropelUnreachableException
@@ -467,11 +468,19 @@ internal class ServerHost(
   /** One that is gone already is no error, so something else is wrong. */
   private fun sayItStays(e: PropelException) = ui.warning("Could not stop the server: ${e.message}")
 
-  /** Runs [call], and once more when the daemon has gone to sleep or has been replaced. */
+  /**
+   * Runs [call], and once more when the daemon has gone to sleep, is going down, has been replaced
+   * or refuses the token: `connect` knows where it is now, and with which token.
+   */
   private fun <T> reconnecting(call: (PropelClient) -> T): T =
       try {
         call(client)
-      } catch (_: PropelUnreachableException) {
+      } catch (e: PropelException) {
+        if (
+            e !is PropelUnreachableException && (e as? PropelApiException)?.callsForConnect != true
+        ) {
+          throw e
+        }
         client.close()
         client = connect()
         call(client)

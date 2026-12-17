@@ -123,7 +123,8 @@ class PropelDevTest : RenderTestBase() {
     val result = program.test("--doctor --json")
 
     assertEquals(0, result.statusCode)
-    val checks = JsonParser.parseString(result.output).asJsonObject.getAsJsonArray("checks")
+    val checks =
+        JsonParser.parseString(terminal.writes.single()).asJsonObject.getAsJsonArray("checks")
     assertEquals(
         listOf("java", "jars", "jdk", "recipe"),
         checks.map { it.asJsonObject.get("id").asString },
@@ -136,9 +137,9 @@ class PropelDevTest : RenderTestBase() {
   fun `PROPEL_JSON is --json`() {
     environment = mapOf("PROPEL_JSON" to "1")
 
-    val result = program.test("--doctor")
+    program.test("--doctor")
 
-    assertTrue(result.output.startsWith("{\"checks\":["), result.output)
+    assertTrue(terminal.writes.single().startsWith("{\"checks\":["), "${terminal.writes}")
   }
 
   @Test
@@ -148,7 +149,7 @@ class PropelDevTest : RenderTestBase() {
     val result = program.test("--doctor --json")
 
     assertEquals(1, result.statusCode)
-    assertTrue(result.output.contains("\"status\":\"fail\""), result.output)
+    assertTrue(terminal.writes.single().contains("\"status\":\"fail\""), "${terminal.writes}")
   }
 
   @Test
@@ -166,5 +167,32 @@ class PropelDevTest : RenderTestBase() {
     assertEquals(1, result.statusCode)
     assertTrue(result.output.contains("--json goes with --doctor"), result.output)
     assertTrue(sessions.isEmpty())
+  }
+
+  @Test
+  fun `PROPEL_JSON starts no session either`() {
+    writeRecipe()
+    environment = mapOf("PROPEL_JSON" to "1")
+
+    val result = program.test("")
+
+    assertEquals(1, result.statusCode)
+    assertTrue(result.output.contains("--json goes with --doctor"), result.output)
+    assertTrue(sessions.isEmpty())
+  }
+
+  @Test
+  fun `--doctor and --json go with no subcommand`() {
+    for (args in listOf("--doctor warm", "--json new x")) {
+      val result = program.test(args)
+      assertEquals(1, result.statusCode, args)
+      assertTrue(result.output.contains("go before no subcommand"), result.output)
+    }
+    assertFalse(file("x").exists())
+  }
+
+  @Test
+  fun `there is no completion of its own, which propel has`() {
+    assertEquals(1, program.test("--generate-completion bash").statusCode)
   }
 }

@@ -80,7 +80,17 @@ sealed class MetadataResult {
 
 internal data class CompileError(val file: String, val line: Int, val message: String)
 
-open class GradleBridge(private val projectDir: File, private val ui: TerminalUI) : AutoCloseable {
+open class GradleBridge
+internal constructor(
+    private val projectDir: File,
+    private val ui: TerminalUI,
+    chooseJdk: () -> BuildJdk.Choice,
+) : AutoCloseable {
+  constructor(
+      projectDir: File,
+      ui: TerminalUI,
+  ) : this(projectDir, ui, { BuildJdk(projectDir).choose() })
+
   companion object {
     private const val MAX_DISPLAYED_ERRORS = 5
     private const val MAX_FALLBACK_LINES = 10
@@ -141,7 +151,7 @@ open class GradleBridge(private val projectDir: File, private val ui: TerminalUI
   @Volatile private var cancellation: CancellationTokenSource? = null
 
   /** What Gradle runs on: decided once, as it is the same for every build of a session. */
-  private val jdk by lazy { BuildJdk(projectDir).choose() }
+  private val jdk by lazy(chooseJdk)
 
   private fun connect(): ProjectConnection {
     if (connection == null) {

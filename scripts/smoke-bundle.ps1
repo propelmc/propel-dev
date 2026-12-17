@@ -1,7 +1,8 @@
 # Runs a Windows release archive (cli/build/dist/propel-dev-*.zip) the way a user without Java
 # would: no JAVA_HOME, and a PATH of Windows' own directories, which hold no `java`. It has to print
-# its version and answer `--doctor --json` from its bundled runtime. smoke-bundle.sh is the same
-# for the .tar.gz of Linux and macOS.
+# its version, its help and answer `--doctor --json` from its bundled runtime, from a directory with
+# a space in its name, as a user's home may have. smoke-bundle.sh does the same, and more, for the
+# .tar.gz of Linux and macOS.
 #
 #   scripts/smoke-bundle.ps1 ARCHIVE [VERSION]
 param(
@@ -10,7 +11,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-$work = Join-Path ([IO.Path]::GetTempPath()) ("propel-dev-smoke-" + [guid]::NewGuid())
+$work = Join-Path ([IO.Path]::GetTempPath()) ("propel dev smoke " + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $work | Out-Null
 try {
   Expand-Archive -Path $Archive -DestinationPath $work
@@ -24,6 +25,11 @@ try {
   Write-Output $out
   if ($LASTEXITCODE -ne 0 -or -not $out.StartsWith("propel-dev $Version")) {
     throw "smoke: --version said '$out' (exit $LASTEXITCODE)"
+  }
+
+  $help = (& $launcher --help | Out-String)
+  if ($LASTEXITCODE -ne 0 -or -not $help.Contains('Usage: propel dev')) {
+    throw "smoke: --help said '$help' (exit $LASTEXITCODE)"
   }
 
   Push-Location $work

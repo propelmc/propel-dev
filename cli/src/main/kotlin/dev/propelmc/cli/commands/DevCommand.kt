@@ -1,6 +1,5 @@
 package dev.propelmc.cli.commands
 
-import com.github.ajalt.clikt.completion.completionOption
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.ProgramResult
@@ -23,6 +22,7 @@ import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.RequestedMode
 import dev.propelmc.cli.gradle.GradleBridge
 import dev.propelmc.cli.gradle.PaperVersionDetector
+import dev.propelmc.cli.propel.PropelEnvironment
 import dev.propelmc.cli.session.BackgroundLayerWarmer
 import dev.propelmc.cli.session.EarlyStart
 import dev.propelmc.cli.session.EulaRecord
@@ -124,8 +124,9 @@ internal class DevCommand(
         }
       }
     }
+    // No completion option: Clikt would name its functions after "propel dev", which no shell
+    // takes, and `propel dev …` is `propel`'s to complete.
     versionOption(Versions.propelDev(), message = { "propel-dev $it" })
-    completionOption()
     subcommands(
         NewCommand(ui, prompts, warmUp = warmUp),
         InitCommand(ui, prompts, warmUp),
@@ -138,14 +139,23 @@ internal class DevCommand(
       "Live development of Minecraft plugins: start the dev server and reload on every save"
 
   override fun run() {
-    if (currentContext.invokedSubcommand != null) return
-    val asJson = json || isSet(environment["PROPEL_JSON"])
-    if (checkUp) {
-      val code = doctor().run(ui, asJson) { echo(it) }
-      if (code != 0) throw ProgramResult(code)
-      return
+    val asJson = json || PropelEnvironment(environment::get).json
+    when {
+      currentContext.invokedSubcommand != null ->
+          if (checkUp || json) throw UsageError("--doctor and --json go before no subcommand")
+      checkUp -> checkUp(asJson)
+      asJson -> throw UsageError("--json goes with --doctor: the dev session has no JSON output")
+      else -> session()
     }
-    if (json) throw UsageError("--json goes with --doctor: the dev session has no JSON output")
+  }
+
+  /** `--doctor`: ends with 1 when a check failed. */
+  private fun checkUp(asJson: Boolean) {
+    val code = doctor().run(ui, asJson)
+    if (code != 0) throw ProgramResult(code)
+  }
+
+  private fun session() {
     try {
       ui.header(Versions.propelDev())
       val projectDir = File(System.getProperty("user.dir"))
@@ -215,6 +225,7 @@ internal class DevCommand(
   }
 
   private fun describe(options: DevOptions) {
+    if (ui.quiet) return
     ui.block {
       val recipe = options.recipe
       if (recipe != null) {
@@ -226,8 +237,6 @@ internal class DevCommand(
       }
     }
   }
-
-  private fun isSet(value: String?) = !value.isNullOrEmpty() && value != "0"
 
   private companion object {
     const val MAX_PORT = 65_535

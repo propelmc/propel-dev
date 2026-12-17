@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fails if personal data (AGENTS.md, "Conventions") is in any tracked file, binaries
-# included; with `--cached`, in the index (what a commit would record: the pre-commit hook); with
+# included; with `--cached`, in the index (what a commit would record, for a pre-commit hook); with
 # `--commits <rev-range>`, in any commit's author, committer or message.
 # Every occurrence is checked on its own, so an allowed match can't hide a real one on the same
 # line. The patterns use bracket classes so this script never matches itself.

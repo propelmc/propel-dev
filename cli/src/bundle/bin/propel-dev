@@ -11,5 +11,6 @@ while [ -h "$self" ]; do
     *) self=$(dirname -- "$self")/$link ;;
   esac
 done
-ROOT=$(cd -- "$(dirname -- "$self")/.." && pwd -P)
+# CDPATH would have `cd` print where it went, into ROOT.
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$self")/.." && pwd -P)
 exec "$ROOT/runtime/bin/java" --enable-native-access=ALL-UNNAMED -jar "$ROOT/lib/propel-dev.jar" "$@"

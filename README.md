@@ -105,7 +105,7 @@ their jars, and has them do it while the snapshot is made. If one goes unrecogni
 network, or is to have what it can do without, set `bake = true` under `[snapshot]`. BKCommonLib needs
 that on Paper before 1.20.5. With `egress = "nat"` it also spares each fresh server the download.
 
-`~/.propel/dev-cache` (or `dev-cache` in `PROPEL_HOME`) has copies of the plugins that were downloaded. What has not been needed for a
+`dev-cache` in `propel`'s directory (`PROPEL_HOME`, else `~/.propel`, or `%LOCALAPPDATA%\propel` on Windows) has copies of the plugins that were downloaded. What has not been needed for a
 month goes by itself, and all of it can be deleted at any time.
 
 ## Install
@@ -125,8 +125,8 @@ Needs Java 21 or later.
 ./gradlew :cli:bundleArchive   # the release archive for this machine, in cli/build/dist
 ```
 
-`propel` finds `propel-dev` on the `PATH`, so linking the launcher there makes `propel dev` use this
-checkout. See [AGENTS.md](AGENTS.md) for the architecture and tests.
+`PROPEL_MODULE_DEV=/path/to/propel-dev/propel-dev propel dev …` has `propel` run this checkout in
+place of the module it installed. See [AGENTS.md](AGENTS.md) for the architecture and tests.
 
 ## License
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Conventional Commits (AGENTS.md, "Conventions"): `<type>[(scope)][!]: <description>`.
 #
-#   scripts/check-commit-msg.sh FILE           # a commit message file (the commit-msg hook)
+#   scripts/check-commit-msg.sh FILE           # a commit message file (for a commit-msg hook)
 #   scripts/check-commit-msg.sh --title TEXT   # a PR title, which becomes the squash commit
 #
 # A message file's first line that isn't a `#` comment is its subject. git's own subjects

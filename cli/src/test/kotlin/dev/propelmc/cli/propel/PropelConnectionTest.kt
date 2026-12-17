@@ -4,6 +4,7 @@ import dev.propelmc.cli.testing.FakePropelDaemon
 import dev.propelmc.cli.testing.FakePropelDaemon.Companion.fixture
 import dev.propelmc.cli.testing.FakePropelDaemon.Companion.json
 import dev.propelmc.cli.testing.FakePropelDaemon.Companion.recorded
+import dev.propelmc.cli.util.Processes
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -19,6 +20,12 @@ import org.junit.jupiter.api.io.TempDir
  * `propel-engine connect --json` and what comes of it. Its answers are a real one of a Linux
  * runtime from before `features` (`connect-linux-before-features.json`), the one `docs/api-v1.md`
  * shows of a Firecracker runtime over TCP, and a real error.
+ *
+ * No released runtime says `features` yet, so `health-firecracker.json` and `health-gvisor.json`
+ * are a real `GET /v1/health` of 0.1.0 (`health.json`) with what `Supervisor::health` of
+ * `propelmc/engine` adds to it now (`features`, `busy`) and, for gVisor, what it says in place of
+ * Firecracker's (`assets.gvisor`, `memfd`, no hugepages). Captures of the first release that has
+ * them replace all three.
  */
 class PropelConnectionTest {
 
@@ -34,7 +41,7 @@ class PropelConnectionTest {
       target: PropelTarget,
       tokenFile: Path? = null,
       output: String = fixture("connect-firecracker.json"),
-  ): (List<String>, (String) -> Unit) -> PropelConnection.CommandResult = { command, onLine ->
+  ): (List<String>, (String) -> Unit) -> Processes.Result = { command, onLine ->
     commands += command
     onLine("Starting the VM…")
     val answer =
@@ -45,13 +52,13 @@ class PropelConnectionTest {
                 "\"/var/lib/propel/api-token\"",
                 tokenFile?.let { "\"${it.toString().replace("\\", "\\\\")}\"" } ?: "null",
             )
-    PropelConnection.CommandResult(0, answer, "Starting the VM…\n")
+    Processes.Result(0, answer, "Starting the VM…\n")
   }
 
   private fun failing(exitCode: Int, errorOutput: String) =
       { command: List<String>, _: (String) -> Unit ->
         commands += command
-        PropelConnection.CommandResult(exitCode, "", errorOutput)
+        Processes.Result(exitCode, "", errorOutput)
       }
 
   private fun health(name: String = "health-firecracker.json") = { _: FakePropelDaemon.Request ->
@@ -159,6 +166,58 @@ class PropelConnectionTest {
   }
 
   @Test
+  fun `asks again of a runtime that is going down`() {
+    var goingDown = false
+    val answer = { _: FakePropelDaemon.Request ->
+      if (goingDown) {
+        goingDown = false
+        json(DAEMON_GOING_DOWN, status = 503)
+      } else json(fixture("health-firecracker.json"))
+    }
+    FakePropelDaemon.tcp(answer).use { daemon ->
+      val connection = PropelConnection(environment(), connects(daemon.target))
+      connection.open().close()
+      goingDown = true
+
+      connection.open().close()
+
+      assertEquals(2, commands.size)
+    }
+  }
+
+  @Test
+  fun `what connect says for the user is heard, its error at the end is not`() {
+    FakePropelDaemon.tcp(health()).use { daemon ->
+      val heard = mutableListOf<String>()
+      val connect = connects(daemon.target)
+      PropelConnection(
+              environment(),
+              { command, onLine ->
+                onLine("  {\"error\": {}}")
+                connect(command, onLine)
+              },
+          )
+          .open(heard::add)
+          .close()
+      assertEquals(listOf("Starting the VM…"), heard)
+    }
+  }
+
+  @Test
+  fun `a runtime elsewhere without its token, and no runtime here, is said to need one`() {
+    val e =
+        assertThrows(PropelUnreachableException::class.java) {
+          PropelConnection(
+                  PropelEnvironment(mapOf("PROPEL_HOST" to "http://10.0.0.2:7171")::get, "Linux"),
+                  failing(1, ""),
+              )
+              .open()
+        }
+    assertTrue("PROPEL_API_TOKEN" in e.message!!, e.message)
+    assertTrue(commands.isEmpty())
+  }
+
+  @Test
   fun `another error is not one that asking again helps against`() {
     FakePropelDaemon.tcp { json(fixture("error-not-found-route.json"), status = 404) }
         .use { daemon ->
@@ -234,8 +293,7 @@ class PropelConnectionTest {
   @Test
   fun `an answer that is no JSON, or names nowhere, is refused`() {
     fun open(output: String) =
-        PropelConnection(environment(), { _, _ -> PropelConnection.CommandResult(0, output, "") })
-            .open()
+        PropelConnection(environment(), { _, _ -> Processes.Result(0, output, "") }).open()
 
     assertThrows(PropelProtocolException::class.java) { open("not json") }
     assertThrows(PropelProtocolException::class.java) { open("") }
@@ -277,7 +335,7 @@ class PropelConnectionTest {
 
   @Test
   fun `a runtime that says nothing useful`() {
-    fun message(result: PropelConnection.CommandResult) =
+    fun message(result: Processes.Result) =
         assertThrows(PropelUnreachableException::class.java) {
               PropelConnection(environment(), { _, _ -> result }).open()
             }
@@ -285,11 +343,11 @@ class PropelConnectionTest {
 
     assertEquals(
         "Propel's runtime did not start (it exited with 8)",
-        message(PropelConnection.CommandResult(8, "", "error: something\n{\"no\": \"error\"}\n")),
+        message(Processes.Result(8, "", "error: something\n{\"no\": \"error\"}\n")),
     )
     assertEquals(
         "Propel's runtime did not start: it did not finish within 600 s",
-        message(PropelConnection.CommandResult(-1, "", "it did not finish within 600 s")),
+        message(Processes.Result(-1, "", "it did not finish within 600 s")),
     )
   }
 
@@ -313,7 +371,7 @@ class PropelConnectionTest {
     val heard = mutableListOf<String>()
     val command = listOf("/bin/sh", "-c", "echo out; echo one >&2; echo two >&2; exit 3")
 
-    val result = PropelConnection.run(command, heard::add, 10_000)
+    val result = Processes.run(command, heard::add, 10_000)
 
     assertEquals(3, result.exitCode)
     assertEquals("out\n", result.output)
@@ -325,7 +383,7 @@ class PropelConnectionTest {
   fun `gives up on a command that hangs`() {
     assumeFalse(System.getProperty("os.name").startsWith("Windows"))
 
-    val result = PropelConnection.run(listOf("/bin/sleep", "30"), {}, 1_000)
+    val result = Processes.run(listOf("/bin/sleep", "30"), {}, 1_000)
 
     assertEquals("it did not finish within 1 s", result.errorOutput)
     assertTrue(result.exitCode != 0)
@@ -333,10 +391,13 @@ class PropelConnectionTest {
 
   @Test
   fun `a missing command is an IOException`() {
-    assertThrows(IOException::class.java) { PropelConnection.run(listOf("$temp/none"), {}, 1_000) }
+    assertThrows(IOException::class.java) { Processes.run(listOf("$temp/none"), {}, 1_000) }
   }
 
   private companion object {
     const val ALL = "\"features\":[\"blobs\",\"guest.renew_entropy\",\"instances.metadata\"]"
+    const val DAEMON_GOING_DOWN =
+        "{\"error\":{\"code\":\"daemon_unreachable\",\"message\":\"the daemon is shutting " +
+            "down\",\"retryable\":true}}"
   }
 }

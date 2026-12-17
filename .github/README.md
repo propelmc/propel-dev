@@ -18,9 +18,9 @@
 
 ## The placeholder key
 
-Until the first coordinated release (milestone M5), `minisign.pub` is a **placeholder**: a key
+Until the first coordinated release of Propel, `minisign.pub` is a **placeholder**: a key
 whose secret half was never kept, so nothing verifies against it and `release.yml`'s preflight
-refuses to run while its comment says `PLACEHOLDER`. At M5:
+refuses to run while its comment says `PLACEHOLDER`. For that release:
 
 1. Store the release key's secret key file contents as the `MINISIGN_SECRET_KEY` Actions secret
    (and its password, if any, as `MINISIGN_PASSWORD`). The key pair is generated once, offline

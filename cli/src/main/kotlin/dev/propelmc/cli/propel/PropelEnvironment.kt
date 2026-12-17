@@ -1,8 +1,8 @@
 package dev.propelmc.cli.propel
 
+import dev.propelmc.cli.util.Platform
 import java.io.IOException
 import java.nio.file.Files
-import java.nio.file.InvalidPathException
 import java.nio.file.Path
 
 /**
@@ -17,7 +17,7 @@ import java.nio.file.Path
  * | `PROPEL_HOME`    | `propel`'s directory, where Propel Dev keeps its cache too       |
  * | `PROPEL_HOST`    | `--host`: a runtime elsewhere                                    |
  * | `PROPEL_JSON`    | `--json`: `--doctor` answers in JSON                             |
- * | `PROPEL_QUIET`   | `--quiet`: no header, and no info or status lines                |
+ * | `PROPEL_QUIET`   | `--quiet`: no header, nor what only decorates (`TerminalUI`)     |
  * | `PROPEL_VERBOSE` | how many `-v`: the runtime's own words below an error            |
  *
  * Run on its own, Propel Dev finds `propel-engine` on the `PATH`. Where the runtime answers, and
@@ -34,10 +34,6 @@ internal class PropelEnvironment(
 ) {
   private val isWindows = osName.startsWith("Windows", ignoreCase = true)
 
-  /** `propel`, when it started this program. */
-  val frontDoor: String?
-    get() = variable("PROPEL_BIN")
-
   /** `PROPEL_HOST`, or null when this machine's own runtime is meant. */
   val explicitHost: String?
     get() = variable("PROPEL_HOST")
@@ -53,26 +49,16 @@ internal class PropelEnvironment(
   val verbose: Int
     get() = variable("PROPEL_VERBOSE")?.toIntOrNull()?.coerceAtLeast(0) ?: 0
 
-  /** Whether `PROPEL_ENGINE` names the runtime's program. */
-  val isEngineOverridden: Boolean
-    get() = variable("PROPEL_ENGINE") != null
-
   /**
    * The runtime's program: `PROPEL_ENGINE`, else the first `propel-engine` in an absolute directory
-   * of the `PATH`; null when there is none. A relative directory, such as `.`, would have the
-   * working directory decide what runs.
+   * of the `PATH` ([Platform.onPath]); null when there is none.
    */
   fun engine(): Path? {
     variable("PROPEL_ENGINE")?.let {
-      return path(it)
+      return Platform.pathOf(it)
     }
     val name = if (isWindows) "$ENGINE.exe" else ENGINE
-    return variable("PATH")
-        ?.split(if (isWindows) ';' else ':')
-        ?.mapNotNull { path(it.trim().removeSurrounding("\"")) }
-        ?.filter { it.isAbsolute }
-        ?.map { it.resolve(name) }
-        ?.firstOrNull(isExecutable)
+    return Platform.onPath(variable("PATH"), name, isWindows).firstOrNull(isExecutable)
   }
 
   /**
@@ -80,9 +66,9 @@ internal class PropelEnvironment(
    * Windows and `~/.propel` elsewhere. Null without a home.
    */
   fun home(): Path? =
-      variable("PROPEL_HOME")?.let(::path)
-          ?: if (isWindows) variable("LOCALAPPDATA")?.let(::path)?.resolve("propel")
-          else userHome?.let(::path)?.resolve(".propel")
+      variable("PROPEL_HOME")?.let(Platform::pathOf)
+          ?: if (isWindows) variable("LOCALAPPDATA")?.let(Platform::pathOf)?.resolve("propel")
+          else userHome?.let(Platform::pathOf)?.resolve(".propel")
 
   /** `PROPEL_API_TOKEN`, or null without one. */
   fun explicitToken(): String? = variable("PROPEL_API_TOKEN")?.let(::clean)
@@ -113,13 +99,6 @@ internal class PropelEnvironment(
         )
       }
 
-  private fun path(text: String): Path? =
-      try {
-        Path.of(text)
-      } catch (_: InvalidPathException) {
-        null
-      }
-
   private fun variable(name: String): String? = env(name)?.takeIf { it.isNotEmpty() }
 
   private fun isSet(name: String) = variable(name).let { it != null && it != "0" }
@@ -130,7 +109,8 @@ internal class PropelEnvironment(
         token.trim { it.isWhitespace() || it == BYTE_ORDER_MARK }.takeIf { it.isNotEmpty() }
             ?: return null
     if (trimmed.any { it.code < MIN_HEADER_CHAR || it.code == DEL_CHAR }) {
-      throw PropelProtocolException(
+      // Unreachable, as no runtime takes it: `propel doctor` is what helps, not an update.
+      throw PropelUnreachableException(
           "Propel's API token contains a line break or control character; check its token file " +
               "or PROPEL_API_TOKEN"
       )

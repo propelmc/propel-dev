@@ -32,13 +32,13 @@ class TerminalUITest {
   // ── Typed emitters ─────────────────────────────────────────────────
 
   @Test
-  fun `quiet leaves out the header and info lines, nothing else`() {
-    val (ui, t) = newUi()
-    ui.quiet = true
+  fun `quiet leaves out the header, nothing else`() {
+    val t = RecordingTerminal()
+    val ui = TerminalUI(t, quiet = true)
     ui.header("1.0.0")
-    ui.info("Server", "localhost:25565")
+    ui.info("Server:", "localhost:25565")
     ui.success("Built")
-    assertEquals(listOf("  ✓  Built"), t.writes)
+    assertEquals(listOf("  ➜  Server:  localhost:25565", "  ✓  Built"), t.writes)
   }
 
   @Test

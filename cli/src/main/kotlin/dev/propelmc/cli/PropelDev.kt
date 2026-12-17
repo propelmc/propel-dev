@@ -19,6 +19,6 @@ fun main(args: Array<String>) {
   // Should the JVM exit while a prompt has the terminal in raw mode.
   Runtime.getRuntime()
       .addShutdownHook(Thread({ prompts.restoreTerminalIfNeeded() }, "terminal-restore"))
-  val ui = TerminalUI(terminal).apply { quiet = PropelEnvironment().quiet }
+  val ui = TerminalUI(terminal, quiet = PropelEnvironment().quiet)
   DevCommand(ui, prompts).main(args)
 }
