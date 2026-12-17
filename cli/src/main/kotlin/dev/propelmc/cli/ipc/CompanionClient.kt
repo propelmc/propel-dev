@@ -303,13 +303,8 @@ internal class CompanionClient(
           timeoutMs,
           write,
           pushReports,
-      ) { report ->
-        report
-            .takeIf { it.requestId == request.requestId }
-            ?.let {
-              TransferResult.of(it, it.status, it.message ?: "the server could not take the files")
-            }
-      }
+          problem = "the server could not take the files",
+      )
 
   /**
    * As [pushFiles], for a bundle of plugins. Once it is there, the server may keep the data of
@@ -327,31 +322,25 @@ internal class CompanionClient(
             timeoutMs,
             write,
             installReports,
-        ) { report ->
-          report
-              .takeIf { it.requestId == request.requestId }
-              ?.let {
-                TransferResult.of(
-                    it,
-                    it.status,
-                    it.message ?: "the server could not take the plugins",
-                )
-              }
-        }
+            problem = "the server could not take the plugins",
+        )
     if (result is TransferResult.Ok) {
       dependencies = result.value.dependencies.filter(SyncPaths::isName)
     }
     return result
   }
 
-  /** Sends [header] and a bundle after it, then waits for what [accept] takes as the answer. */
-  private fun <T> sendBundle(
+  /**
+   * Sends [header] and a bundle after it, then waits for the answer to [requestId]. One that has
+   * failed says why, or else [problem] does.
+   */
+  private fun <T : BundleReport> sendBundle(
       header: String,
       requestId: String,
       timeoutMs: Long,
       write: (OutputStream) -> Unit,
       answers: LinkedBlockingQueue<T>,
-      accept: (T) -> TransferResult<T>?,
+      problem: String,
   ): TransferResult<T> {
     val deadline = System.currentTimeMillis() + timeoutMs
     val aborted = AtomicReference<TransferResult<Nothing>?>()
@@ -371,7 +360,13 @@ internal class CompanionClient(
         remaining,
         onDisconnected = { TransferResult.ServerExited },
         onTimeout = { TransferResult.TimedOut },
-        accept = accept,
+        accept = { report ->
+          when {
+            report.requestId != requestId -> null
+            report.status == TransferStatus.OK -> TransferResult.Ok(report)
+            else -> TransferResult.Failed(report.message ?: problem)
+          }
+        },
     )
   }
 
