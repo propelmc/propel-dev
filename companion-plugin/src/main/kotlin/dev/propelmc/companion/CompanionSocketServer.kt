@@ -425,8 +425,15 @@ class CompanionSocketServer(
             messages.onWorldRefresh(gson.fromJson(obj, HostWorldRefreshRequest::class.java))
         TYPE_WORLD_WARMUP ->
             messages.onWorldWarmup(gson.fromJson(obj, HostWorldWarmupRequest::class.java))
-        TYPE_PUSH_FILES,
-        TYPE_INSTALL_PLUGINS -> receiveFiles(reader, type, obj)
+        TYPE_PUSH_FILES ->
+            receiveFiles(reader, obj) {
+              messages.onPushFiles(gson.fromJson(obj, HostPushFilesRequest::class.java), it)
+            }
+        TYPE_INSTALL_PLUGINS ->
+            receiveFiles(reader, obj) {
+              val request = gson.fromJson(obj, HostInstallPluginsRequest::class.java)
+              messages.onInstallPlugins(request, it)
+            }
         TYPE_PULL_DELTA ->
             messages.onPullDelta(gson.fromJson(obj, HostPullDeltaRequest::class.java))
         Chunks.TYPE -> {} // Of a transfer that was broken off.
@@ -437,15 +444,12 @@ class CompanionSocketServer(
     }
   }
 
-  private fun receiveFiles(reader: FrameReader, type: String, obj: JsonObject) {
+  /** Has [take] read the bundle that follows [obj], and reads past what it leaves. */
+  private fun receiveFiles(reader: FrameReader, obj: JsonObject, take: (InputStream) -> Unit) {
     val chunks =
         ChunkInputStream(obj.string("requestId").orEmpty(), reader::read) { dispatch(reader, it) }
     try {
-      if (type == TYPE_PUSH_FILES) {
-        messages.onPushFiles(gson.fromJson(obj, HostPushFilesRequest::class.java), chunks)
-      } else {
-        messages.onInstallPlugins(gson.fromJson(obj, HostInstallPluginsRequest::class.java), chunks)
-      }
+      take(chunks)
     } finally {
       chunks.drain()
     }

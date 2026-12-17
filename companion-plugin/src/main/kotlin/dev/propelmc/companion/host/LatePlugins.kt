@@ -5,7 +5,10 @@ package dev.propelmc.companion.host
 import java.io.File
 import java.util.logging.Logger
 import org.bukkit.Server
+import org.bukkit.event.Event
 import org.bukkit.event.server.ServerLoadEvent
+import org.bukkit.event.world.WorldInitEvent
+import org.bukkit.event.world.WorldLoadEvent
 import org.bukkit.help.GenericCommandHelpTopic
 import org.bukkit.plugin.InvalidDescriptionException
 import org.bukkit.plugin.InvalidPluginException
@@ -65,11 +68,22 @@ internal class LatePlugins(private val server: Server, private val logger: Logge
   }
 
   /**
+   * Tells the plugins called [names], which ask for an early start, of the worlds that are there.
+   * Paper makes those after it has enabled such plugins, and only then the others.
+   */
+  fun announceWorlds(names: Collection<String>) {
+    val worlds = server.worlds.toList()
+    for (event in worlds.map(::WorldInitEvent) + worlds.map(::WorldLoadEvent)) tell(event, names)
+  }
+
+  /**
    * Tells the plugins called [names] that the server has loaded. Paper did so when it started, and
    * a plugin may leave a part of its own start to that.
    */
-  fun announceServerLoad(names: Collection<String>) {
-    val event = ServerLoadEvent(ServerLoadEvent.LoadType.STARTUP)
+  fun announceServerLoad(names: Collection<String>) =
+      tell(ServerLoadEvent(ServerLoadEvent.LoadType.STARTUP), names)
+
+  private fun tell(event: Event, names: Collection<String>) {
     val listeners = event.handlers.registeredListeners.filter { it.plugin.name in names }
     tellLate(event, listeners, server.pluginManager, logger)
   }

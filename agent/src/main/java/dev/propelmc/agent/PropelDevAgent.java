@@ -53,8 +53,9 @@ public class PropelDevAgent {
 
     /**
      * Internal-form ({@code me/dev/}) name prefixes the load hook records, from the agent's
-     * {@code -javaagent:...=<comma-separated packages>} argument. Empty means record everything,
-     * which is what a bare {@code -javaagent} (tests, manual runs) gets.
+     * {@code -javaagent:...=<comma-separated packages>} argument or, from then on, from
+     * {@link #setRecordedPackages}. Empty means record everything, which is what a bare
+     * {@code -javaagent} (tests, manual runs) gets.
      *
      * <p><b>The contract when a plugin class falls outside these prefixes:</b> nothing records it,
      * {@link #getLoadedCrc} answers {@link #UNKNOWN_CRC}, and the companion refuses the patch with

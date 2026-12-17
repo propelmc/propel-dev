@@ -17,6 +17,7 @@ dependencies {
   // The modules share no code, so only running one against the other shows that they speak the same
   // protocol.
   testImplementation(project(":cli")) { isTransitive = false }
+  testRuntimeOnly(project(":agent"))
 }
 
 // Everything in the CLI is internal to it.
