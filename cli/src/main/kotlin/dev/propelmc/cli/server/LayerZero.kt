@@ -8,7 +8,7 @@ import dev.propelmc.cli.propel.Snapshot
 import java.nio.file.Path
 
 /** What a warm-up came to. [alreadyWarm]: whether nothing had to be built. */
-internal class WarmResult(val snapshot: String, val alreadyWarm: Boolean, val durationMs: Long)
+internal class WarmResult(val snapshot: String, val alreadyWarm: Boolean)
 
 /**
  * The bare server that all projects with the same one start from. Everybody who looks for it or has
@@ -37,9 +37,24 @@ internal class LayerZero(
   /** Its id, which nobody has asked Propel about. */
   fun remembered(order: SnapshotOrder): String? = cache.snapshotIds.find(order.digest)
 
-  /** The one that is remembered, if Propel still has it. */
-  fun find(client: PropelClient, order: SnapshotOrder): Snapshot? =
-      remembered(order)?.let { lookup.find(client, it) }
+  /**
+   * The one that is remembered, if Propel still has it. One that is gone is forgotten, so that
+   * nobody takes it for there who does not ask.
+   */
+  fun find(client: PropelClient, order: SnapshotOrder): Snapshot? {
+    val id = remembered(order) ?: return null
+    lookup.find(client, id)?.let {
+      return it
+    }
+    cache.snapshotIds.forget(order.digest, id)
+    return null
+  }
+
+  /** Propel called the [snapshot] usable, and then did not restore it. */
+  fun markUnusable(order: SnapshotOrder, snapshot: Snapshot) {
+    lookup.markUnusable(snapshot.id)
+    cache.snapshotIds.forget(order.digest, snapshot.id)
+  }
 
   fun build(
       client: PropelClient,
@@ -54,14 +69,10 @@ internal class LayerZero(
       order: SnapshotOrder,
       onProgress: (BuildProgress) -> Unit = {},
   ): WarmResult {
-    val began = System.nanoTime()
-    val known = find(client, order)
-    val snapshot = known ?: build(client, order, onProgress)
-    val durationMs = (System.nanoTime() - began) / NS_PER_MS
-    return WarmResult(snapshot.id, known != null || snapshot.cached, durationMs)
-  }
-
-  private companion object {
-    const val NS_PER_MS = 1_000_000
+    find(client, order)?.let {
+      return WarmResult(it.id, alreadyWarm = true)
+    }
+    val built = build(client, order, onProgress)
+    return WarmResult(built.id, alreadyWarm = built.cached)
   }
 }

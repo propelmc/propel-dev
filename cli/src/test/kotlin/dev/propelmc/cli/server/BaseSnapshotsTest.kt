@@ -14,6 +14,7 @@ import dev.propelmc.cli.testing.FakePropelHost
 import dev.propelmc.cli.testing.FakePropelHost.Problem
 import dev.propelmc.cli.testing.jarBytes
 import dev.propelmc.cli.testing.shopMetadata
+import dev.propelmc.cli.testing.testJars
 import dev.propelmc.cli.testing.writeJar
 import java.io.File
 import java.io.IOException
@@ -42,7 +43,6 @@ class BaseSnapshotsTest {
   @TempDir lateinit var cacheDir: Path
   private val host = FakePropelHost()
   private val client: PropelClient = host.client()
-  private val embedded = EmbeddedJars(EmbeddedJars.load().companion, ByteArray(1))
   private val metadata = shopMetadata().copy(depend = listOf("Carts"))
   private val dynamic = ModeSelection(ReloadMode.DYNAMIC, null, instant = true)
   private val snapshots by lazy { snapshots() }
@@ -69,7 +69,7 @@ class BaseSnapshotsTest {
   private fun snapshots(
       policy: LayerPolicy = LayerPolicy.ALWAYS,
       cache: DevCache = DevCache(cacheDir),
-  ) = BaseSnapshots(project.toPath(), embedded, cache, SnapshotTuning(vcpus = 2), policy)
+  ) = BaseSnapshots(project.toPath(), testJars, cache, SnapshotTuning(vcpus = 2), policy)
 
   private fun builder(isBeside: Boolean = false, installMs: Long = 2_000) =
       Builder("builder", isBeside, 0, 2_000, connectMs = 500, installMs = installMs)
@@ -352,7 +352,7 @@ class BaseSnapshotsTest {
         RecipeSynthesizer(server.jars, SnapshotTuning(vcpus = 2))
             .layers(server.recipe, metadata, dynamic) as Layering.Layers
     val lookup = SnapshotLookup()
-    val layerZero = LayerZero(project.toPath(), embedded, DevCache(cacheDir), lookup)
+    val layerZero = LayerZero(project.toPath(), testJars, DevCache(cacheDir), lookup)
     val preparer = LayeredSnapshotPreparer(project.toPath(), layerZero, lookup, makesBoth = true)
     val work = preparer.Work(layers, lock = null)
     writeJar(File(project, "libs/Lib.jar"), "plugin.yml" to "name: Lib\nversion: 2")

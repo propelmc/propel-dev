@@ -7,6 +7,7 @@ import dev.propelmc.cli.testing.SessionTestBase
 import dev.propelmc.cli.testing.isLayerZero
 import dev.propelmc.cli.testing.writeJar
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -19,6 +20,19 @@ import org.junit.jupiter.api.Test
  * it runs. `Lib` would be in layer 1, and `Carts` waits.
  */
 internal class SmartColdStartTest : SessionTestBase() {
+
+  /** With time for room to come back, which the others have none of. */
+  override val limits =
+      SessionLimits(
+          connectMs = 2_000,
+          readyMs = 2_000,
+          capacityMs = 5_000,
+          deployMs = 2_000,
+          saveMs = 2_000,
+          finalSaveMs = 1_000,
+          shutdownMs = 10_000,
+          watchMs = 50,
+      )
 
   @BeforeEach
   fun setUpPlugins() {
@@ -46,9 +60,6 @@ internal class SmartColdStartTest : SessionTestBase() {
   private fun awaitBuilt(snapshot: String) =
       awaiting(snapshot) { "built $snapshot" in host.events && warmers().isEmpty() }
 
-  private fun warmers() =
-      Thread.getAllStackTraces().keys.filter { it.name == BackgroundLayerWarmer.THREAD }
-
   private fun madeOf(events: List<String>) = events.filter {
     it.substringBefore(' ') in setOf("built", "found", "spawn", "checkpoint")
   }
@@ -65,7 +76,7 @@ internal class SmartColdStartTest : SessionTestBase() {
 
     val events = host.events.toList()
     assertEquals(listOf("built snp_1", "spawn snp_1", "built snp_2"), madeOf(events))
-    assertTrue(events.indexOf("deployComplete") < events.indexOf("built snp_2"), "$events")
+    assertTrue("deployComplete" in events.takeWhile { it != "built snp_2" }, "$events")
     assertFalse(isLayerZero(host.recipes[0]))
     assertTrue(isLayerZero(host.recipes[1]))
     assertSaid("Built as a whole: faster the first time")
@@ -177,9 +188,40 @@ internal class SmartColdStartTest : SessionTestBase() {
     awaiting("end of the build") { "build cancelled" in host.events }
     leaveBuildOf(shop.copy(depend = listOf("Carts")))
     gradle.duringBuild = { awaiting("early server") { "spawn snp_1" in host.events } }
+    assertEquals(listOf("spawn snp_1"), madeOf(eventsOf { beginCold() }), "that one, and once")
     openGate()
-    assertEquals(listOf("spawn snp_1"), madeOf(eventsOf { beginCold() }).take(1))
     awaitBuilt("snp_2")
+  }
+
+  @Test
+  fun `so does one after a layer 0 that had expired`() {
+    round(WATCHING, ::beginCold).also { awaitBuilt("snp_2") }.stop()
+    host.expire("snp_2")
+    host.buildGate = CountDownLatch(1)
+    round(WATCHING, ::beginCold).also { awaitWarmUp(2) }.stop()
+    leaveBuildOf(shop.copy(depend = listOf("Carts")))
+    gradle.duringBuild = { awaiting("early server") { "spawn snp_1" in host.events } }
+    assertEquals(listOf("spawn snp_1"), madeOf(eventsOf { beginCold() }))
+  }
+
+  @Test
+  fun `but not where both layers are to be made at once`() {
+    beginHeld().stop()
+    awaiting("end of the build") { "build cancelled" in host.events }
+    leaveBuildOf(shop.copy(depend = listOf("Carts")))
+    openGate()
+    val events = madeOf(eventsOf { begin(smartCold = false) })
+    assertEquals(listOf("built snp_2", "spawn snp_2", "checkpoint snp_3"), events)
+  }
+
+  @Test
+  fun `a layer 0 that expires while the session goes on is made again`() {
+    round(WATCHING, ::beginCold)
+    awaitBuilt("snp_2")
+    host.expire("snp_2")
+    assertTrue("built snp_3" in eventsOf { write("dev/lib.yml", "lib: 2 of them") })
+    awaitBuilt("snp_4")
+    assertTrue(isLayerZero(host.recipes.last()))
   }
 
   // ── That it is in nobody's way ──────────────────────────────────────
@@ -213,6 +255,49 @@ internal class SmartColdStartTest : SessionTestBase() {
     assertEquals(before, said(), "why it is built so is said once")
   }
 
+  /** As Propel, which takes a moment to have the room of a build back that was cancelled. */
+  private fun refuse(times: Int, isRefused: (String) -> Boolean) {
+    val left = AtomicInteger(times)
+    host.buildProblem = { recipe ->
+      Problem("capacity_exhausted", "no memory").takeIf {
+        isRefused(recipe) && left.getAndDecrement() > 0
+      }
+    }
+  }
+
+  @Test
+  fun `the room that it had is waited for, and no server stops for it`() {
+    beginHeld()
+    val before = host.live!!
+    refuse(times = 2) { before.isUp && !isLayerZero(it) }
+    val events = eventsOf { write("dev/lib.yml", "lib: 2 of them") }
+    assertEquals(2, events.count { it == "build failed" }, events.toString())
+    assertTrue(events.indexOf("built snp_2") in 0 until events.indexOf("kill"), "$events")
+    assertNotSaid("There is no room")
+  }
+
+  @Test
+  fun `a server that has to start again ends it first`() {
+    beginHeld()
+    round(WAITING) { host.live!!.end() }
+    val events = eventsOf { save(1, "added") }
+    assertEquals(listOf("spawn snp_1"), madeOf(events))
+    awaiting("end of the first") { "build cancelled" in host.events }
+    awaitWarmUp(2)
+  }
+
+  @Test
+  fun `a swap that finds no room beside it goes on with a new server`() {
+    beginHeld()
+    serverWith("world/region/r.0.0.mca", "a house")
+    host.resetProblem = Problem("capacity_exhausted", "no memory")
+    val events = eventsOf { save(1, "added") }
+    assertEquals(listOf("spawn snp_1"), madeOf(events))
+    assertEquals("a house", serverHas()["world/region/r.0.0.mca"])
+    awaiting("end of the first") { "build cancelled" in host.events }
+    assertEquals(1, host.servers.count { it.isUp })
+  }
+
   @Test
   fun `the end of the session ends it, and leaves nothing`() {
     val session = beginHeld()
@@ -228,6 +313,7 @@ internal class SmartColdStartTest : SessionTestBase() {
   fun `what goes wrong with it is nobody's concern, and not tried again`() {
     for (code in listOf("capacity_exhausted", "in_use", "boot_failed")) {
       host.recipes.clear()
+      host.events.clear()
       host.buildProblem = { recipe -> Problem(code, "not now").takeIf { isLayerZero(recipe) } }
       val session = round(WATCHING, ::beginCold)
       awaiting("failure") { host.events.contains("build failed") && warmers().isEmpty() }

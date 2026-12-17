@@ -1,6 +1,7 @@
 package dev.propelmc.cli.session
 
 import dev.propelmc.cli.propel.CreateSnapshotRequest
+import dev.propelmc.cli.propel.PropelApiException
 import dev.propelmc.cli.propel.PropelUnreachableException
 import dev.propelmc.cli.server.SnapshotOrder
 import java.io.ByteArrayOutputStream
@@ -10,6 +11,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -18,11 +20,12 @@ class BackgroundLayerWarmerTest {
   private val started = CopyOnWriteArrayList<SnapshotOrder>()
   private val threads = CopyOnWriteArrayList<Thread>()
 
-  private fun warmer(work: () -> Unit = {}) = BackgroundLayerWarmer {
-    threads += Thread.currentThread()
-    started += it
-    work()
-  }
+  private fun warmer(roomMs: Long = 0, work: () -> Unit = {}) =
+      BackgroundLayerWarmer(roomMs) {
+        threads += Thread.currentThread()
+        started += it
+        work()
+      }
 
   private fun order(recipe: String) = SnapshotOrder(CreateSnapshotRequest(recipe), emptyList())
 
@@ -39,15 +42,24 @@ class BackgroundLayerWarmerTest {
   @Test
   fun `what is there is not made again, and something else is`() {
     val warmer = warmer()
-    for (recipe in listOf("a", "a", "b", "a")) {
-      warmer.begin(order(recipe))
-      awaitStart()
-      awaitEnd()
-      Thread.sleep(5)
+    val (a, b) = order("a") to order("b")
+    for ((order, count) in listOf(a to 1, a to 1, b to 2, b to 2)) {
+      warmer.begin(order)
+      awaitStart(count)
       awaitEnd()
     }
-    assertEquals(2, started.size)
+    assertEquals(listOf(a, b), started)
     assertTrue(threads.all { it.isDaemon && it.name == BackgroundLayerWarmer.THREAD })
+  }
+
+  @Test
+  fun `what somebody has found gone since is made again`() {
+    val warmer = warmer()
+    for (count in 1..2) {
+      warmer.begin(order("a")) // Another order, though for the same.
+      awaitStart(count)
+      awaitEnd()
+    }
   }
 
   @Test
@@ -111,12 +123,74 @@ class BackgroundLayerWarmerTest {
         // The answer was there before that.
       }
     }
-    warmer.begin(order("a"))
+    val order = order("a")
+    warmer.begin(order)
     awaitStart()
     warmer.cancel()
-    warmer.begin(order("a"))
+    warmer.begin(order)
     Thread.sleep(20)
     assertEquals(1, started.size)
+  }
+
+  // ── The room that it had ────────────────────────────────────────────
+
+  private fun full() = PropelApiException(503, PropelApiException.CAPACITY_EXHAUSTED, "no memory")
+
+  private fun cancelled(roomMs: Long) =
+      warmer(roomMs) { CountDownLatch(1).await() }
+          .apply {
+            begin(order("a"))
+            awaitStart()
+            cancel()
+          }
+
+  @Test
+  fun `the room of one that was cancelled is asked for until it is back`() {
+    val due = mutableListOf<Boolean>()
+    val answer =
+        cancelled(PATIENCE_MS).onceThereIsRoom {
+          due += it
+          if (due.size < 3) throw full()
+          "a server"
+        }
+    assertEquals("a server", answer)
+    assertEquals(listOf(true, true, true), due)
+  }
+
+  @Test
+  fun `but not for ever, and not where there was none`() {
+    val warmer = cancelled(roomMs = 1)
+    val due = mutableListOf<Boolean>()
+    assertThrows(PropelApiException::class.java) {
+      warmer.onceThereIsRoom {
+        due += it
+        throw full()
+      }
+    }
+    assertEquals(false, due.last())
+    due.clear()
+    assertThrows(PropelApiException::class.java) {
+      warmer(PATIENCE_MS)
+          .apply { cancel() }
+          .onceThereIsRoom {
+            due += it
+            throw full()
+          }
+    }
+    assertEquals(listOf(false), due)
+  }
+
+  @Test
+  fun `anything else that goes wrong is told at once`() {
+    val warmer = cancelled(PATIENCE_MS)
+    var calls = 0
+    assertThrows(PropelApiException::class.java) {
+      warmer.onceThereIsRoom {
+        calls++
+        throw PropelApiException(409, "boot_failed", "it did not start")
+      }
+    }
+    assertEquals(1, calls)
   }
 
   @Test

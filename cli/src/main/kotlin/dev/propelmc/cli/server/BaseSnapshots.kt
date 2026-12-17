@@ -21,7 +21,7 @@ internal enum class LayerPolicy {
 
   /**
    * Yes, but a project with a layer 1 of its own has to find layer 0 made. To build the server as a
-   * whole takes one start, and to make both layers takes two.
+   * whole takes one server and one snapshot of it, and to make both layers takes two of each.
    */
   ON_WARM,
 
@@ -71,29 +71,47 @@ internal class BaseSnapshots(
       onProgress: (BuildProgress) -> Unit = {},
   ): Prepared {
     val server = servers.get(client, recipe, metadata, selection, onProgress)
-    var toWarm: SnapshotOrder? = null
-    val reason =
+    val attempt =
         when (val layering = layering(server)) {
-          is Layering.Refused -> layering.reason
-          is Layering.Layers -> {
-            val work = inLayers.Work(layering, server.lock)
-            problemOf(work)
-                ?: try {
-                  inLayers.prepare(client, work, builder, onProgress)?.let {
-                    return it
-                  }
-                  toWarm = work.order
-                  FIRST_TIME
-                } catch (e: LayerException) {
-                  remember(work, e)
-                } catch (e: PropelApiException) {
-                  if (!e.isCapacityExhausted || builder.isBeside) throw e
-                  "there is no room for a server to prepare it in"
-                }
-          }
+          is Layering.Refused -> Attempt.Failed(layering.reason)
+          is Layering.Layers ->
+              attempt(client, inLayers.Work(layering, server.lock), builder, onProgress)
         }
-    val whole = asWhole.prepare(client, server, onProgress)
-    return Prepared(whole.copy(notLayered = reason?.takeIf(told::add), toWarm = toWarm))
+    return when (attempt) {
+      is Attempt.Made -> attempt.prepared
+      is Attempt.Failed -> {
+        val whole = asWhole.prepare(client, server, onProgress)
+        val reason = attempt.reason?.takeIf(told::add)
+        Prepared(whole.copy(notLayered = reason, toWarm = attempt.toWarm))
+      }
+    }
+  }
+
+  private sealed interface Attempt {
+    class Made(val prepared: Prepared) : Attempt
+
+    /** Both as [BaseSnapshot] has them, but for a [reason] that is no news. */
+    class Failed(val reason: String?, val toWarm: SnapshotOrder? = null) : Attempt
+  }
+
+  private fun attempt(
+      client: PropelClient,
+      work: LayeredSnapshotPreparer.Work,
+      builder: Builder,
+      onProgress: (BuildProgress) -> Unit,
+  ): Attempt {
+    problemOf(work)?.let {
+      return Attempt.Failed(it)
+    }
+    return try {
+      inLayers.prepare(client, work, builder, onProgress)?.let(Attempt::Made)
+          ?: Attempt.Failed(FIRST_TIME, toWarm = work.order)
+    } catch (e: LayerException) {
+      Attempt.Failed(remember(work, e))
+    } catch (e: PropelApiException) {
+      if (!e.isCapacityExhausted || builder.isBeside) throw e
+      Attempt.Failed("there is no room for a server to prepare it in")
+    }
   }
 
   /** Why the layers of [work] would come to nothing, as far as anybody has tried. */
@@ -122,16 +140,17 @@ internal class BaseSnapshots(
       selection: ModeSelection,
   ): RememberedSnapshot? {
     val server = servers.remembered(recipe, metadata, selection) ?: return null
-    val layers = layering(server) as? Layering.Layers ?: return asWhole.remembered(server)
-    val work = inLayers.Work(layers, server.lock)
-    if (problemOf(work) != null) return asWhole.remembered(server)
-    return inLayers.remembered(work)
-        // The session before may have ended sooner than its warm-up.
-        ?: asWhole
-            .remembered(server)
-            ?.takeIf { policy == LayerPolicy.ON_WARM }
-            ?.copy(toWarm = work.order)
+    val work =
+        (layering(server) as? Layering.Layers)
+            ?.let { inLayers.Work(it, server.lock) }
+            ?.takeIf { problemOf(it) == null } ?: return asWhole.remembered(server)
+    return inLayers.remembered(work) ?: rememberedUntilWarm(server, work)
   }
+
+  /** What a session began with that ended sooner than its warm-up. */
+  private fun rememberedUntilWarm(server: ProjectServer, work: LayeredSnapshotPreparer.Work) =
+      if (policy != LayerPolicy.ON_WARM) null
+      else asWhole.remembered(server)?.copy(toWarm = work.order)
 
   /** Has the layer 0 of [BaseSnapshot.toWarm] made. Any thread may call it. */
   fun warm(client: PropelClient, order: SnapshotOrder): WarmResult = layerZero.warm(client, order)

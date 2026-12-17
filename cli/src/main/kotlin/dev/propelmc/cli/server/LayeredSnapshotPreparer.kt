@@ -171,7 +171,7 @@ internal class LayeredSnapshotPreparer(
     } catch (e: PropelApiException) {
       // Only layer 0 itself is none of the project's plugins' fault.
       if (!e.isSnapshotUnusable) throw refusal(e)
-      lookup.markUnusable(known.id)
+      layerZero.markUnusable(work.order, known)
       if (makesBoth) addToNew(client, work, builder, onProgress) else null
     }
   }

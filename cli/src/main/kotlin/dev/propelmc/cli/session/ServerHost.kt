@@ -101,7 +101,7 @@ internal class ServerHost(
    * Makes the layer 0 of [BaseSnapshot.toWarm] while a server runs. Whatever the session itself
    * wants of Propel comes first, so a [snapshot] and a [spawn] end it.
    */
-  val warmer = BackgroundLayerWarmer { snapshots.warm(client, it) }
+  val warmer = BackgroundLayerWarmer(limits.capacityMs) { snapshots.warm(client, it) }
 
   /** The last snapshot, if the next session may start from it. */
   private var worthKeeping: String? = null
@@ -240,9 +240,11 @@ internal class ServerHost(
             limits.connectMs,
             installMs = limits.deployMs,
         )
-    val prepared = reconnecting {
-      val recipe = plan.serverRecipe()
-      snapshots.prepare(it, recipe, plan.metadata, plan.selection, builder, onProgress)
+    val recipe = plan.serverRecipe()
+    val prepared = warmer.onceThereIsRoom {
+      reconnecting {
+        snapshots.prepare(it, recipe, plan.metadata, plan.selection, builder, onProgress)
+      }
     }
     successor = prepared.successor
     val base = prepared.base
@@ -271,7 +273,9 @@ internal class ServerHost(
             val id = base.snapshot.id
             worthKeeping = id.takeUnless { plan.isSnapshotOwn }
             dispose(except = id)
-            val instance = spawn(it, base, plan, limits.capacityMs)
+            val instance = warmer.onceThereIsRoom { isDue ->
+              spawn(it, base, plan, capacityMs = if (isDue) 0 else limits.capacityMs)
+            }
             try {
               // The plugin was already there when the snapshot was taken, so it has said something.
               attach(instance, plan.hasCompanion, logFrom = if (plan.isNative) 0 else null)

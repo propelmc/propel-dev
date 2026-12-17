@@ -8,6 +8,7 @@ import dev.propelmc.cli.gradle.ProjectMetadata
 import dev.propelmc.cli.propel.PropelClient
 import dev.propelmc.cli.server.DevCache
 import dev.propelmc.cli.server.EmbeddedJars
+import dev.propelmc.cli.session.BackgroundLayerWarmer
 import dev.propelmc.cli.session.PropelDevSession
 import dev.propelmc.cli.session.SessionLimits
 import dev.propelmc.cli.session.SessionServices
@@ -67,9 +68,8 @@ internal abstract class SessionTestBase {
           watchMs = 50,
       )
 
-  /** The agent is only sent, and nobody runs it. */
   protected open val embedded: EmbeddedJars
-    get() = EmbeddedJars(EmbeddedJars.load().companion, ByteArray(1))
+    get() = testJars
 
   protected open val tuning = SnapshotTuning(vcpus = 2)
 
@@ -244,6 +244,9 @@ internal abstract class SessionTestBase {
       Thread.sleep(5)
     }
   }
+
+  protected fun warmers() =
+      Thread.getAllStackTraces().keys.filter { it.name == BackgroundLayerWarmer.THREAD }
 
   protected fun assertSaid(text: String) =
       assertTrue(screen.writes.any { text in it }, "\"$text\" is not in:\n${screen.raw}")

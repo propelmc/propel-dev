@@ -300,7 +300,10 @@ internal class ReloadLoop(
         } catch (e: IOException) {
           e.rethrowInterrupt()
           host.kill(current)
-          if (e !is PropelApiException || !e.isSnapshotUnusable) throw e
+          if (e !is PropelApiException) throw e
+          // A warm-up may have the room, which makes way for a new server only.
+          if (e.isCapacityExhausted) return startFrom(made, isReused = true, delivery)
+          if (!e.isSnapshotUnusable) throw e
           // Or it was the server that was gone, which says nothing about its snapshot.
           if (!e.isNotFound) host.forget(made)
           return replace(null, delivery)

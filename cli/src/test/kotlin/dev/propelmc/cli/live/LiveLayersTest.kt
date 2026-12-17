@@ -16,7 +16,6 @@ import dev.propelmc.cli.server.DevCache
 import dev.propelmc.cli.server.EmbeddedJars
 import dev.propelmc.cli.server.LayerPolicy
 import dev.propelmc.cli.server.LayerZeroWarmer
-import dev.propelmc.cli.session.BackgroundLayerWarmer
 import dev.propelmc.cli.session.SessionLimits
 import dev.propelmc.cli.testing.SessionTestBase
 import dev.propelmc.cli.testing.freePort
@@ -119,10 +118,13 @@ internal class LiveLayersTest : SessionTestBase() {
     awaiting("end of \"$step\"") {
       said().any { it.startsWith("total ") || it.startsWith(WAITING) }
     }
-    println("%-52s %7d ms".format(step, (System.nanoTime() - start) / 1_000_000))
+    report(step, start)
     said().filter { "✓" in it || "Built as" in it }.distinct().forEach { println("  $it") }
     return result
   }
+
+  private fun report(step: String, start: Long) =
+      println("%-52s %7d ms".format(step, (System.nanoTime() - start) / 1_000_000))
 
   /** The lines of the last step, without their colors. */
   private fun said(): List<String> =
@@ -155,7 +157,7 @@ internal class LiveLayersTest : SessionTestBase() {
     val protocol = login.protocol()
     val start = System.nanoTime()
     assertSame(MinecraftLogin.Answer.Accepted, login.login("Player", protocol))
-    println("%-52s %7d ms".format("a player joins", (System.nanoTime() - start) / 1_000_000))
+    report("a player joins", start)
   }
 
   @Test
@@ -235,7 +237,7 @@ internal class LiveLayersTest : SessionTestBase() {
       assertHeard("${LivePlugin.FOUND}GOLD_BLOCK")
       val start = System.nanoTime()
       awaiting("layer 0") { warmers().isEmpty() }
-      println("%-52s %7d ms".format("the rest of layer 0", (System.nanoTime() - start) / 1_000_000))
+      report("the rest of layer 0", start)
       assertUnheard("Built as a whole")
       PropelConnection().open(::println).use {
         assertTrue(warmer.warm(it, warmer.order(readRecipe(), lock = null)).alreadyWarm)
@@ -270,9 +272,6 @@ internal class LiveLayersTest : SessionTestBase() {
   private val warmer by lazy {
     LayerZeroWarmer(project.toPath(), embedded, DevCache(cacheDir), tuning)
   }
-
-  private fun warmers() =
-      Thread.getAllStackTraces().keys.filter { it.name == BackgroundLayerWarmer.THREAD }
 
   private fun readRecipe() = checkNotNull(PropelTomlReader.readProject(project))
 
@@ -317,8 +316,7 @@ internal class LiveLayersTest : SessionTestBase() {
     fun bottom(propel: PropelClient): Snapshot {
       val cache = DevCache(cacheDir).withoutSnapshots()
       val snapshots = BaseSnapshots(project.toPath(), embedded, cache, tuning, LayerPolicy.ALWAYS)
-      val recipe = checkNotNull(PropelTomlReader.readProject(project))
-      val prepared = snapshots.prepare(propel, recipe, metadata, dynamic, builder)
+      val prepared = snapshots.prepare(propel, readRecipe(), metadata, dynamic, builder)
       assertTrue(prepared.base.isLayered, prepared.base.notLayered)
       return prepared.base.snapshot
     }
