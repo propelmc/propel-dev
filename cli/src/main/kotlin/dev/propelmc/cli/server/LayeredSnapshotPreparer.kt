@@ -82,23 +82,17 @@ internal class SnapshotLookup {
  */
 internal class LayeredSnapshotPreparer(
     private val projectDir: Path,
-    private val embedded: EmbeddedJars,
-    private val cache: DevCache,
+    private val layerZero: LayerZero,
     private val lookup: SnapshotLookup,
+    /** Whether to have layer 0 made as well for a project that takes a layer 1 on it. */
+    private val makesBoth: Boolean,
 ) {
   /**
    * What [layers] come to: the [order] for layer 0, and what goes into layer 1. Throws a
    * [LocalInputException] when a file that the recipe names cannot be used.
    */
   inner class Work(val layers: Layering.Layers, lock: String?) {
-    val order =
-        SnapshotOrder.of(
-            projectDir,
-            layers.server,
-            lock?.let(::lockOfServer),
-            embedded.companion,
-            embedded.agent,
-        )
+    val order = layerZero.order(layers.server, lock)
 
     private val inputs = LocalInputs(projectDir)
 
@@ -120,6 +114,9 @@ internal class LayeredSnapshotPreparer(
                 }
                 .toSortedMap()
 
+    /** Whether there is a layer 1. If not, layer 0 is the snapshot. */
+    val hasUpperLayer = content.isNotEmpty()
+
     /** Another one for whatever is another in either layer. */
     val digest = digestOf(listOf(order.digest, described()))
 
@@ -130,13 +127,12 @@ internal class LayeredSnapshotPreparer(
      * so that whoever finds it needs to know nothing else. [bare] is the id of layer 0.
      */
     fun nameOn(bare: String): String =
-        if (content.isEmpty()) bare
-        else PREFIX + digestOf(listOf(bare, described())).take(NAME_CHARS)
+        if (hasUpperLayer) PREFIX + digestOf(listOf(bare, described())).take(NAME_CHARS) else bare
   }
 
-  /** The snapshot that [prepare] is likely to come to, or null when layer 0 is not known. */
+  /** The snapshot that an earlier [prepare] may have made, or null when layer 0 is not known. */
   fun remembered(work: Work): RememberedSnapshot? =
-      cache.snapshotIds.find(work.order.digest)?.let {
+      layerZero.remembered(work.order)?.let {
         val name = work.nameOn(it)
         RememberedSnapshot(
             digestOf(listOf(work.digest, name)),
@@ -147,8 +143,12 @@ internal class LayeredSnapshotPreparer(
       }
 
   /**
-   * Throws a [LayerException] when layer 1 cannot be made. What is wrong with layer 0, with the
-   * connection to Propel or with the room there would be wrong with any other snapshot too.
+   * Makes the one that is not there as [remembered]. Throws a [LayerException] when layer 1 cannot
+   * be made. What is wrong with layer 0, with the connection to Propel or with the room there would
+   * be wrong with any other snapshot too.
+   *
+   * Null when neither layer is there, and it is not to [make both][makesBoth]: each takes a server
+   * of its own, and a snapshot of that.
    *
    * [onProgress] hears of each upload, of each step of a build, and then of the plugins and the
    * checkpoint.
@@ -158,39 +158,40 @@ internal class LayeredSnapshotPreparer(
       work: Work,
       builder: Builder,
       onProgress: (BuildProgress) -> Unit = {},
-  ): Prepared {
-    remembered(work)?.let { known ->
-      lookup.find(client, known.idOrName)?.let {
-        return Prepared(known.asBase(it))
-      }
+  ): Prepared? {
+    if (!work.hasUpperLayer) {
+      return Prepared(work.base(layerZero.build(client, work.order, onProgress)))
     }
-    if (work.content.isEmpty()) return Prepared(work.base(build(client, work, onProgress)))
-    val known = cache.snapshotIds.find(work.order.digest)?.let { lookup.find(client, it) }
-    val bare = known ?: build(client, work, onProgress)
-    if (known == null) {
-      // Another session may have had layer 0 built before, and made this one's layer 1 on it.
-      lookup.find(client, work.nameOn(bare.id))?.let {
-        return Prepared(work.base(it.copy(cached = true)).copy(isRemembered = true))
-      }
+    val known = layerZero.find(client, work.order)
+    if (known == null) return if (makesBoth) addToNew(client, work, builder, onProgress) else null
+    return try {
+      add(client, work, known, builder, onProgress)
+    } catch (e: PropelApiException) {
+      // Only layer 0 itself is none of the project's plugins' fault.
+      if (!e.isSnapshotUnusable) throw refusal(e)
+      layerZero.markUnusable(work.order, known)
+      if (makesBoth) addToNew(client, work, builder, onProgress) else null
+    }
+  }
+
+  /** Has layer 0 made, and layer 1 on it. */
+  private fun addToNew(
+      client: PropelClient,
+      work: Work,
+      builder: Builder,
+      onProgress: (BuildProgress) -> Unit,
+  ): Prepared {
+    val bare = layerZero.build(client, work.order, onProgress)
+    // Another session may have had layer 0 built before, and made this one's layer 1 on it.
+    lookup.find(client, work.nameOn(bare.id))?.let {
+      return Prepared(work.base(it.copy(cached = true)).copy(isRemembered = true))
     }
     return try {
       add(client, work, bare, builder, onProgress)
     } catch (e: PropelApiException) {
-      // Only layer 0 itself is none of the project's plugins' fault.
-      if (known == null || !e.isSnapshotUnusable) throw refusal(e)
-      lookup.markUnusable(known.id)
-      try {
-        add(client, work, build(client, work, onProgress), builder, onProgress)
-      } catch (again: PropelApiException) {
-        throw refusal(again)
-      }
+      throw refusal(e)
     }
   }
-
-  private fun build(client: PropelClient, work: Work, onProgress: (BuildProgress) -> Unit) =
-      work.order.build(client, onProgress).also {
-        cache.snapshotIds.remember(work.order.digest, it.id)
-      }
 
   private fun Work.base(snapshot: Snapshot) =
       BaseSnapshot(

@@ -67,9 +67,7 @@ internal class ServerHost(
     private val relay: PortRelay?,
     private val connect: () -> PropelClient,
 ) : AutoCloseable {
-  private val names =
-      "dev-${Blob.of(projectDir.canonicalPath.toByteArray()).sha256.take(HASH_CHARS)}"
-          .let { listOf(it, "$it-next") }
+  private val names = nameOf(projectDir).let { listOf(it, "$it-next") }
 
   /** The one of the [names] that the session's server has, or that the next one gets. */
   @Volatile private var name = names.first()
@@ -97,6 +95,12 @@ internal class ServerHost(
    */
   @Volatile private var successor: Instance? = null
 
+  /**
+   * Makes the layer 0 of [BaseSnapshot.toWarm] while a server runs. Whatever the session itself
+   * wants of Propel comes first, so a [snapshot] and a [spawn] end it.
+   */
+  val warmer = BackgroundLayerWarmer(limits.capacityMs) { snapshots.warm(client, it) }
+
   /** The last snapshot, if the next session may start from it. */
   private var worthKeeping: String? = null
 
@@ -121,10 +125,10 @@ internal class ServerHost(
   }
 
   /** Only reads: for a guess, Propel is never to build anything or to ask anybody else. */
-  private fun look(client: PropelClient, plan: Plan): EarlyStart.Found? {
-    val known = remembered(plan) ?: return null
-    return snapshots.look(client, known)?.let { EarlyStart.Found(known.digest, known.asBase(it)) }
-  }
+  private fun look(client: PropelClient, plan: Plan): EarlyStart.Found? =
+      remembered(plan).firstNotNullOfOrNull { known ->
+        snapshots.look(client, known)?.let { EarlyStart.Found(known.digest, it) }
+      }
 
   private fun remembered(plan: Plan) =
       snapshots.remembered(plan.serverRecipe(), plan.metadata, plan.selection)
@@ -137,8 +141,8 @@ internal class ServerHost(
   private fun snapshotOfEarly(plan: Plan): BaseSnapshot? {
     val found = early?.found() ?: return null
     return remembered(plan)
-        ?.takeIf { it.digest == found.digest && it.devWorld == found.base.devWorld }
-        ?.asBase(found.base.snapshot)
+        .find { it.digest == found.digest && it.devWorld == found.base.devWorld }
+        ?.let { found.base.copy(toInstall = it.waiting.orEmpty()) }
   }
 
   /** Makes the early server the session's, if there is one and it is of any use. */
@@ -224,6 +228,7 @@ internal class ServerHost(
       return it
     }
     discardUnused()
+    warmer.cancel()
     val builder =
         Builder(
             spareName,
@@ -233,9 +238,11 @@ internal class ServerHost(
             limits.connectMs,
             installMs = limits.deployMs,
         )
-    val prepared = reconnecting {
-      val recipe = plan.serverRecipe()
-      snapshots.prepare(it, recipe, plan.metadata, plan.selection, builder, onProgress)
+    val recipe = plan.serverRecipe()
+    val prepared = warmer.onceThereIsRoom {
+      reconnecting {
+        snapshots.prepare(it, recipe, plan.metadata, plan.selection, builder, onProgress)
+      }
     }
     successor = prepared.successor
     val base = prepared.base
@@ -257,13 +264,16 @@ internal class ServerHost(
       adoptEarly()
           ?: adoptSuccessor(base)
           ?: reconnecting {
+            warmer.cancel()
             relay?.target = null
             // Their room goes to this one, and so does that of their snapshot.
             names.forEach(it::killInstance)
             val id = base.snapshot.id
             worthKeeping = id.takeUnless { plan.isSnapshotOwn }
             dispose(except = id)
-            val instance = spawn(it, base, plan, limits.capacityMs)
+            val instance = warmer.onceThereIsRoom { isDue ->
+              spawn(it, base, plan, capacityMs = if (isDue) 0 else limits.capacityMs)
+            }
             try {
               // The plugin was already there when the snapshot was taken, so it has said something.
               attach(instance, plan.hasCompanion, logFrom = if (plan.isNative) 0 else null)
@@ -474,9 +484,13 @@ internal class ServerHost(
     client.close()
   }
 
-  private companion object {
-    const val HASH_CHARS = 12
-    const val LOOKS = 3
-    const val LOOK_PAUSE_MS = 200L
+  companion object {
+    private const val HASH_CHARS = 12
+    private const val LOOKS = 3
+    private const val LOOK_PAUSE_MS = 200L
+
+    /** What the first server of a session in [projectDir] goes by. */
+    fun nameOf(projectDir: File): String =
+        "dev-${Blob.of(projectDir.canonicalPath.toByteArray()).sha256.take(HASH_CHARS)}"
   }
 }

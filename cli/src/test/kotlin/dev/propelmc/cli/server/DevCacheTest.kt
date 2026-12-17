@@ -9,6 +9,8 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.FileTime
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -19,6 +21,35 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
 class DevCacheTest {
+
+  // ── What several threads of a session remember ──────────────────────
+
+  @Test
+  fun `nobody puts back what another thread has remembered`() {
+    val start = CountDownLatch(1)
+    val writers =
+        (1..WRITERS).map {
+          thread {
+            start.await()
+            cache.snapshotIds.remember("d$it", "snp_$it")
+          }
+        }
+    start.countDown()
+    writers.forEach { it.join() }
+    val found = (1..WRITERS).map { DevCache(directory).snapshotIds.find("d$it") }
+    assertEquals((1..WRITERS).map { "snp_$it" }, found)
+  }
+
+  @Test
+  fun `a snapshot that is gone is forgotten, but not the one that came after it`() {
+    cache.snapshotIds.remember("a", "snp_1")
+    cache.snapshotIds.remember("b", "snp_2")
+    cache.snapshotIds.forget("a", "snp_1")
+    cache.snapshotIds.forget("b", "snp_1")
+    cache.snapshotIds.forget("c", "snp_1")
+    assertNull(DevCache(directory).snapshotIds.find("a"))
+    assertEquals("snp_2", DevCache(directory).snapshotIds.find("b"))
+  }
 
   @TempDir lateinit var home: Path
   private val directory by lazy { home.resolve("dev-cache") }
@@ -193,5 +224,9 @@ class DevCacheTest {
       Files.writeString(directory.resolve("plugins.json"), "{\"a\": \"$entry\"}")
       assertNull(cache.resolvedPlugins.find("a"), entry)
     }
+  }
+
+  private companion object {
+    const val WRITERS = 20
   }
 }

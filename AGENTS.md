@@ -51,13 +51,16 @@ logic in `buildSrc/`.
     `docs/api-v1.md`, `client.rs` and `ctx.rs`.**
   - `session/`: the dev loop. `PropelDevSession` collects what happens (saves, keys, a server that
     is gone) and has `ReloadLoop` deal with it, round by round, on one thread. Each round compiles
-    once. `EarlyStart` is the first round's server, started while Gradle still compiles. `Planner`
-    works out the mode and the server a build needs, `ServerHost` is Propel's side (one server at a
-    time, by a name that only this project uses), `StateKeeper` fetches the state from the old
-    server and makes it ready for the next, `Deployer` brings state and plugin into that one.
+    once. `EarlyStart` is the first round's server, started while Gradle still compiles.
+    `BackgroundLayerWarmer` has layer 0 made for a session that began without it. `Planner` works
+    out the mode and the server a build needs, `ServerHost` is Propel's side (one server at a time,
+    by a name that only this project uses), `StateKeeper` fetches the state from the old server and
+    makes it ready for the next, `Deployer` brings state and plugin into that one.
     `PortRelay` is `--port`, for which Propel has no field.
   - `server/`: `BaseSnapshots` comes to the snapshot every server of a session starts from:
     `LayeredSnapshotPreparer` makes it in layers, `BaseSnapshotPreparer` as a whole.
+    `LayerZero` is the one place that asks for layer 0, looks for it and remembers it, and
+    `LayerZeroWarmer` does so for a recipe whose plugin nobody has built.
     `CompanionJarRewriter` gives the companion the plugin's `depend`s. `RemoteJars` has Propel find
     and hand over the jars that a recipe names by where they are published. `DevCache` keeps them,
     and what is worth knowing again in the next session, in `~/.propel/dev-cache`.
@@ -129,12 +132,49 @@ without the former, unless it has a `bootstrapper` or a `loader` (`BOOT_ONLY`, i
 What fails at runtime (a plugin that does not enable late, a Propel without checkpoints) throws a
 `LayerException`. In either case the server is **built as a whole**, the user is told why, and the session
 does not try the same layer 1 again. Nor does the next one if the plugins are to blame
-(`LayerProblemCache`), unless `PROPEL_DEV_REFRESH_BASE=1` asks for it.
+(`LayerProblemCache`), unless `PROPEL_DEV_REFRESH_BASE=1` asks for it. If they are not, the next one is
+free to try, but has what was built instead to start from, as below.
 
 Layer 1 is made beside the running server, under the second of a project's two names
 (`ServerHost.names`), and takes its place from there. Without room for both, the old one stops first.
 Its first token is in the snapshot's memory, so it is good for that one server: the successor gets
 the session's with its metadata.
+
+**When neither layer is there** and the project has a layer 1 (`LayerPolicy.ON_WARM`), the server is built
+as a whole, which takes one server and one snapshot of it, and not two of each. `BaseSnapshot.toWarm` then has the layer 0 that
+was missing, and `BackgroundLayerWarmer` has it made in the quiet between two rounds, once a server runs
+whose deploy succeeded.
+
+A server that was built as a whole serves until something in it changes, and only then is layer 1 made.
+`BaseSnapshots.known` has the order in which `prepare` and the early server look for a snapshot, and both
+go by it:
+
+1. layer 1, if it is there;
+2. the server that was built as a whole, if it is still there and nothing in it has changed. Then
+   `toWarm` is set only if layer 0 is not there, as after a session that ended before it was made;
+3. neither: layer 1 is made on layer 0, or the server built as a whole without one. What leads here is
+   that there was no whole, as on a layer 0 that somebody else had made, that it expired, or that
+   something in it has changed: the recipe or `propel.lock`, a plugin or file, also of those that wait, or
+   of the project's own plugin the packages and the plugins it builds on.
+
+`LayerPolicy.ALWAYS` leaves the second out. So does a project without a layer 1, whose snapshot is layer 0.
+
+Layer 0 is in nobody's way while it is made:
+
+- It never prints, and what goes wrong with it is dropped and not tried again in the session.
+- Before the session asks for a snapshot or a new server, and as it ends, it is interrupted and waited
+  for. That ends its connection, and with it Propel's build. Only what was broken off so is tried again,
+  once it is quiet. Patches and resets go on beside it.
+- Propel takes a moment to have the room of a broken-off build back, and tells nobody who waits for it.
+  So what comes next is asked for again until there is room (`onceThereIsRoom`), before an old server
+  would have to stop for it. A reset that finds no room beside it goes on as a new server.
+- It makes layer 0 alone. Layer 1 takes a server, and only the session starts those.
+
+`propel dev warm`, and `--warm` of `create` and `dev init` (all three `WarmUp`), make the same layer 0
+ahead of time. `RecipeSynthesizer.layerZero` needs nothing but the recipe for it, so it is the very one
+that a session asks for later. Whether the plugins have something against layers is not known by then:
+`LayerPlanner.problemOf` says only what the recipe tells by itself. Without a `propel.toml`, all go by
+`StarterRecipe.versionOf`.
 
 ### The plugins it builds on
 
@@ -192,11 +232,14 @@ When a session begins, `build/propel/metadata.json` still has what the last buil
 same again, its server can start while Gradle compiles. Never natively, where the server takes the new
 jar. `Planner.foresee` makes the plan for it,
 `BaseSnapshots.remembered` works out the request for its snapshot without Propel, and `SnapshotIdCache`
-knows the id that Propel gave it, or that of the layer 0 which the name of layer 1 builds on. Once
+knows the id that Propel gave it, or that of the layer 0 which the name of layer 1 builds on. There may
+be two, layer 1 and the server built as a whole, and it starts from the first that Propel still has. Once
 Gradle is done, the round takes the server over if the plan and every file in the snapshot are still the
 same, and ends it otherwise. What each server is sent after its start may have changed meanwhile.
+After a cold start it is a server from the one built as a whole, whether layer 0 was made or not, and
+from layer 1 once there is one.
 
-It is a guess, so Propel is only asked whether it still has that one snapshot. Nothing is built,
+It is a guess, so Propel is only asked which of these snapshots and of their layer 0 it still has. Nothing is built,
 resolved or looked up for it, and nobody hears of one that came to nothing. Whoever takes a shortcut
 here has to keep that: a newer Paper, for one, goes unnoticed until the snapshot expires.
 
@@ -205,8 +248,9 @@ here has to keep that: a newer Paper, for one, goes unnoticed until the snapshot
 | Variable | |
 |---|---|
 | `PROPEL_DEV_PARALLEL_START=0` | no early server |
-| `PROPEL_DEV_LAYERED=0` | the snapshot is built as a whole, as with `--no-layered` |
-| `PROPEL_DEV_REFRESH_BASE=1` | the first time that a session needs a snapshot, Propel is asked to build it, and so looks for a newer Paper |
+| `PROPEL_DEV_LAYERED=0` | the snapshot is built as a whole, as with `--no-layered`, and there is nothing to warm |
+| `PROPEL_DEV_SMART_COLD=0` | both layers are made at once when neither is there, not the server as a whole first, and one that was built so is not used. So it is with `PROPEL_DEV_REFRESH_BASE=1` |
+| `PROPEL_DEV_REFRESH_BASE=1` | the first time that a session needs a snapshot, Propel is asked to build it, and so looks for a newer Paper. So it is with `propel dev warm` and `--warm` |
 | `PROPEL_DEV_MEMORY_MIB=N` | the server's memory in dynamic mode, where the recipe has neither `vm.memory_mib` nor `java.heap` (1536) |
 | `PROPEL_DEV_WARMUP_WORLD=1` | load a world before the snapshot |
 
@@ -216,7 +260,10 @@ here has to keep that: a newer Paper, for one, goes unnoticed until the snapshot
   returns a new recipe.
 - **What Propel would refuse, the reader refuses**, with every problem listed. No key is ignored
   and no default is made up: an absent field stays null.
-- **The EULA is never accepted on the user's behalf**, not even by pressing Enter.
+- **The EULA is never accepted on the user's behalf**, not even by pressing Enter. Nor is a server
+  warmed without it: `propel dev warm` takes `eula = true` in the recipe or `--eula` on that very
+  command line, and `--warm` also a yes at the command's own prompt. What `propel dev` remembers of a
+  project without a recipe (`EulaRecord`) is good for its sessions alone.
 - **A patch is applied only when both sides agree on what is running.** When in doubt, escalate
   with a named reason: a needless swap is cheap, stale code is not.
 - **One load per server**, of the plugin and of each that it builds on. There is no unload, and there
@@ -236,8 +283,8 @@ here has to keep that: a newer Paper, for one, goes unnoticed until the snapshot
 - **A session leaves nothing behind.** However it ends, its server is killed, by name when its id
   was never learned, and so is an early one that nobody took over, even while its start is under
   way, and one that layer 1 was made in. These go by either of the project's two names, and one that
-  does not go keeps no other one. Two sessions in one project are refused (`SessionLock`), and so is
-  `propel dev clean` beside one.
+  does not go keeps no other one. A layer 0 that is being made is broken off. Two sessions in one
+  project are refused (`SessionLock`), and so is `propel dev clean` beside one.
 - **Only Propel knows where plugins are published.** The CLI asks it which jars a recipe means and for
   their bytes, and contacts nobody else.
 - **The cache is never trusted.** `~/.propel/dev-cache` may be deleted, broken or out of date at any
@@ -306,7 +353,8 @@ written by hand are fine for edge cases only.
   what happened, in order, and `calls` every request. `published` are the plugins it can resolve,
   and `isOld` makes it a Propel that resolves none and takes no checkpoints. `room` is for how many
   servers it has memory. No unit test may start a session with the
-  default `SessionServices`: they reach the developer's own Propel, and the cache in their home.
+  default `SessionServices`, or warm with the default `WarmUp`: they reach the developer's own Propel,
+  and the cache in their home. `testWarmUp` has another one.
 - `PluginJarFixtures` writes plugin jars, down to classes that name an address.
 - `StateTransferLoopbackTest` runs the CLI's real client against the companion's real server. For it
   alone the companion's *tests* depend on `:cli`, and for `AgentAccessTest` on `:agent`.
@@ -316,7 +364,7 @@ written by hand are fine for edge cases only.
   unloads or remaps, so a change there also needs `:cli:liveTest`, on a Paper of each world layout
   (26.3 and 1.21.11). `LiveSessionTest` goes through the steps with a snapshot that is built as a whole,
   for which 26.3 starts the server once, and 1.21.11 twice. `LiveLayersTest` runs whole sessions in
-  layers, and one that has to do without them. What it does not implement skips a test instead of failing it.
+  layers, one that comes to them from a cold start, and one that has to do without them. What it does not implement skips a test instead of failing it.
 
 ## Conventions
 

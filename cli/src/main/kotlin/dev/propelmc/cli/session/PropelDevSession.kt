@@ -8,6 +8,7 @@ import dev.propelmc.cli.propel.PropelConnection
 import dev.propelmc.cli.server.BaseSnapshots
 import dev.propelmc.cli.server.DevCache
 import dev.propelmc.cli.server.EmbeddedJars
+import dev.propelmc.cli.server.LayerPolicy
 import dev.propelmc.cli.ui.InteractivePrompts
 import dev.propelmc.cli.ui.TerminalUI
 import dev.propelmc.cli.util.rethrowInterrupt
@@ -152,7 +153,7 @@ internal class PropelDevSession(
   private fun turn(loop: ReloadLoop) {
     val first = events.poll(services.limits.watchMs, TimeUnit.MILLISECONDS)
     if (first == null) {
-      if (!loop.isServerWell()) ui.phase { loop.reportCrash() }
+      if (loop.isServerWell()) loop.useQuietTime() else ui.phase { loop.reportCrash() }
       return
     }
     val batch = mutableListOf(first).also { events.drainTo(it) }
@@ -227,7 +228,7 @@ internal class PropelDevSession(
                 services.embedded,
                 if (options.refreshBase) services.cache.withoutSnapshots() else services.cache,
                 services.tuning,
-                options.layered,
+                layerPolicy(),
             ),
             relay,
             open,
@@ -242,6 +243,14 @@ internal class PropelDevSession(
       )
     }
   }
+
+  private fun layerPolicy(): LayerPolicy =
+      when {
+        !options.layered -> LayerPolicy.NEVER
+        // Who asks for new snapshots waits for them.
+        options.smartCold && !options.refreshBase -> LayerPolicy.ON_WARM
+        else -> LayerPolicy.ALWAYS
+      }
 
   private fun watchFiles() {
     val watcher =

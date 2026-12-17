@@ -130,6 +130,9 @@ internal class SnapshotIdCache(file: Path, private val trustsEarlier: Boolean = 
     learned += digest
     hints.remember(digest, snapshot)
   }
+
+  /** The [snapshot] is gone. Another one that somebody has remembered meanwhile stays. */
+  fun forget(digest: String, snapshot: String) = hints.forget(digest, snapshot)
 }
 
 /**
@@ -176,17 +179,28 @@ private class HintFile(private val file: Path) {
 
   fun all(): List<String> = read().values.filterNotNull()
 
+  /** One at a time, or the one would put back what the other has read before. */
+  @Synchronized
   fun remember(digest: String, hint: String) {
     val known = read()
     if (known[digest] == hint) return
     // The newest last, and the oldest goes first.
-    val entries = (known - digest).toList() + (digest to hint)
+    write((known - digest).toList() + (digest to hint))
+  }
+
+  @Synchronized
+  fun forget(digest: String, hint: String) {
+    val known = read()
+    if (known[digest] == hint) write((known - digest).toList())
+  }
+
+  private fun write(entries: List<Pair<String, String?>>) {
     try {
       replaceFile(file) {
         Files.writeString(it, Gson().toJson(entries.takeLast(MAX_HINTS).toMap()))
       }
     } catch (e: IOException) {
-      e.rethrowInterrupt() // Otherwise there is none next time.
+      e.rethrowInterrupt() // Otherwise it is as it was the next time.
     }
   }
 

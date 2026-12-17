@@ -1,7 +1,10 @@
 package dev.propelmc.cli.commands
 
 import dev.propelmc.cli.config.PropelTomlReader
+import dev.propelmc.cli.testing.FakePropelHost
 import dev.propelmc.cli.testing.RenderTestBase
+import dev.propelmc.cli.testing.isLayerZero
+import dev.propelmc.cli.testing.testWarmUp
 import dev.propelmc.cli.ui.EXIT_CANCELLED
 import dev.propelmc.cli.ui.RecordingTerminal
 import dev.propelmc.cli.ui.assertEmittedInOrder
@@ -32,12 +35,76 @@ class CreateCommandTest : RenderTestBase() {
       keys: String = "",
       isTty: Boolean = true,
       scaffolder: ProjectScaffolder = ProjectScaffolder(),
+      host: FakePropelHost? = null,
   ): Pair<CreateCommand, RecordingTerminal> {
     val (ui, terminal) = newUi(keys, isTty)
-    return CreateCommand(ui, newPrompts(terminal), scaffolder) to terminal
+    val warmUp = testWarmUp(ui, home.toPath().resolve("cache"), propel = host?.let { it::client })
+    return CreateCommand(ui, newPrompts(terminal), scaffolder, warmUp) to terminal
   }
 
   private fun recipe(project: String) = PropelTomlReader.readProject(file(project))!!
+
+  // ── With --warm ─────────────────────────────────────────────────────
+
+  @Test
+  fun `the base server can be made right away, and is the one that the project needs`() {
+    FakePropelHost().use { host ->
+      val (cmd, t) = newCommand(isTty = false, host = host)
+      assertEquals(0, cmd.exitCode("shop", "--eula", "--warm", "--paper", "26.3"))
+      t.assertEmittedInOrder("Shop is ready", "Base server ready", "propel")
+      t.assertViewClosed()
+      assertTrue(isLayerZero(host.recipes.single()))
+
+      val (again, told) = newCommand(isTty = false, host = host)
+      assertEquals(0, again.exitCode("other", "--eula", "--warm", "--paper", "26.3"))
+      told.assertEmittedInOrder("Base server already warm")
+      assertEquals(1, host.recipes.size)
+    }
+  }
+
+  @Test
+  fun `not without an accepted EULA, which the flag does not stand for`() {
+    FakePropelHost().use { host ->
+      val (cmd, t) = newCommand(host = host)
+      assertEquals(0, cmd.exitCode("shop", "--warm"))
+      t.assertEmittedInOrder(
+          "Shop is ready",
+          "not warmed: the Minecraft EULA is not accepted",
+          "eula = true, 'propel dev warm'",
+      )
+      assertEquals(false, recipe("shop").server.eula)
+      assertEquals(emptyList<String>(), host.calls)
+    }
+  }
+
+  @Test
+  fun `an EULA that was accepted at the prompt counts`() {
+    FakePropelHost().use { host ->
+      val (cmd, t) = newCommand(ENTER.repeat(5) + DOWN + ENTER, host = host)
+      val wasRaw = mutableListOf<Boolean>()
+      host.buildProblem = { _ -> null.also { wasRaw += t.isRaw } }
+      assertEquals(0, cmd.exitCode("--warm"))
+      t.assertEmittedInOrder("My Plugin is ready", "Base server ready")
+      assertEquals(1, t.rawModeEntries)
+      assertEquals(listOf(false), wasRaw, "Ctrl-C ends it")
+    }
+  }
+
+  @Test
+  fun `the project is there also when Propel is not`() {
+    val (cmd, t) = newCommand()
+    assertEquals(0, cmd.exitCode("shop", "--eula", "--warm"))
+    t.assertEmittedInOrder("Shop is ready", "not warmed: Propel is not set up", "propel doctor")
+    assertTrue(file("shop/propel.toml").isFile)
+  }
+
+  @Test
+  fun `nobody warms anything who was not asked to`() {
+    FakePropelHost().use { host ->
+      assertEquals(0, newCommand(host = host).first.exitCode("shop", "--eula"))
+      assertEquals(emptyList<String>(), host.calls)
+    }
+  }
 
   // ── With a directory: no questions ──────────────────────────────────
 

@@ -59,6 +59,7 @@ internal class PropelDev(
       info("dev", "Start the dev server and reload on every save")
       info("dev init", "Add Propel Dev to an existing project")
       info("dev clean", "Delete the dev world")
+      info("dev warm", "Prepare the base server ahead of the first start")
       info("create", "Create a new plugin project")
       blank()
       status("Run 'propel dev --help' for the options")

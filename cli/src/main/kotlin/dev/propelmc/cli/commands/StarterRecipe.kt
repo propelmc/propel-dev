@@ -1,9 +1,13 @@
 package dev.propelmc.cli.commands
 
+import dev.propelmc.cli.Versions
 import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.PropelTomlWriter
 import dev.propelmc.cli.config.ServerSource
 import dev.propelmc.cli.config.ServerSpec
+import dev.propelmc.cli.gradle.PaperVersionDetector
+import dev.propelmc.cli.gradle.ProjectMetadata
+import java.io.File
 
 /** The `propel.toml` that `create` and `dev init` write. */
 internal object StarterRecipe {
@@ -38,6 +42,15 @@ internal object StarterRecipe {
                       ),
               )
       )
+
+  /**
+   * The Minecraft version of a project without a `propel.toml`: the one that its build names, or
+   * else the api-version that its [last build][metadata] wrote. That comes second, as it is 1.21
+   * for 1.21.11. Null when neither says, which is when [Versions.PAPER_DEFAULT] has to do.
+   */
+  fun versionOf(projectDir: File, metadata: ProjectMetadata?): String? =
+      PaperVersionDetector.detect(projectDir)
+          ?: metadata?.paperApiVersion?.takeIf { it.firstOrNull()?.isDigit() == true }
 
   fun text(paperVersion: String, eula: Boolean): String =
       PropelTomlWriter.write(recipe(paperVersion, eula), HEADER)

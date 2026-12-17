@@ -10,11 +10,13 @@ import dev.propelmc.cli.testing.FakePropelDaemon.Companion.ndjson
 import dev.propelmc.cli.testing.FakePropelDaemon.Companion.raw
 import dev.propelmc.cli.testing.FakePropelDaemon.Reply
 import dev.propelmc.cli.testing.FakePropelDaemon.Request
+import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * A Propel that remembers: it builds snapshots, runs servers with a [FakeCompanion] in them and
@@ -64,8 +66,9 @@ internal class FakePropelHost : AutoCloseable {
   /** What the companions of the servers to come do. */
   @Volatile var behavior = FakeCompanion.Behavior()
 
-  /** Holds builds back until it is opened. */
+  /** Holds builds back until it is opened, those that [isHeld] says. */
   @Volatile var buildGate = CountDownLatch(0)
+  @Volatile var isHeld: (recipe: String) -> Boolean = { true }
 
   /** Holds back whether a snapshot is there. */
   @Volatile var lookGate = CountDownLatch(0)
@@ -214,12 +217,30 @@ internal class FakePropelHost : AutoCloseable {
     val recipe = request.get("recipe").asString
     recipes += recipe
     locks += request.get("lock")?.takeUnless { it.isJsonNull }?.asString.orEmpty()
-    buildGate.await()
+    val input = recipe + request.get("inputs")
+    return ndjson { write ->
+      if (isHeld(recipe)) awaitGate(write)
+      write(resultOf(recipe, input))
+    }
+  }
+
+  /** As Propel, which notices by what it writes that nobody listens any more, and then gives up. */
+  private fun awaitGate(write: (String) -> Unit) {
+    try {
+      while (!buildGate.await(KEEPALIVE_MS, TimeUnit.MILLISECONDS)) {
+        write("""{"event":"progress","phase":"boot"}""" + "\n")
+      }
+    } catch (e: IOException) {
+      events += "build cancelled"
+      throw e
+    }
+  }
+
+  private fun resultOf(recipe: String, input: String): String {
     buildProblem(recipe)?.let {
       events += "build failed"
-      return ndjson { write -> write("""{"event":"error",${it.json.drop(1)}""" + "\n") }
+      return """{"event":"error",${it.json.drop(1)}""" + "\n"
     }
-    val input = recipe + request.get("inputs")
     val cached = synchronized(snapshots) { input in snapshots.values }
     val id =
         synchronized(snapshots) {
@@ -227,10 +248,10 @@ internal class FakePropelHost : AutoCloseable {
               ?: "snp_${snapshots.size + 1}".also { snapshots[it] = input }
         }
     events += if (cached) "found $id" else "built $id"
-    return ndjson { write ->
-      write("""{"event":"progress","phase":"boot","msg":"booting"}""" + "\n")
-      write("""{"event":"result","snapshot":{"id":"$id","cached":$cached}}""" + "\n")
-    }
+    return """{"event":"progress","phase":"boot","msg":"booting"}""" +
+        "\n" +
+        """{"event":"result","snapshot":{"id":"$id","cached":$cached}}""" +
+        "\n"
   }
 
   /** A Modrinth plugin is asked for by a string, and any other by an object with its `url`. */
@@ -413,6 +434,7 @@ internal class FakePropelHost : AutoCloseable {
 
   private companion object {
     const val LOG_POLL_MS = 10L
+    const val KEEPALIVE_MS = 10L
     const val GAME = 25_565
     const val COMPANION = 7_173
     const val EXTRA = 8_123

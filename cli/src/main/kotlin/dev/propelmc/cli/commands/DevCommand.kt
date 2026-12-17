@@ -13,11 +13,10 @@ import com.github.ajalt.clikt.parameters.types.long
 import com.github.ajalt.clikt.parameters.types.restrictTo
 import dev.propelmc.cli.Versions
 import dev.propelmc.cli.config.PropelToml
-import dev.propelmc.cli.config.PropelTomlException
-import dev.propelmc.cli.config.PropelTomlReader
 import dev.propelmc.cli.config.RequestedMode
 import dev.propelmc.cli.gradle.GradleBridge
 import dev.propelmc.cli.gradle.PaperVersionDetector
+import dev.propelmc.cli.session.BackgroundLayerWarmer
 import dev.propelmc.cli.session.EarlyStart
 import dev.propelmc.cli.session.EulaRecord
 import dev.propelmc.cli.session.PropelDevSession
@@ -47,16 +46,24 @@ internal data class DevOptions(
     val layered: Boolean = true,
     /** Whether to ask Propel for the snapshots again, and so for the newest build of Paper. */
     val refreshBase: Boolean = false,
+    /**
+     * Whether the first server may be built as a whole when no layer is there, which is faster, and
+     * the one that projects share be made once it runs. The next sessions then start from the
+     * former for as long as nothing in it changes.
+     */
+    val smartCold: Boolean = true,
 )
 
 /**
- * `propel dev`: the dev session, and the parent of `dev init` and `dev clean`. Reads and checks
- * everything the session needs, then hands over to [startSession], which returns when it is over.
+ * `propel dev`: the dev session, and the parent of `dev init`, `dev clean` and `dev warm`. Reads
+ * and checks everything the session needs, then hands over to [startSession], which returns when it
+ * is over.
  */
 internal class DevCommand(
     private val ui: TerminalUI,
     private val prompts: InteractivePrompts,
     private val environment: Map<String, String> = System.getenv(),
+    warmUp: WarmUp = WarmUp(ui, environment = environment),
     private val startSession: (DevOptions) -> Unit = { runSession(it, ui, prompts) },
 ) : CliktCommand(name = "dev") {
   override val invokeWithoutSubcommand = true
@@ -88,7 +95,11 @@ internal class DevCommand(
           .default(RequestedMode.AUTO)
 
   init {
-    subcommands(InitCommand(ui, prompts), CleanCommand(ui, prompts))
+    subcommands(
+        InitCommand(ui, prompts, warmUp),
+        CleanCommand(ui, prompts),
+        WarmCommand(ui, warmUp),
+    )
   }
 
   override fun help(context: Context) = "Start the dev server and reload on every save"
@@ -110,8 +121,9 @@ internal class DevCommand(
               port = port,
               debounceMs = debounce,
               parallelStart = EarlyStart.isWanted(environment),
-              layered = !noLayered && environment[LAYERED] != "0",
-              refreshBase = environment[REFRESH_BASE] == "1",
+              layered = !noLayered && Switches.wantsLayers(environment),
+              refreshBase = Switches.wantsNewBase(environment),
+              smartCold = BackgroundLayerWarmer.isWanted(environment),
           )
       describe(options)
       startSession(options)
@@ -121,16 +133,7 @@ internal class DevCommand(
   }
 
   private fun readRecipe(projectDir: File): PropelToml? {
-    val recipe =
-        try {
-          PropelTomlReader.readProject(projectDir)
-        } catch (e: PropelTomlException) {
-          ui.block {
-            error(e.headline)
-            e.problems.forEach { status(it) }
-          }
-          throw ProgramResult(1)
-        }
+    val recipe = ui.readRecipe(projectDir)
     if (recipe?.server?.eula == false) {
       ui.block {
         error("The Minecraft EULA is not accepted")
@@ -187,9 +190,6 @@ internal class DevCommand(
   private companion object {
     const val MAX_PORT = 65_535
     const val MAX_DEBOUNCE_MS = 60_000L
-
-    const val LAYERED = "PROPEL_DEV_LAYERED"
-    const val REFRESH_BASE = "PROPEL_DEV_REFRESH_BASE"
   }
 }
 
@@ -205,10 +205,6 @@ internal fun runSession(
   try {
     session.run()
   } catch (e: SessionFailedException) {
-    ui.block {
-      error(e.message.orEmpty())
-      e.hints.forEach { status(it) }
-    }
-    throw ProgramResult(1)
+    ui.fail(e.message.orEmpty(), e.hints)
   }
 }

@@ -579,10 +579,9 @@ internal class LayeredSessionTest : SessionTestBase() {
     beginAndWatch()
     assertSaid("Built as a whole: [snapshot] in propel.toml says how the server starts")
     assertEquals(listOf("built snp_1", "spawn snp_1"), host.events.toList().ofServers().take(2))
-    val said = { screen.raw.split("Built as a whole").size }
-    val before = said()
+    val before = timesSaid("Built as a whole")
     round(WATCHING) { carts("2") }
-    assertEquals(before, said())
+    assertEquals(before, timesSaid("Built as a whole"))
   }
 
   @Test

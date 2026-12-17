@@ -19,6 +19,11 @@ internal data class BaseSnapshot(
     val toInstall: List<PluginJar> = emptyList(),
     /** Why it was not made in layers, whenever that is news. For the user. */
     val notLayered: String? = null,
+    /**
+     * Layer 0, when this one was built as a whole, the next could be made in layers, and layer 0 is
+     * not there for that.
+     */
+    val toWarm: SnapshotOrder? = null,
 ) {
   /** Whether a server from [other] becomes one from this with a reset. */
   fun isSameAs(other: BaseSnapshot) =
@@ -29,7 +34,7 @@ internal data class BaseSnapshot(
  * What a preparation comes to by what an earlier one left behind. Nobody has asked Propel whether
  * it is still there.
  */
-internal class RememberedSnapshot(
+internal data class RememberedSnapshot(
     /** Another one for whatever can change about the snapshot on this side. */
     val digest: String,
     /** Its id, or the name that only it and those like it have. */
@@ -37,6 +42,8 @@ internal class RememberedSnapshot(
     val devWorld: DevWorld?,
     /** As [BaseSnapshot.toInstall], or null when it was not made in layers. */
     val waiting: List<PluginJar>? = null,
+    /** As [BaseSnapshot.toWarm], but nobody has looked whether it is there. */
+    val toWarm: SnapshotOrder? = null,
 ) {
   fun asBase(snapshot: Snapshot) =
       BaseSnapshot(
@@ -45,5 +52,6 @@ internal class RememberedSnapshot(
           isRemembered = true,
           isLayered = waiting != null,
           toInstall = waiting.orEmpty(),
+          toWarm = toWarm,
       )
 }

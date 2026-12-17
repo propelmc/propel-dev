@@ -14,6 +14,7 @@ import dev.propelmc.cli.testing.FakePropelHost
 import dev.propelmc.cli.testing.FakePropelHost.Problem
 import dev.propelmc.cli.testing.jarBytes
 import dev.propelmc.cli.testing.shopMetadata
+import dev.propelmc.cli.testing.testJars
 import dev.propelmc.cli.testing.writeJar
 import java.io.File
 import java.io.IOException
@@ -42,7 +43,6 @@ class BaseSnapshotsTest {
   @TempDir lateinit var cacheDir: Path
   private val host = FakePropelHost()
   private val client: PropelClient = host.client()
-  private val embedded = EmbeddedJars(EmbeddedJars.load().companion, ByteArray(1))
   private val metadata = shopMetadata().copy(depend = listOf("Carts"))
   private val dynamic = ModeSelection(ReloadMode.DYNAMIC, null, instant = true)
   private val snapshots by lazy { snapshots() }
@@ -66,8 +66,10 @@ class BaseSnapshotsTest {
 
   private fun recipe() = checkNotNull(PropelTomlReader.readProject(project))
 
-  private fun snapshots(layered: Boolean = true, cache: DevCache = DevCache(cacheDir)) =
-      BaseSnapshots(project.toPath(), embedded, cache, SnapshotTuning(vcpus = 2), layered)
+  private fun snapshots(
+      policy: LayerPolicy = LayerPolicy.ALWAYS,
+      cache: DevCache = DevCache(cacheDir),
+  ) = BaseSnapshots(project.toPath(), testJars, cache, SnapshotTuning(vcpus = 2), policy)
 
   private fun builder(isBeside: Boolean = false, installMs: Long = 2_000) =
       Builder("builder", isBeside, 0, 2_000, connectMs = 500, installMs = installMs)
@@ -80,8 +82,9 @@ class BaseSnapshotsTest {
         progress += "${it.phase}: ${it.msg}"
       }
 
+  /** The snapshot that is looked for first. */
   private fun remembered(snapshots: BaseSnapshots = this.snapshots) =
-      snapshots.remembered(recipe(), metadata, dynamic)
+      snapshots.remembered(recipe(), metadata, dynamic).firstOrNull()
 
   private fun liveServers() = host.servers.filter { it.isUp }.map { it.name }
 
@@ -119,7 +122,7 @@ class BaseSnapshotsTest {
     val made = prepare().base
     val known = remembered()!!
     assertTrue(Regex("dev-l1-[0-9a-f]{16}").matches(known.idOrName), known.idOrName)
-    assertEquals(made.snapshot.id, snapshots.look(client, known)!!.id)
+    assertEquals(made.snapshot.id, snapshots.look(client, known)!!.snapshot.id)
 
     val calls = host.calls.size
     val again = prepare()
@@ -263,11 +266,194 @@ class BaseSnapshotsTest {
     assertTrue(host.servers.isEmpty())
   }
 
+  // ── In layers, once that takes one server ───────────────────────────
+
+  /** Has the server built as a whole, and then layer 0 made if it [isWarmed]. */
+  private fun prepareCold(isWarmed: Boolean): BaseSnapshots {
+    val onWarm = snapshots(LayerPolicy.ON_WARM)
+    val cold = prepare(onWarm)
+    assertTrue(cold.base.notLayered!!.startsWith("faster the first time"))
+    val order = checkNotNull(cold.base.toWarm)
+    if (isWarmed) assertEquals("snp_2", onWarm.warm(client, order).snapshot)
+    return onWarm
+  }
+
+  /** That it is the first one again, for which nothing was built and no server started. */
+  private fun assertStillWhole(snapshots: BaseSnapshots): BaseSnapshot {
+    val builds = host.recipes.size
+    val prepared = prepare(snapshots)
+    assertWhole(null, prepared)
+    assertEquals("snp_1", prepared.base.snapshot.id)
+    assertTrue(prepared.base.snapshot.cached)
+    assertTrue(prepared.base.isRemembered, "so that it is made again if it is not there")
+    assertEquals(builds, host.recipes.size)
+    assertTrue(host.servers.isEmpty())
+    return prepared.base
+  }
+
+  private fun assertUpperLayerMade(snapshots: BaseSnapshots, builds: Int = 2) {
+    val prepared = prepare(snapshots)
+    assertTrue(prepared.base.isLayered)
+    assertNotNull(prepared.successor)
+    assertNull(prepared.base.toWarm)
+    assertEquals(builds, host.recipes.size)
+  }
+
+  @Test
+  fun `what was built as a whole serves while nothing changes, also on a layer 0 that is there`() {
+    prepareCold(isWarmed = true)
+    val next = snapshots(LayerPolicy.ON_WARM)
+    host.forgetCalls()
+    assertNull(assertStillWhole(next).toWarm)
+    val upper = remembered(next)!!.idOrName
+    assertEquals(
+        listOf(upper, "snp_1", "snp_2").map { "GET /v1/snapshots/$it" },
+        host.calls.filter { "/snapshots" in it },
+    )
+    assertEquals(
+        listOf(upper, "snp_1"),
+        next.remembered(recipe(), metadata, dynamic).map { it.idOrName }.toList(),
+    )
+  }
+
+  @Test
+  fun `layer 0 is still to be made if it is not there, or not any more`() {
+    val cold = prepareCold(isWarmed = false)
+    val order = checkNotNull(assertStillWhole(snapshots(LayerPolicy.ON_WARM)).toWarm)
+    cold.warm(client, order)
+    assertNull(assertStillWhole(cold).toWarm)
+    host.expire("snp_2")
+    assertEquals(order.digest, assertStillWhole(cold).toWarm?.digest)
+  }
+
+  @Test
+  fun `the first change of what is in it has layer 1 made`() {
+    val onWarm = prepareCold(isWarmed = true)
+    writeJar(File(project, "libs/Lib.jar"), "plugin.yml" to "name: Lib\nload: STARTUP\nversion: 2")
+    assertUpperLayerMade(onWarm)
+  }
+
+  @Test
+  fun `so has one of a plugin that waits, and from then on layer 1 comes first`() {
+    val onWarm = prepareCold(isWarmed = true)
+    host.published["modrinth:carts@2"] =
+        "Carts.jar" to jarBytes("plugin.yml" to "name: Carts\nversion: 2")
+    write("propel.toml", PLUGINS.replace("carts@1", "carts@2"))
+    assertUpperLayerMade(onWarm)
+
+    write("propel.toml", PLUGINS) // For which there are both now.
+    host.forgetCalls()
+    val again = prepare(snapshots(LayerPolicy.ON_WARM))
+    assertEquals("snp_3", again.base.snapshot.id)
+    assertTrue(again.base.isLayered)
+    assertNull(again.successor)
+    assertFalse("GET /v1/snapshots/snp_1" in host.calls)
+  }
+
+  @Test
+  fun `and so has the end of it`() {
+    val onWarm = prepareCold(isWarmed = true)
+    host.expire("snp_1")
+    assertUpperLayerMade(onWarm)
+  }
+
+  @Test
+  fun `or one that Propel called usable and did not restore`() {
+    val onWarm = prepareCold(isWarmed = true)
+    onWarm.markUnusable(assertStillWhole(onWarm))
+    assertUpperLayerMade(onWarm)
+  }
+
+  @Test
+  fun `without layer 0, a change has the server built as a whole again`() {
+    val onWarm = prepareCold(isWarmed = false)
+    writeJar(File(project, "libs/Lib.jar"), "plugin.yml" to "name: Lib\nload: STARTUP\nversion: 2")
+    val next = prepare(onWarm).base
+    assertEquals("snp_2", next.snapshot.id)
+    assertFalse(next.isLayered)
+    assertNotNull(next.toWarm)
+  }
+
+  @Test
+  fun `it also serves when layer 1 is gone`() {
+    val onWarm = prepareCold(isWarmed = true)
+    val both = prepare(snapshots(LayerPolicy.ALWAYS))
+    assertEquals("snp_3", both.base.snapshot.id)
+    host.servers.forEach { it.end() }
+    assertEquals("snp_3", prepare(onWarm).base.snapshot.id)
+    host.expire("snp_3")
+    val again = prepare(onWarm)
+    assertWhole(null, again)
+    assertEquals("snp_1", again.base.snapshot.id)
+    assertNull(again.base.toWarm)
+  }
+
+  @Test
+  fun `layer 1 serves without the layer 0 that it was made on`() {
+    val onWarm = prepareCold(isWarmed = true)
+    prepare(snapshots(LayerPolicy.ALWAYS))
+    host.expire("snp_2")
+    val base = prepare(onWarm).base
+    assertEquals("snp_3", base.snapshot.id)
+    assertNull(base.toWarm)
+  }
+
+  @Test
+  fun `what was built because layer 1 failed serves as well, until something changes`() {
+    val onWarm = prepareCold(isWarmed = true)
+    val lib = "name: Lib\nload: STARTUP\nversion: "
+    writeJar(File(project, "libs/Lib.jar"), "plugin.yml" to "${lib}2")
+    host.behavior = Behavior(diesOn = "installPlugins")
+    assertWhole("the server stopped as it loaded the plugins", prepare(onWarm))
+    host.behavior = Behavior()
+
+    val next = snapshots(LayerPolicy.ON_WARM)
+    val again = prepare(next)
+    assertWhole(null, again)
+    assertEquals("snp_3", again.base.snapshot.id)
+    writeJar(File(project, "libs/Lib.jar"), "plugin.yml" to "${lib}3")
+    assertUpperLayerMade(next, builds = 3)
+  }
+
+  @Test
+  fun `a server that could not be built as a whole is made in layers all the same`() {
+    write("propel.toml", SERVER)
+    prepare(snapshots(LayerPolicy.ON_WARM)) // Layer 0, as it would be for any other project.
+    File(project, "empty").mkdirs()
+    write("propel.toml", PLUGINS.replace("\"libs/Lib.jar\"", "\"libs/Lib.jar\", \"empty\""))
+    val refusal =
+        assertThrows(LocalInputException::class.java) { prepare(snapshots(LayerPolicy.NEVER)) }
+    assertEquals("plugins: \"empty\" contains no .jar files", refusal.message)
+
+    val onWarm = snapshots(LayerPolicy.ON_WARM)
+    assertEquals(1, onWarm.remembered(recipe(), metadata, dynamic).count())
+    assertUpperLayerMade(onWarm, builds = 1)
+  }
+
+  @Test
+  fun `who wants both layers at once does not take what was built as a whole`() {
+    prepareCold(isWarmed = true)
+    val both = snapshots(LayerPolicy.ALWAYS)
+    assertEquals(1, both.remembered(recipe(), metadata, dynamic).count())
+    assertUpperLayerMade(both)
+  }
+
+  @Test
+  fun `nor does a project whose snapshot is layer 0 itself`() {
+    write("propel.toml", SERVER)
+    prepare(snapshots(LayerPolicy.NEVER))
+    val onWarm = snapshots(LayerPolicy.ON_WARM)
+    assertNull(remembered(onWarm))
+    val prepared = prepare(onWarm)
+    assertTrue(prepared.base.isLayered)
+    assertEquals("snp_2", prepared.base.snapshot.id)
+  }
+
   // ── As a whole ──────────────────────────────────────────────────────
 
   @Test
   fun `nobody asks why when the user wanted it so`() {
-    val whole = snapshots(layered = false)
+    val whole = snapshots(LayerPolicy.NEVER)
     assertWhole(null, prepare(whole))
     assertEquals("snp_1", remembered(whole)!!.idOrName)
     assertNull(remembered(whole)!!.waiting)
@@ -349,13 +535,9 @@ class BaseSnapshotsTest {
     val layers =
         RecipeSynthesizer(server.jars, SnapshotTuning(vcpus = 2))
             .layers(server.recipe, metadata, dynamic) as Layering.Layers
-    val preparer =
-        LayeredSnapshotPreparer(
-            project.toPath(),
-            embedded,
-            DevCache(cacheDir),
-            SnapshotLookup(),
-        )
+    val lookup = SnapshotLookup()
+    val layerZero = LayerZero(project.toPath(), testJars, DevCache(cacheDir), lookup)
+    val preparer = LayeredSnapshotPreparer(project.toPath(), layerZero, lookup, makesBoth = true)
     val work = preparer.Work(layers, lock = null)
     writeJar(File(project, "libs/Lib.jar"), "plugin.yml" to "name: Lib\nversion: 2")
 

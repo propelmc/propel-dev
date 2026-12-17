@@ -8,6 +8,7 @@ import dev.propelmc.cli.gradle.ProjectMetadata
 import dev.propelmc.cli.propel.PropelClient
 import dev.propelmc.cli.server.DevCache
 import dev.propelmc.cli.server.EmbeddedJars
+import dev.propelmc.cli.session.BackgroundLayerWarmer
 import dev.propelmc.cli.session.PropelDevSession
 import dev.propelmc.cli.session.SessionLimits
 import dev.propelmc.cli.session.SessionServices
@@ -67,9 +68,8 @@ internal abstract class SessionTestBase {
           watchMs = 50,
       )
 
-  /** The agent is only sent, and nobody runs it. */
   protected open val embedded: EmbeddedJars
-    get() = EmbeddedJars(EmbeddedJars.load().companion, ByteArray(1))
+    get() = testJars
 
   protected open val tuning = SnapshotTuning(vcpus = 2)
 
@@ -176,6 +176,8 @@ internal abstract class SessionTestBase {
       parallelStart: Boolean = true,
       layered: Boolean = true,
       refreshBase: Boolean = false,
+      /** Off, as most tests are about what comes of both layers, whatever is made of them first. */
+      smartCold: Boolean = false,
       propel: () -> PropelClient = host::client,
   ): Running {
     val options =
@@ -190,6 +192,7 @@ internal abstract class SessionTestBase {
             parallelStart = parallelStart,
             layered = layered,
             refreshBase = refreshBase,
+            smartCold = smartCold,
         )
     keyboard = Keyboard()
     val cache = DevCache(cacheDir)
@@ -242,11 +245,16 @@ internal abstract class SessionTestBase {
     }
   }
 
+  protected fun warmers() =
+      Thread.getAllStackTraces().keys.filter { it.name == BackgroundLayerWarmer.THREAD }
+
   protected fun assertSaid(text: String) =
       assertTrue(screen.writes.any { text in it }, "\"$text\" is not in:\n${screen.raw}")
 
   protected fun assertNotSaid(text: String) =
       assertFalse(screen.writes.any { text in it }, "\"$text\" is in:\n${screen.raw}")
+
+  protected fun timesSaid(text: String) = screen.raw.split(text).size - 1
 
   /** Blocks as a terminal does, and never ends. */
   private class Keyboard : NonBlockingReader() {

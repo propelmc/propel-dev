@@ -44,7 +44,7 @@ data class ModeSelection(val mode: ReloadMode, val reason: String?, val instant:
             "propel dev runs plugins and mods, and ${server.software} loads neither kind of project"
         )
       }
-      if (server.software !in COMPANION_SERVERS) {
+      if (!runsCompanion(server)) {
         return ModeSelection(
             ReloadMode.NATIVE,
             "${server.software} cannot load a plugin late",
@@ -59,6 +59,8 @@ data class ModeSelection(val mode: ReloadMode, val reason: String?, val instant:
           instant = true,
       )
     }
+
+    fun runsCompanion(server: ServerSpec): Boolean = server.software in COMPANION_SERVERS
 
     private fun bootTimeReason(metadata: ProjectMetadata): String? =
         when {

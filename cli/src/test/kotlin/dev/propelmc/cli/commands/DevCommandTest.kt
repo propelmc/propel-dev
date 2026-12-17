@@ -58,6 +58,7 @@ class DevCommandTest : RenderTestBase() {
     assertTrue(options.parallelStart)
     assertTrue(options.layered)
     assertFalse(options.refreshBase)
+    assertTrue(options.smartCold)
     t.assertEmittedInOrder("Propel Dev", "paper@1.21.11", "arena")
     t.assertViewClosed()
   }
@@ -99,6 +100,7 @@ class DevCommandTest : RenderTestBase() {
         mapOf(
             "PROPEL_DEV_PARALLEL_START" to "0",
             "PROPEL_DEV_LAYERED" to "0",
+            "PROPEL_DEV_SMART_COLD" to "0",
             "PROPEL_DEV_REFRESH_BASE" to "1",
         )
     newCommand(environment = no).first.exitCode()
@@ -107,6 +109,7 @@ class DevCommandTest : RenderTestBase() {
 
     assertEquals(listOf(false, true), sessions.map { it.parallelStart })
     assertEquals(listOf(false, true), sessions.map { it.layered })
+    assertEquals(listOf(false, true), sessions.map { it.smartCold })
     assertEquals(listOf(true, false), sessions.map { it.refreshBase })
   }
 
