@@ -23,16 +23,17 @@ import dev.propelmc.cli.util.rethrowInterrupt
 import java.io.IOException
 import java.io.OutputStream
 import java.nio.file.Path
-import java.security.DigestInputStream
-import java.security.MessageDigest
-import java.util.HexFormat
 
 /**
  * The project's own layer could not be made, which says nothing about a server that starts with the
  * plugins. [reason] is for the user.
  */
-internal class LayerException(val reason: String, cause: Throwable? = null) :
-    IOException(reason, cause)
+internal class LayerException(
+    val reason: String,
+    cause: Throwable? = null,
+    /** Whether the plugins are to blame, so that the next session need not try them either. */
+    val isLasting: Boolean = false,
+) : IOException(reason, cause)
 
 /** The server that a snapshot is made in, where one is, and how long to wait for what. */
 internal class Builder(
@@ -85,13 +86,29 @@ internal class LayeredSnapshotPreparer(
     private val cache: DevCache,
     private val lookup: SnapshotLookup,
 ) {
-  /** What [layers] come to: the [order] for layer 0, and what goes into layer 1. */
+  /**
+   * What [layers] come to: the [order] for layer 0, and what goes into layer 1. Throws a
+   * [LocalInputException] when a file that the recipe names cannot be used.
+   */
   inner class Work(val layers: Layering.Layers, lock: String?) {
     val order =
-        SnapshotOrder.of(projectDir, layers.server, lock, embedded.companion, embedded.agent)
+        SnapshotOrder.of(
+            projectDir,
+            layers.server,
+            lock?.let(::lockOfServer),
+            embedded.companion,
+            embedded.agent,
+        )
+
+    private val inputs = LocalInputs(projectDir)
+
+    init {
+      // They are in neither layer, but when a server gets them, the one before it is gone.
+      layers.waiting.forEach { inputs.pathOf(it) }
+      layers.lateFiles.forEach { inputs.pathOf(it) }
+    }
 
     /** By where it goes in the bundle: the plugins in their order, then the files. */
-    private val inputs = LocalInputs(projectDir)
     val content: Map<String, Blob> =
         layers.staying.associate {
           "${InstallPluginsRequest.NOW}/${it.fileName}" to inputs.jarOf(it)
@@ -153,7 +170,7 @@ internal class LayeredSnapshotPreparer(
     if (known == null) {
       // Another session may have had layer 0 built before, and made this one's layer 1 on it.
       lookup.find(client, work.nameOn(bare.id))?.let {
-        return Prepared(work.base(it.copy(cached = true)))
+        return Prepared(work.base(it.copy(cached = true)).copy(isRemembered = true))
       }
     }
     return try {
@@ -185,8 +202,7 @@ internal class LayeredSnapshotPreparer(
 
   /** What Propel's refusal to start or keep the builder comes to. */
   private fun refusal(e: PropelApiException): IOException =
-      if (e.code == PropelApiException.CAPACITY_EXHAUSTED) e
-      else LayerException(e.message.orEmpty(), e)
+      if (e.isCapacityExhausted) e else LayerException(e.message.orEmpty(), e)
 
   // ── Layer 1 ─────────────────────────────────────────────────────────
 
@@ -205,7 +221,13 @@ internal class LayeredSnapshotPreparer(
       val token = ServerMetadata.newToken()
       val instance = start(client, bare, builder, token)
       onProgress(BuildProgress(LOADING, work.layers.staying.joinToString { it.descriptor.name }))
-      install(instance, token, work, builder)
+      try {
+        install(instance, token, work, builder)
+      } catch (e: LayerException) {
+        // Throws when Propel is gone, and the server with it. Then the plugins are not to blame.
+        client.getInstance(instance.id)
+        throw e
+      }
       onProgress(BuildProgress(CHECKPOINT, "taking the snapshot"))
       taken = checkpoint(client, instance, work.nameOn(bare.id), builder)
       return Prepared(work.base(taken.snapshot), taken.instance)
@@ -230,7 +252,7 @@ internal class LayeredSnapshotPreparer(
       try {
         client.checkpointInstance(server.id, name, builder.readyMs)
       } catch (e: PropelApiException) {
-        if (e.code == PropelApiException.CAPACITY_EXHAUSTED) throw e
+        if (e.isCapacityExhausted) throw e
         throw LayerException("Propel took no checkpoint of the plugins: ${e.message}", e)
       }
 
@@ -255,14 +277,12 @@ internal class LayeredSnapshotPreparer(
           e.rethrowInterrupt()
           throw e as? LayerException ?: LayerException(e.message ?: e.javaClass.simpleName, e)
         }
-    val problem =
-        when (result) {
-          is TransferResult.Ok -> return
-          is TransferResult.Failed -> result.message
-          TransferResult.TimedOut -> "the plugins took too long to load"
-          TransferResult.ServerExited -> "the server stopped as it loaded the plugins"
-        }
-    throw LayerException(problem)
+    throw when (result) {
+      is TransferResult.Ok -> return
+      is TransferResult.Failed -> LayerException(result.message, isLasting = true)
+      TransferResult.TimedOut -> LayerException("the plugins took too long to load")
+      TransferResult.ServerExited -> LayerException("the server stopped as it loaded the plugins")
+    }
   }
 
   private fun connect(instance: Instance, token: String, builder: Builder): CompanionClient {
@@ -284,10 +304,8 @@ internal class LayeredSnapshotPreparer(
   private fun write(content: Map<String, Blob>, out: OutputStream) {
     val bundle = BundleWriter(out)
     for ((path, blob) in content) {
-      val digest = MessageDigest.getInstance("SHA-256")
-      DigestInputStream(blob.body.open(), digest).use { bundle.file(path, it) }
       // The snapshot's name says what is in it, and somebody may write this file right now.
-      if (HexFormat.of().formatHex(digest.digest()) != blob.sha256) {
+      if (!blob.readChecked { bundle.file(path, it) }) {
         throw LayerException("${path.substringAfter('/')} changed while it was sent")
       }
     }

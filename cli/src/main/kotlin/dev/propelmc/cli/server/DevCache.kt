@@ -33,6 +33,9 @@ internal class DevCache(
   /** Which snapshot a request came to. */
   val snapshotIds = SnapshotIdCache(directory.resolve("snapshots.json"), trustsSnapshots)
 
+  /** What no upper layer can be made of, and why not. */
+  val layerProblems = LayerProblemCache(directory.resolve("layers.json"), trustsSnapshots)
+
   /** Which jars a request came to. */
   val resolvedPlugins = ResolvedPluginCache(directory.resolve("plugins.json"))
 
@@ -127,6 +130,18 @@ internal class SnapshotIdCache(file: Path, private val trustsEarlier: Boolean = 
     learned += digest
     hints.remember(digest, snapshot)
   }
+}
+
+/**
+ * Remembers which plugins did not load into a running server, by the digest of all that such a
+ * layer is made of, and the reason. Without it, every session would try once more.
+ */
+internal class LayerProblemCache(file: Path, private val trustsEarlier: Boolean = true) {
+  private val hints = HintFile(file)
+
+  fun find(digest: String): String? = if (trustsEarlier) hints.find(digest) else null
+
+  fun remember(digest: String, reason: String) = hints.remember(digest, reason)
 }
 
 /**

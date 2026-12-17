@@ -18,7 +18,11 @@ class LayeringTest {
     override fun pluginName(path: String) = plugins[PluginSource.Path(path)]?.name
 
     override fun pluginsOf(source: PluginSource) =
-        plugins[source]?.let { listOf(pluginJar(it, source = source)) }
+        plugins[source]?.let {
+          val path = (source as? PluginSource.Path)?.path
+          val fileName = path?.substringAfterLast('/') ?: "${it.name}.jar"
+          listOf(pluginJar(it, fileName, source))
+        }
 
     override fun downloads(plugin: PluginJar) = plugin.descriptor.downloads
   }
@@ -203,6 +207,7 @@ class LayeringTest {
     val layers = layers(recipe.copy(files = mine + others + FileCopy("b", "bukkit.yml")))
 
     assertEquals(others, layers.files)
+    assertEquals(mine, layers.lateFiles)
     assertEquals(
         listOf("bukkit.yml", RecipeSynthesizer.AGENT_DEST),
         layers.server.files.map { it.dest },
@@ -269,6 +274,42 @@ class LayeringTest {
         "propel.toml copies a plugin's jar into plugins/",
         recipe.copy(files = listOf(FileCopy("a.jar", "plugins/More.jar"))),
     )
+  }
+
+  @Test
+  fun `and one whose JVM needs a file of the plugins'`() {
+    assertRefused(
+        "[java] args name a file in plugins/, which is not there yet as the server starts",
+        recipe.copy(java = JavaSpec(args = listOf("-javaagent:plugins/Spy/agent.jar"))),
+    )
+  }
+
+  @Test
+  fun `and one that reads a file about its plugins once they are there`() {
+    for (file in listOf("permissions.yml", "help.yml")) {
+      val files = listOf(FileCopy("dev/$file", "./$file"))
+      assertRefused(
+          "the server reads $file only once, after it has its plugins",
+          recipe.copy(files = files),
+      )
+      // Whoever waits comes after that in any server.
+      layers(recipe.copy(files = files, plugins = listOf(carts)))
+    }
+    // The companion has the server read its aliases again.
+    layers(recipe.copy(files = listOf(FileCopy("a", "commands.yml"))))
+  }
+
+  @Test
+  fun `a jar whose name is no path on the server goes there another way`() {
+    for (source in listOf(carts, chat)) {
+      val odd = PluginSource.Path(source.path.replace("libs/", "libs/a:"))
+      val plugins = installed + (odd to installed.getValue(source))
+      assertRefused(
+          "the name of ${odd.path.substringAfter('/')} does not work on every system",
+          recipe.copy(plugins = recipe.plugins - source + odd),
+          plugins,
+      )
+    }
   }
 
   @Test

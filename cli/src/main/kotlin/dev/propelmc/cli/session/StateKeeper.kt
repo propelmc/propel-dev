@@ -33,7 +33,10 @@ internal class StateKeeper(
   var startOver = startOver
     private set
 
-  /** The plugins that the project's builds on, as the last server has told. Null before that. */
+  /**
+   * The plugins that the project's builds on, by what the last server was given or has told. Null
+   * before that.
+   */
   var dependencies: List<String>? = null
 
   /** Has the next server begin without [what], and without what it was already to begin without. */

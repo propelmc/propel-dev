@@ -8,6 +8,7 @@ import dev.propelmc.cli.config.ReloadMode
 import dev.propelmc.cli.config.SnapshotTuning
 import dev.propelmc.cli.propel.PropelApiException
 import dev.propelmc.cli.propel.PropelClient
+import dev.propelmc.cli.propel.PropelUnreachableException
 import dev.propelmc.cli.testing.FakeCompanion.Behavior
 import dev.propelmc.cli.testing.FakePropelHost
 import dev.propelmc.cli.testing.FakePropelHost.Problem
@@ -18,6 +19,7 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.concurrent.thread
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -215,6 +217,52 @@ class BaseSnapshotsTest {
     assertEquals(3, host.recipes.size)
   }
 
+  @Test
+  fun `one that another session made is no more certain to be there`() {
+    prepare()
+    host.servers.forEach { it.end() }
+    File(cacheDir.toFile(), "snapshots.json").delete()
+    val found = prepare(snapshots())
+    assertNull(found.successor)
+    assertTrue(found.base.isRemembered, "so that it is made again if it is not")
+    assertEquals("snp_2", found.base.snapshot.id)
+  }
+
+  @Test
+  fun `of the project's lock, only the server's part is the bottom layer's`() {
+    val server = "version = 1\nrecipe_hash = \"sha256:1\"\n[server]\nbuild = 273\n"
+    write("propel.toml", PLUGINS.replace(", \"modrinth:carts@1\"", ""))
+    write("propel.lock", "$server[[plugins]]\nproject = \"carts\"\n")
+    prepare()
+    val lock = host.locks.last()
+    assertTrue("build = 273" in lock, lock)
+    assertFalse("carts" in lock, lock)
+    val known = remembered()!!
+
+    write("propel.lock", "$server[[plugins]]\nproject = \"other\"\n")
+    assertEquals(known.idOrName, remembered()!!.idOrName)
+    write("propel.lock", server.replace("273", "274"))
+    assertNull(remembered(), "another build of Paper is another layer")
+  }
+
+  @Test
+  fun `a file that comes late is missed before any server is asked for it`() {
+    val file = "[[files]]\nsrc = \"dev/a.yml\"\ndest = \"plugins/%s/a.yml\"\n"
+    for (plugin in listOf(metadata.pluginName, "Carts")) {
+      write("propel.toml", PLUGINS + file.format(plugin))
+      val problem = assertThrows(LocalInputException::class.java) { prepare() }
+      assertEquals("files.src: \"dev/a.yml\" does not exist", problem.message)
+    }
+    val local = PLUGINS.replace("modrinth:carts@1", "libs/Carts.jar")
+    val outside = File(cacheDir.toFile(), "Carts.jar")
+    writeJar(outside, "plugin.yml" to "name: Carts")
+    Files.createSymbolicLink(project.toPath().resolve("libs/Carts.jar"), outside.toPath())
+    write("propel.toml", local)
+    val problem = assertThrows(LocalInputException::class.java) { prepare() }
+    assertTrue("leads out of the project" in problem.message!!, problem.message)
+    assertTrue(host.servers.isEmpty())
+  }
+
   // ── As a whole ──────────────────────────────────────────────────────
 
   @Test
@@ -234,6 +282,40 @@ class BaseSnapshotsTest {
     assertWhole(null, prepare())
     assertEquals(servers, host.servers.size)
     assertEquals("snp_2", remembered()!!.idOrName, "nor is the next one expected in layers")
+  }
+
+  @Test
+  fun `plugins that refuse are not asked again by the next session, unless it is to`() {
+    host.behavior = Behavior(installProblem = "'Lib' did not enable")
+    assertWhole("'Lib' did not enable", prepare())
+    host.behavior = Behavior()
+
+    val servers = host.servers.size
+    val next = snapshots()
+    assertEquals("snp_2", remembered(next)!!.idOrName, "which an early server starts from")
+    assertWhole("'Lib' did not enable", prepare(next))
+    assertEquals(servers, host.servers.size)
+
+    assertTrue(prepare(snapshots(cache = DevCache(cacheDir).withoutSnapshots())).base.isLayered)
+  }
+
+  @Test
+  fun `what else went wrong may not the next time`() {
+    host.behavior = Behavior(diesOn = "installPlugins")
+    assertWhole("the server stopped as it loaded the plugins", prepare())
+    host.behavior = Behavior()
+    assertTrue(prepare(snapshots()).base.isLayered)
+  }
+
+  @Test
+  fun `a Propel that goes meanwhile says nothing about the plugins`() {
+    host.behavior = Behavior(ignores = "installPlugins")
+    val ended = thread {
+      while (host.events.none { it.startsWith("install") }) Thread.sleep(5)
+      host.close()
+    }
+    assertThrows(PropelUnreachableException::class.java) { prepare() }
+    ended.join()
   }
 
   @Test

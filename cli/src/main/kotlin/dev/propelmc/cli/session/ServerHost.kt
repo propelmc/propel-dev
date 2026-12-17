@@ -31,7 +31,10 @@ internal class SessionLimits(
     val readyMs: Long = 60_000,
     /** For another server to make room. */
     val capacityMs: Long = 15_000,
-    /** For the state and the build to arrive, for the world to load, and for the plugin to. */
+    /**
+     * For the state and the build to arrive, for the world to load, and for the plugin to. Also for
+     * the plugins of a snapshot that is made in layers.
+     */
     val deployMs: Long = 60_000,
     /** For the world to be saved before a reload, and compared to what is here. */
     val saveMs: Long = 30_000,
@@ -266,7 +269,7 @@ internal class ServerHost(
               attach(instance, plan.hasCompanion, logFrom = if (plan.isNative) 0 else null)
             } catch (e: IOException) {
               e.rethrowInterrupt()
-              kill(null) // It runs, and nobody can use it.
+              killAll() // It runs, and nobody can use it.
               throw e
             }
           }
@@ -416,31 +419,40 @@ internal class ServerHost(
 
   /**
    * Ends [server], and whatever else goes by this project's names, but for the one that is about to
-   * take its place. Without a [server], nothing is left. Never fails, but says so when a server may
-   * still be there, and then returns false.
+   * take its place. Never fails, but says so when a server may still be there.
    */
-  fun kill(server: DevServer?): Boolean {
+  fun kill(server: DevServer) {
+    end(server, if (successor == null) names else listOf(name))
+  }
+
+  /**
+   * Ends [server], if there is one, and whatever else goes by this project's names. Never fails,
+   * but says so when a server may still be there, and then returns false.
+   */
+  fun killAll(server: DevServer? = null): Boolean {
+    successor = null
+    return end(server, names)
+  }
+
+  private fun end(server: DevServer?, others: List<String>): Boolean {
     relay?.target = null
     server?.close()
     early?.cancel() // Or it would still come after this.
     early = null
-    if (server == null) successor = null
-    val others = if (successor == null) names else listOf(name)
-    // By its id first: from then on, Propel refuses to finish a reset of it.
-    return end(listOfNotNull(server?.id) + others)
+    // By its id first: from then on, Propel refuses to finish a reset of it. One that does not go
+    // is no reason to leave another one there.
+    val problems = (listOfNotNull(server?.id) + others).mapNotNull(::problemOfEnding)
+    problems.firstOrNull()?.let(::sayItStays)
+    return problems.isEmpty()
   }
 
-  private fun end(servers: List<String>): Boolean {
-    for (id in servers) {
+  private fun problemOfEnding(server: String): PropelException? =
       try {
-        client.killInstance(id)
+        client.killInstance(server)
+        null
       } catch (e: PropelException) {
-        sayItStays(e)
-        return false
+        e
       }
-    }
-    return true
-  }
 
   /** One that is gone already is no error, so something else is wrong. */
   private fun sayItStays(e: PropelException) = ui.warning("Could not stop the server: ${e.message}")
@@ -455,7 +467,7 @@ internal class ServerHost(
         call(client)
       }
 
-  /** Comes after the last [kill]. */
+  /** Comes after [killAll]. */
   override fun close() {
     relay?.close()
     dispose(except = worthKeeping)

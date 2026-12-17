@@ -88,7 +88,8 @@ class RecipeSynthesizer(
             devWorld = devWorld(recipe),
             staying = placement.staying,
             waiting = placement.waiting,
-            files = placement.ofPlugins,
+            files = placement.ofStaying,
+            lateFiles = placement.late,
         )
       }
     }
