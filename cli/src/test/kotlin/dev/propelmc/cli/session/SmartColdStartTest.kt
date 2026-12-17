@@ -17,7 +17,8 @@ import org.junit.jupiter.api.Test
 
 /**
  * Sessions that find neither layer: the first server is built as a whole, and layer 0 is made while
- * it runs. `Lib` would be in layer 1, and `Carts` waits.
+ * it runs. Those that follow start from the same, and layer 1 is made once that is outdated. `Lib`
+ * would be in layer 1, and `Carts` waits.
  */
 internal class SmartColdStartTest : SessionTestBase() {
 
@@ -36,10 +37,14 @@ internal class SmartColdStartTest : SessionTestBase() {
 
   @BeforeEach
   fun setUpPlugins() {
-    write("propel.toml", "plugins = [\"libs/Lib.jar\", \"libs/Carts.jar\"]\n$RECIPE$LIB_FILE")
+    write(
+        "propel.toml",
+        "plugins = [\"libs/Lib.jar\", \"libs/Carts.jar\"]\n$RECIPE$LIB_FILE$CARTS_FILE",
+    )
     writeJar(file("libs/Lib.jar"), "plugin.yml" to "name: Lib\nload: STARTUP")
     writeJar(file("libs/Carts.jar"), "plugin.yml" to "name: Carts\nsoftdepend: [Lib]")
     write("dev/lib.yml", "lib: 1")
+    write("dev/lines.yml", "lines: 1")
     gradle.nextMetadataFast = shop.copy(depend = listOf("Carts"))
     host.isHeld = ::isLayerZero
   }
@@ -62,6 +67,15 @@ internal class SmartColdStartTest : SessionTestBase() {
 
   private fun madeOf(events: List<String>) = events.filter {
     it.substringBefore(' ') in setOf("built", "found", "spawn", "checkpoint")
+  }
+
+  /** Has the next session start [snapshot] early, and Gradle wait for that. */
+  private fun expectEarly(snapshot: String) {
+    leaveBuildOf(shop.copy(depend = listOf("Carts")))
+    gradle.duringBuild = {
+      gradle.duringBuild = {}
+      awaiting("early server") { "spawn $snapshot" in host.events }
+    }
   }
 
   /** The idle session looks every 50 ms whether there is something to warm. */
@@ -96,16 +110,52 @@ internal class SmartColdStartTest : SessionTestBase() {
   }
 
   @Test
-  fun `on a layer 0 that is there, layer 1 is made right away`() {
+  fun `the next sessions start early from the same, and from layer 1 once there is one`() {
     round(WATCHING, ::beginCold).also { awaitBuilt("snp_2") }.stop()
-    assertEquals(
-        listOf("spawn snp_2", "checkpoint snp_3"),
-        madeOf(eventsOf { beginCold() }),
-        "the next session, and those after it have both",
-    )
+    val said = { screen.raw.split("Built as a whole").size }
+    val before = said()
+
+    repeat(2) {
+      expectEarly("snp_1")
+      assertEquals(listOf("spawn snp_1"), madeOf(eventsOf { beginCold() }), "nothing changed")
+      someTime()
+      assertEquals(2, host.recipes.size, "layer 0 is there")
+      running().stop()
+    }
+    assertEquals(before, said(), "which is no news")
+
+    writeJar(file("libs/Carts.jar"), "plugin.yml" to "name: Carts\nsoftdepend: [Lib]\nversion: 2")
+    assertEquals(listOf("spawn snp_2", "checkpoint snp_3"), madeOf(eventsOf { beginCold() }))
     running().stop()
+
+    expectEarly("snp_3")
     assertEquals(listOf("spawn snp_3"), madeOf(eventsOf { beginCold() }))
     assertEquals(2, host.recipes.size)
+  }
+
+  @Test
+  fun `a build that changes what the early server has in it makes layer 1 instead`() {
+    round(WATCHING, ::beginCold).also { awaitBuilt("snp_2") }.stop()
+    leaveBuildOf(shop.copy(depend = listOf("Carts")))
+    gradle.duringBuild = {
+      gradle.duringBuild = {}
+      awaiting("early server") { "spawn snp_1" in host.events }
+      write("dev/lines.yml", "lines: 2 of them")
+    }
+    assertEquals(
+        listOf("spawn snp_1", "spawn snp_2", "checkpoint snp_3"),
+        madeOf(eventsOf { beginCold() }),
+    )
+    assertEquals(1, host.servers.count { it.isUp })
+  }
+
+  @Test
+  fun `one that only seems to be there gives way to layer 1`() {
+    round(WATCHING, ::beginCold).also { awaitBuilt("snp_2") }.stop()
+    host.expire("snp_1")
+    host.seemUsable += "snp_1"
+    val events = madeOf(eventsOf { beginCold() })
+    assertEquals(listOf("spawn snp_2", "checkpoint snp_3"), events)
   }
 
   @Test
@@ -155,12 +205,37 @@ internal class SmartColdStartTest : SessionTestBase() {
     round(WATCHING, ::beginCold).also { awaitBuilt("snp_2") }.stop()
     host.expire("snp_2")
     host.seemUsable += "snp_2"
+    write("dev/lib.yml", "lib: 2 of them")
     val events = eventsOf { beginCold() }
-    assertTrue("found snp_1" in events, events.toString())
-    awaitBuilt("snp_3")
+    assertTrue("built snp_3" in events, events.toString())
+    awaitBuilt("snp_4")
+    assertTrue(isLayerZero(host.recipes.last()))
   }
 
   // ── What comes after it ─────────────────────────────────────────────
+
+  @Test
+  fun `a server that has to start again is from the same`() {
+    round(WATCHING, ::beginCold)
+    awaitBuilt("snp_2")
+    val events = eventsOf { write("propel.toml", file("propel.toml").readText() + "\n# Note\n") }
+    assertTrue("reset" in events, events.toString())
+    assertEquals(emptyList<String>(), madeOf(events))
+  }
+
+  @Test
+  fun `a change of a plugin that waits takes the session into layers, or of its files`() {
+    round(WATCHING, ::beginCold)
+    awaitBuilt("snp_2")
+    val events = eventsOf { write("dev/lines.yml", "lines: 2 of them") }
+    assertEquals(listOf("spawn snp_2", "checkpoint snp_3"), madeOf(events))
+    assertEquals("lines: 2 of them", serverHas()["plugins/Carts/lines.yml"])
+    val next = eventsOf {
+      writeJar(file("libs/Carts.jar"), "plugin.yml" to "name: Carts\nsoftdepend: [Lib]\nversion: 2")
+    }
+    assertTrue("reset" in next, next.toString())
+    assertEquals(emptyList<String>(), madeOf(next), "from then on it is in no snapshot")
+  }
 
   @Test
   fun `the next change of the server takes the session into layers`() {
@@ -186,8 +261,7 @@ internal class SmartColdStartTest : SessionTestBase() {
   fun `a session that follows too soon starts early from the same server, and makes it then`() {
     beginHeld().stop()
     awaiting("end of the build") { "build cancelled" in host.events }
-    leaveBuildOf(shop.copy(depend = listOf("Carts")))
-    gradle.duringBuild = { awaiting("early server") { "spawn snp_1" in host.events } }
+    expectEarly("snp_1")
     assertEquals(listOf("spawn snp_1"), madeOf(eventsOf { beginCold() }), "that one, and once")
     openGate()
     awaitBuilt("snp_2")
@@ -199,8 +273,7 @@ internal class SmartColdStartTest : SessionTestBase() {
     host.expire("snp_2")
     host.buildGate = CountDownLatch(1)
     round(WATCHING, ::beginCold).also { awaitWarmUp(2) }.stop()
-    leaveBuildOf(shop.copy(depend = listOf("Carts")))
-    gradle.duringBuild = { awaiting("early server") { "spawn snp_1" in host.events } }
+    expectEarly("snp_1")
     assertEquals(listOf("spawn snp_1"), madeOf(eventsOf { beginCold() }))
   }
 
@@ -341,5 +414,7 @@ internal class SmartColdStartTest : SessionTestBase() {
 
   private companion object {
     const val LIB_FILE = "[[files]]\nsrc = \"dev/lib.yml\"\ndest = \"plugins/Lib/config.yml\"\n"
+    const val CARTS_FILE =
+        "[[files]]\nsrc = \"dev/lines.yml\"\ndest = \"plugins/Carts/lines.yml\"\n"
   }
 }

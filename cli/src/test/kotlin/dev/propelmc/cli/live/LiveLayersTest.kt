@@ -6,7 +6,9 @@ import dev.propelmc.cli.config.PropelTomlReader
 import dev.propelmc.cli.config.ReloadMode
 import dev.propelmc.cli.config.SnapshotTuning
 import dev.propelmc.cli.gradle.ProjectMetadata
+import dev.propelmc.cli.propel.Blob
 import dev.propelmc.cli.propel.HostAddress
+import dev.propelmc.cli.propel.Instance
 import dev.propelmc.cli.propel.PropelClient
 import dev.propelmc.cli.propel.PropelConnection
 import dev.propelmc.cli.propel.Snapshot
@@ -151,6 +153,40 @@ internal class LiveLayersTest : SessionTestBase() {
           propel = { PropelConnection().open(::println) },
       )
 
+  /** What a session calls the first server that it starts. */
+  private val serverName by lazy {
+    "dev-${Blob.of(project.canonicalPath.toByteArray()).sha256.take(12)}"
+  }
+
+  /** The server that was there before Gradle was done. */
+  @Volatile private var early: Instance? = null
+
+  /** Begins one after another that has left its build, and has Gradle wait for the early server. */
+  private fun beginEarly(): Running {
+    file("build/propel").mkdirs()
+    leaveBuildOf(metadata)
+    early = null
+    gradle.duringBuild = {
+      gradle.duringBuild = {}
+      PropelConnection().open(::println).use { propel ->
+        awaiting("early server") {
+          early = propel.getInstance(serverName)
+          early?.isUp == true
+        }
+      }
+    }
+    return beginHere(smartCold = true)
+  }
+
+  /** That the session has kept its early server, and which snapshot that was restored from. */
+  private fun assertStartedEarlyFrom(policy: LayerPolicy) {
+    val started = checkNotNull(early)
+    PropelConnection().open(::println).use { propel ->
+      assertEquals(started.id, propel.getInstance(serverName)?.id)
+      assertEquals(lookFor(propel, policy), started.snapshot)
+    }
+  }
+
   /** How long a player waits who comes to a server that is ready. */
   private fun join() {
     val login = MinecraftLogin(HostAddress("127.0.0.1", port))
@@ -216,7 +252,7 @@ internal class LiveLayersTest : SessionTestBase() {
   }
 
   @Test
-  fun `a project that finds neither layer starts as a whole, and goes on in layers`() {
+  fun `a project that finds neither layer starts as a whole, and goes on in layers once it changes`() {
     val version = System.nanoTime().toString() // So that no earlier run has made any of it.
     write(
         "propel.toml",
@@ -242,6 +278,15 @@ internal class LiveLayersTest : SessionTestBase() {
       PropelConnection().open(::println).use {
         assertTrue(warmer.warm(it, warmer.order(readRecipe(), lock = null)).alreadyWarm)
       }
+      first.stop()
+
+      val second = timed("the next session, nothing changed") { beginEarly() }
+      assertStartedEarlyFrom(LayerPolicy.NEVER)
+      assertHeard("Base snapshot found")
+      assertUnheard("checkpoint:")
+      assertUnheard("Built as a whole")
+      assertHeard("${LivePlugin.FOUND}GOLD_BLOCK")
+      assertTrue(warmers().isEmpty(), "layer 0 is there")
 
       timed("the first change that takes the layers") {
         write("dev/starter.yml", "greeting: another one\n")
@@ -252,10 +297,13 @@ internal class LiveLayersTest : SessionTestBase() {
       assertHeard("${LivePlugin.LIBRARY_KNEW}yes")
       assertHeard("${LivePlugin.FOUND}GOLD_BLOCK")
       join()
-      first.stop()
+      second.stop()
 
-      timed("the next session") { beginHere(smartCold = true) }.stop()
+      val third = timed("a session once there is layer 1") { beginEarly() }
       assertHeard("Base snapshot found")
+      assertUnheard("checkpoint:")
+      assertStartedEarlyFrom(LayerPolicy.ALWAYS)
+      third.stop()
     } finally {
       endSessions()
       removeUpperLayers()
@@ -283,16 +331,21 @@ internal class LiveLayersTest : SessionTestBase() {
     }
   }
 
-  /** The snapshot that a session with this [policy] would start from now, if there is one. */
   private fun remove(policy: LayerPolicy) {
+    PropelConnection().open(::println).use { propel ->
+      lookFor(propel, policy)?.let(propel::removeSnapshot)
+    }
+  }
+
+  /** The snapshot that a session with this [policy] would start from now, if there is one. */
+  private fun lookFor(propel: PropelClient, policy: LayerPolicy): String? {
     val snapshots = BaseSnapshots(project.toPath(), embedded, DevCache(cacheDir), tuning, policy)
     val dynamic = ModeSelection(ReloadMode.DYNAMIC, null, instant = true)
-    PropelConnection().open(::println).use { propel ->
-      snapshots
-          .remembered(readRecipe(), metadata, dynamic)
-          ?.let { snapshots.look(propel, it) }
-          ?.let { propel.removeSnapshot(it.id) }
-    }
+    return snapshots
+        .remembered(readRecipe(), metadata, dynamic)
+        .firstNotNullOfOrNull { snapshots.look(propel, it) }
+        ?.snapshot
+        ?.id
   }
 
   /** As one that `propel build` wrote, with something in it that only concerns the project. */

@@ -114,6 +114,9 @@ internal class LayeredSnapshotPreparer(
                 }
                 .toSortedMap()
 
+    /** Whether there is a layer 1. If not, layer 0 is the snapshot. */
+    val hasUpperLayer = content.isNotEmpty()
+
     /** Another one for whatever is another in either layer. */
     val digest = digestOf(listOf(order.digest, described()))
 
@@ -124,11 +127,10 @@ internal class LayeredSnapshotPreparer(
      * so that whoever finds it needs to know nothing else. [bare] is the id of layer 0.
      */
     fun nameOn(bare: String): String =
-        if (content.isEmpty()) bare
-        else PREFIX + digestOf(listOf(bare, described())).take(NAME_CHARS)
+        if (hasUpperLayer) PREFIX + digestOf(listOf(bare, described())).take(NAME_CHARS) else bare
   }
 
-  /** The snapshot that [prepare] is likely to come to, or null when layer 0 is not known. */
+  /** The snapshot that an earlier [prepare] may have made, or null when layer 0 is not known. */
   fun remembered(work: Work): RememberedSnapshot? =
       layerZero.remembered(work.order)?.let {
         val name = work.nameOn(it)
@@ -141,8 +143,9 @@ internal class LayeredSnapshotPreparer(
       }
 
   /**
-   * Throws a [LayerException] when layer 1 cannot be made. What is wrong with layer 0, with the
-   * connection to Propel or with the room there would be wrong with any other snapshot too.
+   * Makes the one that is not there as [remembered]. Throws a [LayerException] when layer 1 cannot
+   * be made. What is wrong with layer 0, with the connection to Propel or with the room there would
+   * be wrong with any other snapshot too.
    *
    * Null when neither layer is there, and it is not to [make both][makesBoth]: each takes a server
    * of its own, and a snapshot of that.
@@ -156,12 +159,7 @@ internal class LayeredSnapshotPreparer(
       builder: Builder,
       onProgress: (BuildProgress) -> Unit = {},
   ): Prepared? {
-    remembered(work)?.let { known ->
-      lookup.find(client, known.idOrName)?.let {
-        return Prepared(known.asBase(it))
-      }
-    }
-    if (work.content.isEmpty()) {
+    if (!work.hasUpperLayer) {
       return Prepared(work.base(layerZero.build(client, work.order, onProgress)))
     }
     val known = layerZero.find(client, work.order)

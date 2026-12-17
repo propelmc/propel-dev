@@ -127,10 +127,10 @@ internal class ServerHost(
   }
 
   /** Only reads: for a guess, Propel is never to build anything or to ask anybody else. */
-  private fun look(client: PropelClient, plan: Plan): EarlyStart.Found? {
-    val known = remembered(plan) ?: return null
-    return snapshots.look(client, known)?.let { EarlyStart.Found(known.digest, known.asBase(it)) }
-  }
+  private fun look(client: PropelClient, plan: Plan): EarlyStart.Found? =
+      remembered(plan).firstNotNullOfOrNull { known ->
+        snapshots.look(client, known)?.let { EarlyStart.Found(known.digest, it) }
+      }
 
   private fun remembered(plan: Plan) =
       snapshots.remembered(plan.serverRecipe(), plan.metadata, plan.selection)
@@ -143,8 +143,9 @@ internal class ServerHost(
   private fun snapshotOfEarly(plan: Plan): BaseSnapshot? {
     val found = early?.found() ?: return null
     return remembered(plan)
-        ?.takeIf { it.digest == found.digest && it.devWorld == found.base.devWorld }
+        .find { it.digest == found.digest && it.devWorld == found.base.devWorld }
         ?.asBase(found.base.snapshot)
+        ?.copy(toWarm = found.base.toWarm)
   }
 
   /** Makes the early server the session's, if there is one and it is of any use. */

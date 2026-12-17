@@ -10,7 +10,6 @@ import dev.propelmc.cli.gradle.ProjectMetadata
 import dev.propelmc.cli.propel.BuildProgress
 import dev.propelmc.cli.propel.PropelApiException
 import dev.propelmc.cli.propel.PropelClient
-import dev.propelmc.cli.propel.Snapshot
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 
@@ -21,11 +20,12 @@ internal enum class LayerPolicy {
 
   /**
    * Yes, but a project with a layer 1 of its own has to find layer 0 made. To build the server as a
-   * whole takes one server and one snapshot of it, and to make both layers takes two of each.
+   * whole takes one server and one snapshot of it, and to make both layers takes two of each. What
+   * was built so serves for as long as nothing in it changes, and only then is layer 1 made.
    */
   ON_WARM,
 
-  /** Yes, also when both have to be made first. */
+  /** Yes, also when both have to be made first, or when there is one that was built as a whole. */
   ALWAYS,
 }
 
@@ -75,7 +75,7 @@ internal class BaseSnapshots(
         when (val layering = layering(server)) {
           is Layering.Refused -> Attempt.Failed(layering.reason)
           is Layering.Layers ->
-              attempt(client, inLayers.Work(layering, server.lock), builder, onProgress)
+              attempt(client, server, inLayers.Work(layering, server.lock), builder, onProgress)
         }
     return when (attempt) {
       is Attempt.Made -> attempt.prepared
@@ -96,6 +96,7 @@ internal class BaseSnapshots(
 
   private fun attempt(
       client: PropelClient,
+      server: ProjectServer,
       work: LayeredSnapshotPreparer.Work,
       builder: Builder,
       onProgress: (BuildProgress) -> Unit,
@@ -103,6 +104,11 @@ internal class BaseSnapshots(
     problemOf(work)?.let {
       return Attempt.Failed(it)
     }
+    known(server, work)
+        .firstNotNullOfOrNull { look(client, it) }
+        ?.let {
+          return Attempt.Made(Prepared(it))
+        }
     return try {
       inLayers.prepare(client, work, builder, onProgress)?.let(Attempt::Made)
           ?: Attempt.Failed(FIRST_TIME, toWarm = work.order)
@@ -131,33 +137,44 @@ internal class BaseSnapshots(
               .layers(server.recipe, server.metadata, server.selection)
 
   /**
-   * The snapshot that [prepare] is likely to come to, or null when it may have to be built. Asks
-   * nobody, Propel included, so whoever wants to use it has to [look] whether it is still there.
+   * The snapshots that [prepare] would be content with, the best first. It comes to the first that
+   * is still there, and may have to build one if none is. Asks nobody, Propel included, so whoever
+   * wants to use one has to [look].
    */
   fun remembered(
       recipe: PropelToml,
       metadata: ProjectMetadata,
       selection: ModeSelection,
-  ): RememberedSnapshot? {
-    val server = servers.remembered(recipe, metadata, selection) ?: return null
+  ): Sequence<RememberedSnapshot> {
+    val server = servers.remembered(recipe, metadata, selection) ?: return emptySequence()
     val work =
         (layering(server) as? Layering.Layers)
             ?.let { inLayers.Work(it, server.lock) }
-            ?.takeIf { problemOf(it) == null } ?: return asWhole.remembered(server)
-    return inLayers.remembered(work) ?: rememberedUntilWarm(server, work)
+            ?.takeIf { problemOf(it) == null }
+            ?: return listOfNotNull(asWhole.remembered(server)).asSequence()
+    return known(server, work)
   }
 
-  /** What a session began with that ended sooner than its warm-up. */
-  private fun rememberedUntilWarm(server: ProjectServer, work: LayeredSnapshotPreparer.Work) =
-      if (policy != LayerPolicy.ON_WARM) null
-      else asWhole.remembered(server)?.copy(toWarm = work.order)
+  /**
+   * As [remembered], for a server that can be made in layers. The one that was built as a whole is
+   * worked out only for those who get that far, as it takes another look at every file.
+   */
+  private fun known(server: ProjectServer, work: LayeredSnapshotPreparer.Work) = sequence {
+    inLayers.remembered(work)?.let { yield(it) }
+    if (policy == LayerPolicy.ON_WARM && work.hasUpperLayer) {
+      asWhole.remembered(server)?.let { yield(it.copy(toWarm = work.order)) }
+    }
+  }
 
   /** Has the layer 0 of [BaseSnapshot.toWarm] made. Any thread may call it. */
   fun warm(client: PropelClient, order: SnapshotOrder): WarmResult = layerZero.warm(client, order)
 
-  /** The [known] snapshot, if a server can be restored from it. */
-  fun look(client: PropelClient, known: RememberedSnapshot): Snapshot? =
-      lookup.find(client, known.idOrName)
+  /** The [known] snapshot, if a server can be restored from it. Has nothing built. */
+  fun look(client: PropelClient, known: RememberedSnapshot): BaseSnapshot? {
+    val base = lookup.find(client, known.idOrName)?.let(known::asBase) ?: return null
+    val isWarm = base.toWarm?.let { layerZero.find(client, it) } != null
+    return if (isWarm) base.copy(toWarm = null) else base
+  }
 
   /** Propel did not restore a server from it after all, so the next one has to be another. */
   fun markUnusable(base: BaseSnapshot) = lookup.markUnusable(base.snapshot.id)

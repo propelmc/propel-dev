@@ -41,7 +41,7 @@ internal data class RememberedSnapshot(
     val devWorld: DevWorld?,
     /** As [BaseSnapshot.toInstall], or null when it was not made in layers. */
     val waiting: List<PluginJar>? = null,
-    /** As [BaseSnapshot.toWarm]. */
+    /** As [BaseSnapshot.toWarm], but nobody has looked whether it is there. */
     val toWarm: SnapshotOrder? = null,
 ) {
   fun asBase(snapshot: Snapshot) =
