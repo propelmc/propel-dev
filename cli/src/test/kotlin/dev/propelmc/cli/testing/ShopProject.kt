@@ -1,5 +1,6 @@
 package dev.propelmc.cli.testing
 
+import com.google.gson.Gson
 import dev.propelmc.cli.gradle.ProjectMetadata
 import java.io.File
 
@@ -21,3 +22,11 @@ internal fun shopMetadata(
         resourcesDir = resourcesDir?.path.orEmpty(),
         runtimeClasspath = runtimeClasspath.map { it.path },
     )
+
+/** Leaves what Gradle writes about a build in [projectDir], for whoever goes by the last one. */
+internal fun leaveBuild(projectDir: File, metadata: ProjectMetadata) {
+  File(projectDir, "build/propel/metadata.json").run {
+    parentFile.mkdirs()
+    writeText(Gson().toJson(metadata))
+  }
+}

@@ -102,9 +102,12 @@ data class SeedFile(val dest: String, val url: String, val sha256: String)
 
 /** An entry of `plugins` or `mods`. */
 sealed interface PluginSource {
-  data class Modrinth(val project: String, val version: String) : PluginSource
+  /** A plugin that is published somewhere, and that Propel downloads. */
+  sealed interface Remote : PluginSource
 
-  data class Url(val url: String, val sha256: String) : PluginSource
+  data class Modrinth(val project: String, val version: String) : Remote
+
+  data class Url(val url: String, val sha256: String) : Remote
 
   /** A jar, or a directory of jars, relative to the project. */
   data class Path(val path: String) : PluginSource
@@ -142,7 +145,10 @@ data class SnapshotSpec(
     val maxAge: HumanDuration? = null,
     val debugExec: Boolean? = null,
     val warmupJoin: Boolean? = null,
-    /** Whether the server always starts once before the start that the snapshot is of. */
+    /**
+     * Whether the server starts once before the start that the snapshot is of: always, or, when
+     * false, only if it must. Null leaves it to Propel, which does so for most plugins' sake.
+     */
     val bake: Boolean? = null,
 )
 

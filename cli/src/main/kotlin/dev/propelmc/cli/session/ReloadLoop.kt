@@ -86,6 +86,9 @@ internal class ReloadLoop(
   /**
    * Builds the plugin and starts a server with it. Throws a [SessionFailedException] for a project
    * that does not use Propel's Gradle plugin: there is nothing that a session could run.
+   *
+   * If an earlier session has left all that a server needs, one starts while Gradle compiles. It is
+   * used if the build needs that very server, and is gone by the end of the round if not.
    */
   fun start(): PhaseEnd = reload(Changes.NONE)
 
@@ -93,6 +96,7 @@ internal class ReloadLoop(
   fun reload(changes: Changes): PhaseEnd = round { began ->
     take(changes)
     val current = liveServer()
+    if (isFirstRound && options.parallelStart) planner.foresee()?.let(host::startEarly)
     val compiled = compile(current, began) ?: return@round PhaseEnd.Waiting
     val next = planner.plan(compiled)
     if (current != null && !changes.force) {
@@ -225,7 +229,14 @@ internal class ReloadLoop(
    * Runs one round. What goes wrong with Propel, the recipe or a file is said here, and the session
    * waits for a change that puts it right.
    */
-  private fun round(work: (began: Long) -> PhaseEnd): PhaseEnd {
+  private fun round(work: (began: Long) -> PhaseEnd): PhaseEnd =
+      try {
+        sayingProblems(work)
+      } finally {
+        host.discardEarly()
+      }
+
+  private fun sayingProblems(work: (began: Long) -> PhaseEnd): PhaseEnd {
     val problems =
         try {
           return work(System.currentTimeMillis())
@@ -305,7 +316,8 @@ internal class ReloadLoop(
         try {
           starting { host.spawn(snapshot, next) }
         } catch (e: PropelApiException) {
-          if (made == null || !e.isSnapshotUnusable) throw e
+          val isFresh = made == null && !snapshot.isRemembered
+          if (isFresh || !e.isSnapshotUnusable) throw e
           return replace(null, delivery)
         }
     return serve(fresh, Base(next, snapshot), delivery)

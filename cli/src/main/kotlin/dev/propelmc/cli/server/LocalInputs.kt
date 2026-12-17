@@ -6,6 +6,7 @@ import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.RecipePaths
 import dev.propelmc.cli.config.ServerSource
 import dev.propelmc.cli.propel.Blob
+import dev.propelmc.cli.propel.RequestBody
 import dev.propelmc.cli.propel.UploadedFile
 import dev.propelmc.cli.propel.UploadedInputs
 import dev.propelmc.cli.world.WorldTar
@@ -22,7 +23,7 @@ import java.nio.file.Path
 internal class LocalInputs(
     private val projectDir: Path,
     /** Content for paths that are no files in the project, such as the companion's. */
-    private val provided: Map<String, ByteArray> = emptyMap(),
+    private val provided: Map<String, RequestBody> = emptyMap(),
 ) {
   /** [inputs] goes into the request, [blobs] has to be stored before it is sent. */
   class Collected(val inputs: UploadedInputs, val blobs: List<Named>)

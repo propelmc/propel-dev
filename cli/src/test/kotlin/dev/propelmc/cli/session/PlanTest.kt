@@ -10,6 +10,7 @@ import dev.propelmc.cli.config.UnsupportedRecipeException
 import dev.propelmc.cli.gradle.MetadataResult
 import dev.propelmc.cli.gradle.ProjectMetadata
 import dev.propelmc.cli.testing.FakeGradleBridge
+import dev.propelmc.cli.testing.leaveBuild
 import dev.propelmc.cli.testing.shopMetadata
 import dev.propelmc.cli.ui.RecordingTerminal
 import dev.propelmc.cli.ui.TerminalUI
@@ -95,5 +96,22 @@ class PlanTest {
     val native = plan(RequestedMode.NATIVE)
     assertTrue(native.needsSameServerAs(native))
     assertFalse(native.canStartFromBaseOf(native), "the plugin is in it")
+  }
+
+  // ── Before the build ────────────────────────────────────────────────
+
+  @Test
+  fun `the last build tells which server the next one is likely to need`() {
+    assertNull(planner(RequestedMode.AUTO).foresee(), "there was none")
+    leaveBuild(project, shop)
+    assertTrue(plan().canStartFromBaseOf(planner(RequestedMode.AUTO).foresee()!!))
+    assertEquals(emptyList<String>(), gradle.calls.toList())
+  }
+
+  @Test
+  fun `nobody foresees a server that takes the plugin's jar, or that there cannot be`() {
+    leaveBuild(project, shop)
+    assertNull(planner(RequestedMode.NATIVE).foresee())
+    assertNull(planner(RequestedMode.AUTO, "velocity").foresee())
   }
 }

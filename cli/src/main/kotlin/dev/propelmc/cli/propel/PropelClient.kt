@@ -8,6 +8,8 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParseException
 import dev.propelmc.cli.Versions
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.net.URLEncoder
 
 /**
@@ -67,6 +69,47 @@ internal class PropelClient(
     if (hasBlob(blob.sha256)) return false
     uploadBlob(blob.sha256, blob.body)
     return true
+  }
+
+  /**
+   * Writes a blob to [out]. One that is not there is [PropelApiException.NOT_FOUND]. What arrives
+   * is the caller's to check.
+   */
+  fun downloadBlob(sha256: String, out: OutputStream) {
+    val download = request("GET", "/v1/blobs/sha256:$sha256", headers = mapOf("Accept" to OCTETS))
+    val failure =
+        exchange(download) { response ->
+          if (!response.isSuccess) throw errorFrom(response)
+          copy(response.body, out)
+        }
+    failure?.let { throw it }
+  }
+
+  /** Returns why [out] did not take it, which is not Propel's fault and must not look like it. */
+  private fun copy(body: InputStream, out: OutputStream): IOException? {
+    val buffer = ByteArray(COPY_BUFFER)
+    while (true) {
+      val count = body.read(buffer)
+      if (count < 0) return null
+      try {
+        out.write(buffer, 0, count)
+      } catch (e: IOException) {
+        return e
+      }
+    }
+  }
+
+  /**
+   * Has Propel get plugins from where they are published. Returns their jars in the request's
+   * order, each of which [downloadBlob] then has.
+   */
+  fun resolvePlugins(request: ResolvePluginsRequest): List<ResolvedPlugin> {
+    val answer = call(jsonRequest("POST", "/v1/plugins/resolve", gson.toJsonTree(request)))
+    val plugins = read<ResolvedPlugins>(answer).plugins
+    if (plugins.size != request.plugins.size || !plugins.all { it.isSound }) {
+      throw PropelProtocolException("Propel did not say which jars the plugins are")
+    }
+    return plugins
   }
 
   /**
@@ -152,19 +195,15 @@ internal class PropelClient(
   }
 
   /** A server that lives, or null when there is none of that id any more. */
-  fun getInstance(id: String): Instance? =
-      exchange(request("GET", instance(id))) { response ->
-        when {
-          response.status == HTTP_NOT_FOUND -> null
-          response.isSuccess -> read<Instance>(response.body.readBytes().decodeToString())
-          else -> throw errorFrom(response)
-        }
-      }
+  fun getInstance(id: String): Instance? = find(instance(id))
 
   /** Stops a server. One that is gone already is fine. */
   fun killInstance(id: String) {
     call("DELETE", "${instance(id)}?ignore_missing=true")
   }
+
+  /** The snapshot of that id, usable or not, or null when there is none. */
+  fun getSnapshot(id: String): Snapshot? = find("/v1/snapshots/${encode(id)}")
 
   /** Removes a snapshot that no server runs from any more. One that is gone already is fine. */
   fun removeSnapshot(id: String) =
@@ -234,6 +273,16 @@ internal class PropelClient(
       exchange(request) { response ->
         if (!response.isSuccess) throw errorFrom(response)
         response.body.readBytes().decodeToString()
+      }
+
+  /** What is at [path], or null when there is nothing. */
+  private inline fun <reified T : Any> find(path: String): T? =
+      exchange(request("GET", path)) { response ->
+        when {
+          response.status == HTTP_NOT_FOUND -> null
+          response.isSuccess -> read<T>(response.body.readBytes().decodeToString())
+          else -> throw errorFrom(response)
+        }
       }
 
   private fun <T> exchange(request: TransportRequest, handle: (TransportResponse) -> T): T =
@@ -319,6 +368,7 @@ internal class PropelClient(
     private val HTTP_SUCCESS = 200..299
     private const val HTTP_UNAUTHORIZED = 401
     private const val HTTP_NOT_FOUND = 404
+    private const val COPY_BUFFER = 1 shl 16
     private const val BUDGET_MARGIN_MS = 60_000L
     private const val MAX_ERROR_BYTES = 1 shl 20
 

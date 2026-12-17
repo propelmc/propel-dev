@@ -31,10 +31,16 @@ import org.bukkit.plugin.UnknownDependencyException
  * started over: Paper closes the class loader of a plugin that it disables. So these plugins are
  * not in the snapshot at all, only their jars are, and they start once in the life of a server.
  *
- * Propel starts a server twice before its snapshot: once with the network, where the plugins
- * download what they need and make their files, and once more for the snapshot. As the first one
- * stops, [setAside] takes their jars out of Paper's sight. In a restored server [start] puts them
- * back, once their data and the world are there and right before the developer's plugin.
+ * Their jars wait in [directory], out of Paper's sight, and in a restored server [start] puts them
+ * back, once their data and the world are there and right before the developer's plugin. They get
+ * there in one of two ways. Where the CLI can tell who they are, it puts them there with their
+ * list, and the server starts only once before its snapshot. Where it can't, or where they need a
+ * first start, Propel starts the server twice: once with the network, where the plugins download
+ * what they need and make their files, and once more for the snapshot. As the first one stops,
+ * [setAside] moves them.
+ *
+ * **The CLI's `PluginClassifier` mirrors [find], [setAside] and the order**: the same plugins have
+ * to wait either way.
  *
  * In native mode nothing is set aside, as all data is in the server from the start.
  *
@@ -44,11 +50,11 @@ class Dependencies(
     private val server: Server,
     private val logger: Logger,
     private val directory: File,
-    /** Whether the snapshot is one whose plugins wait, by [WAIT_PROPERTY]. */
+    /** Whether the plugins are to be [set aside][setAside] as the server stops. */
     private val wait: Boolean = System.getProperty(WAIT_PROPERTY).toBoolean(),
 ) {
 
-  /** One plugin whose jar is in [directory]. */
+  /** One plugin whose jar is in [directory]. Mirror of the CLI's `BaseSnapshotPreparer.Waiting`. */
   private class Waiting(
       val name: String = "",
       val jar: String = "",
@@ -71,6 +77,7 @@ class Dependencies(
     private set
 
   private val list = File(directory, LIST)
+  private val paperDependencies = mutableMapOf<Plugin, PaperDependencies>()
 
   /** The server has started, and has every plugin that it loads itself. */
   fun serverStarted(companion: Plugin) {
@@ -120,14 +127,28 @@ class Dependencies(
     return others.filter(wanted::contains)
   }
 
-  /** Its own `depend` and `softdepend`, and whoever says `loadbefore` about it. */
+  /**
+   * Its own `depend` and `softdepend`, and whoever says `loadbefore` about it. Paper minds the case
+   * in the latter alone.
+   */
   private fun buildsOn(plugin: Plugin): List<Plugin> {
     val manager = server.pluginManager
-    val description = plugin.description
-    val names = description.provides + plugin.name
-    return (description.depend + description.softDepend).mapNotNull(manager::getPlugin) +
+    val names = plugin.description.provides + plugin.name
+    val used = plugin.description.softDepend + askedForBy(plugin).optional
+    return dependsOn(plugin) +
+        used.mapNotNull(manager::getPlugin) +
         manager.plugins.filter { it != plugin && it.description.loadBefore.any(names::contains) }
   }
+
+  private fun dependsOn(plugin: Plugin): List<Plugin> =
+      (plugin.description.depend + askedForBy(plugin).required).mapNotNull(
+          server.pluginManager::getPlugin
+      )
+
+  private fun askedForBy(plugin: Plugin): PaperDependencies =
+      paperDependencies.getOrPut(plugin) {
+        sourceOf(plugin)?.let(PaperDependencies::of) ?: PaperDependencies.NONE
+      }
 
   private fun startsEarly(plugin: Plugin) = plugin.description.load == PluginLoadOrder.STARTUP
 
@@ -141,7 +162,7 @@ class Dependencies(
     if (!wait || list.exists()) return
     val plugins = server.pluginManager.plugins.toList()
     val jars = find(companion).mapNotNull { plugin -> jarOf(plugin)?.let { plugin to it } }.toMap()
-    val leaving = jars.keys.toMutableList()
+    val leaving = inLoadOrder(jars.keys)
     // Whoever stays must find the plugins it builds on. They stay with it, and what those build on.
     do {
       val needed = (plugins - leaving.toSet() - companion).flatMap(::needs).toSet()
@@ -164,21 +185,41 @@ class Dependencies(
     }
   }
 
+  /**
+   * [plugins] as the server has them, but each after its `depend`. Paper is not that strict with a
+   * circle when it loads all of them at once, and refuses the plugin when it loads one at a time.
+   */
+  private fun inLoadOrder(plugins: Set<Plugin>): MutableList<Plugin> {
+    val ordered = mutableListOf<Plugin>()
+    val begun = mutableSetOf<Plugin>()
+    fun load(plugin: Plugin) {
+      if (plugin !in plugins || !begun.add(plugin)) return
+      dependsOn(plugin).forEach(::load)
+      ordered += plugin
+    }
+    plugins.forEach(::load)
+    return ordered
+  }
+
   /** What [plugin] cannot start without, or would start differently. */
   private fun needs(plugin: Plugin): List<Plugin> =
       // A plugin with an early start is enabled before all others. At best it finds them loaded and
       // not yet enabled, so only a missing `depend` makes a difference to it.
-      if (startsEarly(plugin)) plugin.description.depend.mapNotNull(server.pluginManager::getPlugin)
-      else buildsOn(plugin)
+      if (startsEarly(plugin)) dependsOn(plugin) else buildsOn(plugin)
 
   /** The jar that Paper loaded [plugin] from, or null for one that it cannot load later. */
-  private fun jarOf(plugin: Plugin): File? {
-    val source = plugin.javaClass.protectionDomain?.codeSource?.location ?: return null
-    if (source.protocol != "file") return null
-    val jar = File(source.toURI())
-    if (!jar.isFile || !inPlugins(jar.name).isFile) return null
-    return jar.takeUnless { JarFile(it).use { open -> open.getEntry(PAPER_PLUGIN_YML) != null } }
-  }
+  private fun jarOf(plugin: Plugin): File? =
+      sourceOf(plugin)
+          ?.takeIf { inPlugins(it.name).isFile }
+          ?.takeUnless { JarFile(it).use { jar -> jar.getEntry(PAPER_PLUGIN_YML) != null } }
+
+  private fun sourceOf(plugin: Plugin): File? =
+      plugin.javaClass.protectionDomain
+          ?.codeSource
+          ?.location
+          ?.takeIf { it.protocol == "file" }
+          ?.let { File(it.toURI()) }
+          ?.takeIf { it.isFile }
 
   private fun aside(jar: String) = File(directory, jar)
 
@@ -271,9 +312,13 @@ class Dependencies(
      */
     const val WAIT_PROPERTY = "propel-dev.dependencies-wait"
 
-    /** In the server's `.propel-dev`. */
+    /**
+     * In the server's `.propel-dev`. With that, mirror of the CLI's
+     * `RecipeSynthesizer.WAITING_DIR`.
+     */
     const val DIRECTORY = "waiting"
 
+    /** In [DIRECTORY]. Mirror of the CLI's `RecipeSynthesizer.WAITING_LIST_NAME`. */
     private const val LIST = "plugins.json"
     private val GSON = Gson()
   }

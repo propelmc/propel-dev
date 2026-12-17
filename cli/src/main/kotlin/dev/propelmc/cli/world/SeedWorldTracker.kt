@@ -3,10 +3,10 @@ package dev.propelmc.cli.world
 import dev.propelmc.cli.commands.CleanCommand
 import dev.propelmc.cli.config.DevWorld
 import dev.propelmc.cli.propel.Blob
+import dev.propelmc.cli.util.replaceFile
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
-import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.deleteRecursively
 
@@ -113,10 +113,8 @@ internal class SeedWorldTracker(
       Files.deleteIfExists(digests)
       return
     }
-    Files.createDirectories(stateDir)
-    val temporary = stateDir.resolve("$DIGEST_FILE.tmp")
-    Files.writeString(temporary, byName.entries.joinToString("") { "${it.value}  ${it.key}\n" })
-    Files.move(temporary, digests, ATOMIC_MOVE, REPLACE_EXISTING)
+    val lines = byName.entries.joinToString("") { "${it.value}  ${it.key}\n" }
+    replaceFile(digests) { Files.writeString(it, lines) }
   }
 
   companion object {

@@ -29,6 +29,8 @@ import dev.propelmc.cli.propel.PropelConnection
 import dev.propelmc.cli.propel.SpawnRequest
 import dev.propelmc.cli.server.BaseSnapshot
 import dev.propelmc.cli.server.BaseSnapshotPreparer
+import dev.propelmc.cli.server.DevCache
+import dev.propelmc.cli.server.EmbeddedJars
 import dev.propelmc.cli.sync.StateSync
 import dev.propelmc.cli.world.DevWorldStore
 import dev.propelmc.cli.world.SeedWorldTracker
@@ -61,6 +63,7 @@ import org.junit.jupiter.api.io.TempDir
 class LiveSessionTest {
 
   @TempDir lateinit var project: Path
+  @TempDir lateinit var cache: Path
   private val output = File(System.getProperty("propel.live.output"))
   private val log = CopyOnWriteArrayList<String>()
   private val scope = SyncScope(LivePlugin.WORLD, LivePlugin.NAME, listOf(LivePlugin.LIBRARY))
@@ -82,7 +85,7 @@ class LiveSessionTest {
                   properties = worldProperties + ("online-mode" to false),
               ),
           plugins = listOf(PluginSource.Path("libs/library.jar")),
-          // With "nat" Propel would start the server only once, were it not for `snapshot.bake`.
+          // With "nat" Propel starts a server only once, unless `snapshot.bake` says otherwise.
           network = NetworkSpec(egress = System.getProperty("propel.live.egress")),
           // Small, so that it fits beside whatever else runs.
           vm = VmSpec(memoryMib = 1280),
@@ -154,16 +157,17 @@ class LiveSessionTest {
 
   private fun prepare(propel: PropelClient): BaseSnapshot {
     LivePlugin.writeLibrary(project.resolve("libs/library.jar"))
-    val preparer = BaseSnapshotPreparer(project, propel)
+    val preparer = BaseSnapshotPreparer(project, EmbeddedJars.load(), DevCache(cache))
     val mode = ModeSelection(ReloadMode.DYNAMIC, null, instant = true)
     val base =
         timed("base snapshot") {
-          preparer.prepare(recipe, metadata, mode) { step ->
+          preparer.prepare(propel, recipe, metadata, mode) { step ->
             step.msg?.let { println("  ${step.phase}: $it") }
           }
         }
     println("  ${base.snapshot.id}, ${if (base.snapshot.cached) "cached" else "built"}")
-    val again = timed("base snapshot, unchanged") { preparer.prepare(recipe, metadata, mode) }
+    val again =
+        timed("base snapshot, unchanged") { preparer.prepare(propel, recipe, metadata, mode) }
     assertTrue(again.snapshot.cached)
     assertEquals(base.snapshot.id, again.snapshot.id)
     return base
@@ -198,7 +202,10 @@ class LiveSessionTest {
     assertSame(SeedWorldTracker.State.NEW, SeedWorldTracker(project).prepare(devWorld))
 
     deploy(server, token) { sync ->
-      awaitLog("${LivePlugin.LIBRARY_KNEW}yes") // From the bake, where it ran once.
+      // Where Paper would have to translate the library's names, the snapshot's server starts twice
+      // and the library ran in the first start. Elsewhere it has never run before.
+      val ranBefore = System.getProperty("propel.live.paper").startsWith("1.21")
+      awaitLog("${LivePlugin.LIBRARY_KNEW}${if (ranBefore) "yes" else "null"}")
       awaitLog("${LivePlugin.FOUND}AIR")
       val pulled = timed("pull the new world") { ok(sync.pull(scope)) }
       println("  ${pulled.changes}")

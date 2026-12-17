@@ -16,7 +16,6 @@ import dev.propelmc.cli.propel.PropelUnreachableException
 import dev.propelmc.cli.propel.SpawnRequest
 import dev.propelmc.cli.server.BaseSnapshot
 import dev.propelmc.cli.server.BaseSnapshotPreparer
-import dev.propelmc.cli.server.EmbeddedJars
 import dev.propelmc.cli.ui.TerminalUI
 import dev.propelmc.cli.util.rethrowInterrupt
 import java.io.File
@@ -61,7 +60,7 @@ internal class ServerHost(
     private val projectDir: File,
     private val ui: TerminalUI,
     private val limits: SessionLimits,
-    private val embedded: EmbeddedJars,
+    private val preparer: BaseSnapshotPreparer,
     private val relay: PortRelay?,
     private val connect: () -> PropelClient,
 ) : AutoCloseable {
@@ -78,16 +77,94 @@ internal class ServerHost(
   private val disposable = mutableSetOf<String>()
   private val reported = mutableSetOf<String>()
 
+  /** The server that started before anybody knew whether it is the one, until that is known. */
+  @Volatile private var early: EarlyStart? = null
+
   /** The last snapshot, if the next session may start from it. */
   private var worthKeeping: String? = null
 
   /** Where players join [server]. */
   fun addressOf(server: DevServer) = relay?.address ?: server.game
 
+  // ── The early server ────────────────────────────────────────────────
+
+  /**
+   * Has a server start for [plan] before anybody knows whether it is the right one, if Propel still
+   * has the snapshot for it. The next [snapshot] and [spawn] take it over if it is. Otherwise it
+   * ends with [discardEarly]. Only for a session that has no server.
+   */
+  fun startEarly(plan: Plan) {
+    val propel = client
+    early =
+        EarlyStart(plan, look = { look(propel, plan) }) {
+              propel.killInstance(name) // What an earlier session left behind.
+              spawn(propel, it.base, plan, capacityMs = 0)
+            }
+            .begin()
+  }
+
+  /** Only reads: for a guess, Propel is never to build anything or to ask anybody else. */
+  private fun look(client: PropelClient, plan: Plan): EarlyStart.Found? {
+    val known = remembered(plan) ?: return null
+    val snapshot = client.getSnapshot(known.snapshot)?.takeIf { it.eligible } ?: return null
+    return EarlyStart.Found(
+        known.digest,
+        BaseSnapshot(snapshot.copy(cached = true), known.devWorld, isRemembered = true),
+    )
+  }
+
+  private fun remembered(plan: Plan) =
+      preparer.remembered(plan.serverRecipe(), plan.metadata, plan.selection)
+
+  /**
+   * What the early server starts from, if that is what [plan] needs. Looks at the files again, as
+   * the build may have changed one that goes into the snapshot, such as a sibling project's jar.
+   */
+  private fun snapshotOfEarly(plan: Plan): BaseSnapshot? {
+    val found = early?.takeIf { plan.canStartFromBaseOf(it.plan) }?.found() ?: return null
+    return found.base.takeIf { remembered(plan)?.digest == found.digest }
+  }
+
+  /** Makes the early server the session's, if there is one and it is of any use. */
+  private fun adoptEarly(): DevServer? {
+    val instance = early?.server()
+    if (instance != null) {
+      try {
+        return attach(instance, withCompanion = true).also {
+          early = null
+          worthKeeping = instance.snapshot
+        }
+      } catch (e: IOException) {
+        e.rethrowInterrupt() // Otherwise the next one may do better.
+      }
+    }
+    discardEarly()
+    return null
+  }
+
+  /** Ends the early server, if nothing came of it. Returns once no more comes of it, either. */
+  fun discardEarly() {
+    val mayRun = early?.cancel() ?: return
+    early = null
+    if (!mayRun) return
+    try {
+      client.killInstance(name)
+    } catch (_: PropelUnreachableException) {
+      // No server survives its daemon, and nobody has heard of this one.
+    } catch (e: PropelException) {
+      sayItStays(e)
+    }
+  }
+
+  // ── Snapshots and servers ───────────────────────────────────────────
+
   fun snapshot(plan: Plan, onProgress: (BuildProgress) -> Unit): BaseSnapshot {
+    snapshotOfEarly(plan)?.let {
+      return it
+    }
+    discardEarly()
     val base = reconnecting {
-      BaseSnapshotPreparer(projectDir.toPath(), it, embedded)
-          .prepare(plan.serverRecipe(), plan.metadata, plan.selection, onProgress)
+      preparer.prepare(it, plan.serverRecipe(), plan.metadata, plan.selection, onProgress)
     }
     // Every build makes one, natively. Without the session's own state in it, it is the recipe's
     // with the plugin, which somebody else may have built.
@@ -97,31 +174,38 @@ internal class ServerHost(
   }
 
   /** Starts a server for [plan] from [base], in place of any other that this project has. */
-  fun spawn(base: BaseSnapshot, plan: Plan): DevServer = reconnecting {
-    relay?.target = null
-    it.killInstance(name)
-    val id = base.snapshot.id
-    worthKeeping = id.takeUnless { plan.isSnapshotOwn }
-    dispose(except = id)
-    val instance =
-        it.spawnInstance(
-            SpawnRequest(
-                snapshot = id,
-                name = name,
-                metadata = if (plan.hasCompanion) metadata(base) else null,
-                timeoutMs = limits.readyMs,
-                waitCapacityMs = limits.capacityMs,
-            )
-        )
-    try {
-      // The plugin was already there when the snapshot was taken, so it has said something.
-      attach(instance, plan.hasCompanion, logFrom = if (plan.isNative) 0 else null)
-    } catch (e: IOException) {
-      e.rethrowInterrupt()
-      kill(null) // It runs, and nobody can use it.
-      throw e
-    }
-  }
+  fun spawn(base: BaseSnapshot, plan: Plan): DevServer =
+      adoptEarly()
+          ?: reconnecting {
+            relay?.target = null
+            it.killInstance(name) // Its room goes to this one, and so does that of its snapshot.
+            val id = base.snapshot.id
+            worthKeeping = id.takeUnless { plan.isSnapshotOwn }
+            dispose(except = id)
+            val instance = spawn(it, base, plan, limits.capacityMs)
+            try {
+              // The plugin was already there when the snapshot was taken, so it has said something.
+              attach(instance, plan.hasCompanion, logFrom = if (plan.isNative) 0 else null)
+            } catch (e: IOException) {
+              e.rethrowInterrupt()
+              kill(null) // It runs, and nobody can use it.
+              throw e
+            }
+          }
+
+  /** The call alone, after which nobody but Propel knows of the server. */
+  private fun spawn(client: PropelClient, base: BaseSnapshot, plan: Plan, capacityMs: Long) =
+      client.spawnInstance(
+          SpawnRequest(
+              snapshot = base.snapshot.id,
+              name = name,
+              metadata = if (plan.hasCompanion) metadata(base) else null,
+              timeoutMs = limits.readyMs,
+              waitCapacityMs = capacityMs,
+              // One whose start was broken off may hold the name for another moment.
+              replace = true,
+          )
+      )
 
   /**
    * Removes the snapshots that only a server from them needed, which must be gone. Never fails:
@@ -267,18 +351,26 @@ internal class ServerHost(
   fun kill(server: DevServer?): Boolean {
     relay?.target = null
     server?.close()
+    early?.cancel() // Or it would still come after this.
+    early = null
     // By its id first: from then on, Propel refuses to finish a reset of it.
-    for (id in listOfNotNull(server?.id, name)) {
+    return end(listOfNotNull(server?.id, name))
+  }
+
+  private fun end(servers: List<String>): Boolean {
+    for (id in servers) {
       try {
         client.killInstance(id)
       } catch (e: PropelException) {
-        // One that is gone already is no error, so something else is wrong.
-        ui.warning("Could not stop the server: ${e.message}")
+        sayItStays(e)
         return false
       }
     }
     return true
   }
+
+  /** One that is gone already is no error, so something else is wrong. */
+  private fun sayItStays(e: PropelException) = ui.warning("Could not stop the server: ${e.message}")
 
   /** Runs [call], and once more when the daemon has gone to sleep or has been replaced. */
   private fun <T> reconnecting(call: (PropelClient) -> T): T =

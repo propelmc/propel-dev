@@ -2,6 +2,7 @@ package dev.propelmc.cli.propel
 
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
+import dev.propelmc.cli.config.PluginSource
 
 /*
  * The parts of Propel's HTTP API v1 that a dev session uses, as `docs/api-v1.md` in Propel has
@@ -22,6 +23,55 @@ internal data class Health(
 
 /** `POST /v1/blobs`. */
 internal data class StoredBlob(val sha256: String = "", val bytes: Long = 0)
+
+/** `POST /v1/plugins/resolve`. */
+internal class ResolvePluginsRequest(
+    /** A recipe's `server.type`, which decides which versions fit. */
+    val serverType: String,
+    /** Each a [String] (`modrinth:<project>@<version>`) or a [PluginAddress]. */
+    val plugins: List<Any>,
+    /** The text of a `propel.lock`. What it pins is taken as pinned. */
+    val lock: String? = null,
+) {
+  companion object {
+    fun of(serverType: String, plugins: List<PluginSource.Remote>, lock: String? = null) =
+        ResolvePluginsRequest(
+            serverType,
+            plugins.map {
+              when (it) {
+                is PluginSource.Modrinth -> "modrinth:${it.project}@${it.version}"
+                is PluginSource.Url -> PluginAddress(it.url, it.sha256)
+              }
+            },
+            lock,
+        )
+  }
+}
+
+internal class PluginAddress(val url: String, val sha256: String)
+
+internal data class ResolvedPlugins(val plugins: List<ResolvedPlugin> = emptyList())
+
+/** A plugin's jar, which Propel has in its store. */
+internal data class ResolvedPlugin(
+    /** What a build installs it as in `plugins/`. */
+    val filename: String = "",
+    /** `sha256:<hex>`. */
+    val sha256: String = "",
+    val bytes: Long = 0,
+) {
+  /** The digest alone, as the calls about blobs take it. */
+  val digest: String
+    get() = sha256.removePrefix("sha256:")
+
+  /** Whether both are what Propel promises: a plain file name, and a digest. */
+  val isSound: Boolean
+    get() = JAR_NAME.matches(filename) && Blob.isDigest(digest)
+
+  private companion object {
+    val JAR_NAME = Regex("""[^./\\:\p{Cntrl}][^/\\:\p{Cntrl}]*\.jar""", RegexOption.IGNORE_CASE)
+  }
+}
 
 /** `POST /v1/snapshots`. Not a data class: printing one would print a whole recipe. */
 internal class CreateSnapshotRequest(
@@ -64,6 +114,8 @@ internal data class Snapshot(
     val lock: JsonObject? = null,
     val createdAt: String = "",
     val expiresAt: String? = null,
+    /** Whether a server can be restored from it, which one that expired or is stale cannot. */
+    val eligible: Boolean = false,
 )
 
 /** `POST /v1/instances`. Not a data class: [metadata] holds the session's token. */
@@ -76,6 +128,8 @@ internal class SpawnRequest(
     val timeoutMs: Long = DEFAULT_READY_TIMEOUT_MS,
     /** How long to wait for room on the host before failing with `capacity_exhausted`. */
     val waitCapacityMs: Long = 0,
+    /** Whether to end a server that still has [name]. Otherwise it is in the way. */
+    val replace: Boolean = false,
 ) {
   companion object {
     const val DEFAULT_READY_TIMEOUT_MS = 30_000L

@@ -52,6 +52,6 @@ warmup     = [ { line = "lp creategroup base", expect = "successfully created", 
 settle     = "3s"
 warmup_join = true              # default: on unless online-mode or white-list is on
 prep       = true
-bake       = false              # true: never a single-boot build
+# bake     = true               # true: never a single-boot build; false: one despite plugins
 max_age    = "7d"
 debug_exec = true

@@ -5,18 +5,23 @@ import com.google.gson.JsonParser
 import dev.propelmc.cli.config.DevWorld
 import dev.propelmc.cli.config.FileCopy
 import dev.propelmc.cli.config.ModeSelection
+import dev.propelmc.cli.config.NetworkSpec
 import dev.propelmc.cli.config.PluginSource
 import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.PropelTomlReader
 import dev.propelmc.cli.config.ReloadMode
 import dev.propelmc.cli.config.ServerSource
 import dev.propelmc.cli.config.ServerSpec
+import dev.propelmc.cli.config.SnapshotSpec
+import dev.propelmc.cli.config.SnapshotTuning
 import dev.propelmc.cli.gradle.ProjectMetadata
 import dev.propelmc.cli.propel.Blob
 import dev.propelmc.cli.propel.BuildProgress
 import dev.propelmc.cli.propel.PropelApiException
 import dev.propelmc.cli.propel.PropelClient
 import dev.propelmc.cli.testing.FakePropelDaemon
+import dev.propelmc.cli.testing.jarBytes
+import dev.propelmc.cli.testing.writeJar
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
@@ -37,12 +42,15 @@ class BaseSnapshotPreparerTest {
   @TempDir lateinit var project: Path
   private val stored = ConcurrentHashMap<String, ByteArray>()
   private var build = "build-fresh.ndjson"
+  private var resolved = ""
 
   private val daemon = FakePropelDaemon.tcp { request ->
     val name = request.headers["propel-sha256"] ?: request.path.substringAfterLast('/')
     val sha256 = name.removePrefix("sha256:")
     when (request.method) {
       "HEAD" -> FakePropelDaemon.raw(ByteArray(0), if (stored.containsKey(sha256)) 200 else 404)
+      "GET" -> FakePropelDaemon.raw(stored.getValue(sha256))
+      "POST" if request.path == "/v1/plugins/resolve" -> FakePropelDaemon.json(resolved)
       "POST" if request.path.startsWith("/v1/blobs") -> {
         stored[sha256] = request.body
         FakePropelDaemon.json("""{"sha256":"$sha256","bytes":${request.body.size}}""")
@@ -65,6 +73,7 @@ class BaseSnapshotPreparerTest {
           softdepend = listOf("LuckPerms", "Vault"),
       )
   private val dynamic = ModeSelection(ReloadMode.DYNAMIC, null, instant = true)
+  private val native = ModeSelection(ReloadMode.NATIVE, "reason", instant = true)
   private val recipe = PropelToml(ServerSpec("paper", ServerSource.Managed("26.3"), eula = true))
 
   @AfterEach
@@ -80,10 +89,16 @@ class BaseSnapshotPreparerTest {
   }
 
   private val progress = mutableListOf<BuildProgress>()
+  @TempDir lateinit var cache: Path
+  private val preparer by lazy {
+    BaseSnapshotPreparer(project, embedded, DevCache(cache), SnapshotTuning(vcpus = 2))
+  }
 
   private fun prepare(recipe: PropelToml = this.recipe, selection: ModeSelection = dynamic) =
-      BaseSnapshotPreparer(project, client, embedded)
-          .prepare(recipe, metadata, selection, progress::add)
+      preparer.prepare(client, recipe, metadata, selection, progress::add)
+
+  private fun remembered(recipe: PropelToml = this.recipe, selection: ModeSelection = dynamic) =
+      preparer.remembered(recipe, metadata, selection)
 
   /** The body of the one request for a snapshot. */
   private fun request(): JsonObject =
@@ -91,6 +106,13 @@ class BaseSnapshotPreparerTest {
           .asJsonObject
 
   private fun JsonObject.sentRecipe() = PropelTomlReader.read(get("recipe").asString)
+
+  /** What was sent for the server to have at [dest]. */
+  private fun sentFile(dest: String): ByteArray {
+    val index = request().sentRecipe().files.indexOfFirst { it.dest == dest }
+    val files = request().getAsJsonObject("inputs").getAsJsonObject("files")
+    return stored.getValue(files.get("$index").asString)
+  }
 
   private fun companionSent(): ByteArray {
     val inputs = request().getAsJsonObject("inputs").getAsJsonObject("plugins")
@@ -113,9 +135,8 @@ class BaseSnapshotPreparerTest {
 
     assertTrue(base.snapshot.id.isNotEmpty())
     assertEquals(DevWorld("world", null, emptyMap()), base.devWorld)
-    val agent = request().getAsJsonObject("inputs").getAsJsonObject("files").get("0").asString
-    assertArrayEquals(embedded.agent, stored[agent])
-    assertEquals(2, stored.size)
+    assertArrayEquals(embedded.agent, sentFile(".propel-dev/propel-dev-agent.jar"))
+    assertEquals(3, stored.size, "and the list of the plugins that wait")
     val sent = request().sentRecipe()
     assertEquals(
         listOf(PluginSource.Path(".propel/session/propel-dev-companion.jar")),
@@ -157,7 +178,7 @@ class BaseSnapshotPreparerTest {
         )
 
     val inputs = request().getAsJsonObject("inputs")
-    assertEquals(setOf("0", "1"), inputs.getAsJsonObject("files").keySet())
+    assertEquals(setOf("0", "1", "2"), inputs.getAsJsonObject("files").keySet())
     assertEquals("a: 1", stored[Blob.of("a: 1".toByteArray()).sha256]!!.decodeToString())
     assertEquals("world", base.devWorld!!.seedPath)
     assertNull(inputs.get("world"), "the dev world comes later, from the CLI")
@@ -168,7 +189,7 @@ class BaseSnapshotPreparerTest {
     prepare()
 
     val (uploads, steps) = progress.partition { it.phase == BaseSnapshotPreparer.UPLOAD }
-    assertEquals(2, uploads.size)
+    assertEquals(3, uploads.size)
     assertTrue(uploads[0].msg!!.startsWith("propel-dev-companion.jar ("), "$uploads")
     assertEquals(progress, uploads + steps)
     assertTrue(steps.isNotEmpty())
@@ -191,6 +212,118 @@ class BaseSnapshotPreparerTest {
     assertFalse(progress.any { it.phase == BaseSnapshotPreparer.UPLOAD })
     val requests = daemon.requests.filter { it.path == "/v1/snapshots" }.map { it.text }
     assertEquals(requests[0], requests[1], "or Propel would build another snapshot")
+  }
+
+  // ── The plugins that wait ───────────────────────────────────────────
+
+  private val list = ".propel-dev/waiting/plugins.json"
+
+  /** Has Propel answer for `modrinth:luckperms@1` with [jar], which it has in its store. */
+  private fun publish(jar: ByteArray) {
+    val digest = Blob.of(jar).sha256
+    stored[digest] = jar
+    resolved =
+        """{"plugins":[{"filename":"LuckPerms-1.jar","sha256":"sha256:$digest","bytes":1}]}"""
+  }
+
+  private val luckperms = PluginSource.Modrinth("luckperms", "1")
+
+  @Test
+  fun `the jars that wait are sent with a list that the companion can read`() {
+    writeJar(
+        project.resolve("libs/Vault.jar").toFile(),
+        "plugin.yml" to "name: Vault\nprovides: [Economy]",
+    )
+    val jar = jarBytes("plugin.yml" to "name: LuckPerms\ndepend: [Vault]")
+    publish(jar)
+
+    prepare(recipe.copy(plugins = listOf(luckperms, PluginSource.Path("libs/Vault.jar"))))
+
+    assertArrayEquals(jar, sentFile(".propel-dev/waiting/LuckPerms-1.jar"))
+    assertArrayEquals(
+        Files.readAllBytes(project.resolve("libs/Vault.jar")),
+        sentFile(".propel-dev/waiting/Vault.jar"),
+    )
+    assertEquals(
+        """[{"name":"Vault","jar":"Vault.jar","provides":["Economy"]},""" +
+            """{"name":"LuckPerms","jar":"LuckPerms-1.jar","provides":[]}]""",
+        sentFile(list).decodeToString(),
+    )
+    assertEquals(false, request().sentRecipe().snapshot.bake)
+    assertEquals("resolve", progress.first().phase)
+    assertTrue(progress.none { "LuckPerms" in it.msg.orEmpty() }, "Propel has that one already")
+  }
+
+  @Test
+  fun `where nobody waits, the list is empty`() {
+    prepare()
+
+    assertEquals("[]", sentFile(list).decodeToString())
+  }
+
+  @Test
+  fun `where the server starts with them, or twice, the jars only tell whose they are, once`() {
+    write(metadata.jarPath, "the plugin")
+    publish(jarBytes("plugin.yml" to "name: LuckPerms"))
+    val recipe = recipe.copy(plugins = listOf(luckperms))
+    prepare(recipe, native)
+    assertTrue(request().sentRecipe().files.none { it.dest == list })
+    assertTrue(luckperms in request().sentRecipe().plugins)
+    prepare(recipe, native)
+    prepare(recipe.copy(snapshot = SnapshotSpec(bake = true)))
+
+    assertEquals(1, daemon.requests.count { it.path == "/v1/plugins/resolve" })
+  }
+
+  @Test
+  fun `the project's own plugin from elsewhere is never there beside its build`() {
+    write(metadata.jarPath, "the plugin")
+    publish(jarBytes("plugin.yml" to "name: Shop"))
+
+    prepare(recipe.copy(plugins = listOf(luckperms)), native)
+
+    assertEquals(PluginSource.Path(metadata.jarPath), request().sentRecipe().plugins.first())
+  }
+
+  @Test
+  fun `a server that starts twice is remembered, whether or not the jars are known`() {
+    val twice = recipe.copy(plugins = listOf(luckperms), snapshot = SnapshotSpec(bake = true))
+    resolved = """{"plugins":[]}""" // Which tells nothing.
+    val base = prepare(twice)
+    assertEquals(base.snapshot.id, remembered(twice)!!.snapshot)
+  }
+
+  // ── What is known without Propel ────────────────────────────────────
+
+  @Test
+  fun `the snapshot of a request is known until anything about it changes`() {
+    write("config.yml", "a: 1")
+    publish(jarBytes("plugin.yml" to "name: LuckPerms"))
+    val recipe =
+        recipe.copy(
+            plugins = listOf(luckperms),
+            files = listOf(FileCopy("config.yml", "config/shop.yml")),
+        )
+    assertNull(remembered(recipe))
+    val base = prepare(recipe)
+    val asked = daemon.requests.size
+
+    val known = remembered(recipe)!!
+    assertEquals(base.snapshot.id, known.snapshot)
+    assertEquals(base.devWorld, known.devWorld)
+
+    assertNull(remembered(recipe.copy(network = NetworkSpec(ports = listOf(8123)))))
+    assertNull(remembered(recipe, ModeSelection(ReloadMode.NATIVE, null, instant = true)))
+    write("config.yml", "a: 2")
+    assertNull(remembered(recipe))
+    write("config.yml", "a: 1")
+    assertEquals(known, remembered(recipe))
+    write("propel.lock", "version = 1")
+    assertNull(remembered(recipe))
+    Files.delete(project.resolve("propel.lock"))
+    metadata = metadata.copy(softdepend = emptyList())
+    assertNull(remembered(recipe), "the companion has other dependencies")
+    assertEquals(asked, daemon.requests.size)
   }
 
   // ── The lock ────────────────────────────────────────────────────────
@@ -221,7 +354,7 @@ class BaseSnapshotPreparerTest {
   fun `a native session bakes the plugin in`() {
     write(metadata.jarPath, "the plugin")
 
-    val base = prepare(selection = ModeSelection(ReloadMode.NATIVE, "reason", instant = true))
+    val base = prepare(selection = native)
 
     assertNull(base.devWorld)
     assertTrue(pluginYml(companionSent()).contains("softdepend: [Vault, LuckPerms]"))

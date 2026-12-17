@@ -3,6 +3,7 @@ package dev.propelmc.cli.testing
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import dev.propelmc.cli.propel.Blob
 import dev.propelmc.cli.propel.PropelClient
 import dev.propelmc.cli.testing.FakePropelDaemon.Companion.json
 import dev.propelmc.cli.testing.FakePropelDaemon.Companion.ndjson
@@ -11,6 +12,7 @@ import dev.propelmc.cli.testing.FakePropelDaemon.Reply
 import dev.propelmc.cli.testing.FakePropelDaemon.Request
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 
@@ -36,6 +38,14 @@ internal class FakePropelHost : AutoCloseable {
   @Volatile var resetProblem: Problem? = null
   @Volatile var removeProblem: Problem? = null
   @Volatile var killProblem: Problem? = null
+  @Volatile var resolveProblem: Problem? = null
+  @Volatile var blobProblem: Problem? = null
+
+  /** Whether a server that is ended is still there when that is answered. */
+  @Volatile var isSlowToKill = false
+
+  /** How many of the next blobs are gone by the time that somebody asks for them. */
+  @Volatile var missingBlobs = 0
 
   /** Another port of this machine that Propel passes on to the servers. */
   @Volatile var alsoForwards: Int? = null
@@ -45,6 +55,24 @@ internal class FakePropelHost : AutoCloseable {
 
   /** Holds builds back until it is opened. */
   @Volatile var buildGate = CountDownLatch(0)
+
+  /** Holds back whether a snapshot is there. */
+  @Volatile var lookGate = CountDownLatch(0)
+
+  /** Holds back the answer that a server is there, which it is by then. */
+  @Volatile var spawnAnswerGate = CountDownLatch(0)
+
+  /** What the recipes name by where it is published: each jar by the name it installs under. */
+  val published = ConcurrentHashMap<String, Pair<String, ByteArray>>()
+
+  /** Whether it is a Propel from before it resolved plugins. */
+  @Volatile var isOld = false
+
+  /** Every call, as `GET /v1/health`. */
+  val calls: List<String>
+    get() = daemon.requests.map { it.toString() }
+
+  fun forgetCalls() = daemon.requests.clear()
 
   /** An error of Propel's, as it words one. */
   class Problem(val code: String, val message: String, val details: String = "{}") {
@@ -106,6 +134,8 @@ internal class FakePropelHost : AutoCloseable {
   /** Ends the daemon, and its servers with it. */
   override fun close() {
     buildGate.countDown()
+    lookGate.countDown()
+    spawnAnswerGate.countDown()
     servers.forEach { it.end() }
     daemon.close()
   }
@@ -115,17 +145,27 @@ internal class FakePropelHost : AutoCloseable {
   private fun answer(request: Request): Reply {
     val path = request.path.substringBefore('?').removePrefix("/v1/")
     val id = path.substringAfter("/").substringBefore("/")
-    return when {
-      request.method == "HEAD" -> raw(ByteArray(0))
-      path == "snapshots" -> build(body(request))
-      path.startsWith("snapshots/") -> removeSnapshot(id)
-      path == "instances" -> spawn(body(request))
-      path.endsWith("/reset") -> reset(id)
-      path.endsWith("/logs") -> logs(id, from = request.path.substringAfter("from=", "0").toInt())
-      request.method == "DELETE" -> kill(id)
-      else -> find(id)?.let { json(describe(it)) } ?: notFound(id)
+    return when (path.substringBefore("/")) {
+      "blobs" -> if (request.method == "HEAD") raw(ByteArray(0)) else blob(id)
+      "plugins" -> if (isOld) notFound(id) else resolve(body(request))
+      "snapshots" ->
+          when (request.method) {
+            "POST" -> build(body(request))
+            "DELETE" -> removeSnapshot(id)
+            else -> look(id)
+          }
+      else -> aboutInstance(path, id, request)
     }
   }
+
+  private fun aboutInstance(path: String, id: String, request: Request): Reply =
+      when {
+        path == "instances" -> spawn(body(request))
+        path.endsWith("/reset") -> reset(id)
+        path.endsWith("/logs") -> logs(id, from = request.path.substringAfter("from=", "0").toInt())
+        request.method == "DELETE" -> kill(id)
+        else -> find(id)?.let { json(describe(it)) } ?: notFound(id)
+      }
 
   private fun body(request: Request) = JsonParser.parseString(request.text).asJsonObject
 
@@ -159,6 +199,49 @@ internal class FakePropelHost : AutoCloseable {
     }
   }
 
+  /** A Modrinth plugin is asked for by a string, and any other by an object with its `url`. */
+  private fun resolve(request: JsonObject): Reply {
+    resolveProblem?.let {
+      return problem(it)
+    }
+    val plugins = JsonArray()
+    for (wanted in request.getAsJsonArray("plugins")) {
+      val name = if (wanted.isJsonObject) wanted.asJsonObject.get("url") else wanted
+      val (filename, jar) =
+          published[name.asString]
+              ?: return json(
+                  Problem("recipe_invalid", "there is no ${name.asString}").json,
+                  UNPROCESSABLE,
+              )
+      plugins.add(
+          JsonObject().apply {
+            addProperty("filename", filename)
+            addProperty("sha256", "sha256:${Blob.of(jar).sha256}")
+            addProperty("bytes", jar.size)
+          }
+      )
+    }
+    return json("""{"plugins":$plugins}""")
+  }
+
+  private fun blob(digest: String): Reply {
+    blobProblem?.let {
+      return problem(it)
+    }
+    val jar =
+        published.values
+            .map { it.second }
+            .find { "sha256:${Blob.of(it).sha256}" == digest }
+            .takeIf { missingBlobs-- <= 0 }
+    return jar?.let { raw(it) } ?: json(Problem("not_found", "no such blob").json, NOT_FOUND)
+  }
+
+  private fun look(id: String): Reply {
+    lookGate.await()
+    val input = synchronized(snapshots) { snapshots[id] } ?: return notFound(id)
+    return json("""{"id":"$id","eligible":${input.isNotEmpty()}}""")
+  }
+
   private fun removeSnapshot(id: String): Reply {
     removeProblem?.let {
       return problem(it)
@@ -176,9 +259,19 @@ internal class FakePropelHost : AutoCloseable {
     expired(snapshot)?.let {
       return it
     }
+    val name = request.get("name").asString
+    find(name)?.let { holder ->
+      if (request.get("replace")?.asBoolean != true) {
+        return problem(Problem("name_conflict", "instance name \\\"$name\\\" is already in use"))
+      }
+      events += "replace"
+      holder.end()
+    }
     val metadata = request.get("metadata")?.takeIf { it.isJsonObject }?.asJsonObject
     events += "spawn $snapshot"
-    return json(describe(start(request.get("name").asString, snapshot, metadata)))
+    val server = start(name, snapshot, metadata)
+    spawnAnswerGate.await()
+    return json(describe(server))
   }
 
   private fun start(name: String, snapshot: String, metadata: JsonObject?) =
@@ -203,7 +296,7 @@ internal class FakePropelHost : AutoCloseable {
     }
     find(id)?.let {
       events += "kill"
-      it.end()
+      if (!isSlowToKill) it.end()
     }
     return json("""{"id":"$id","state":"gone"}""")
   }
@@ -257,6 +350,7 @@ internal class FakePropelHost : AutoCloseable {
     const val EXTRA = 8_123
     const val NOT_FOUND = 404
     const val CONFLICT = 409
+    const val UNPROCESSABLE = 422
     const val UNAVAILABLE = 503
   }
 }

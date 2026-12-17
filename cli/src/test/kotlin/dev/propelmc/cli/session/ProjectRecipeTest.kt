@@ -3,10 +3,9 @@ package dev.propelmc.cli.session
 import dev.propelmc.cli.config.PropelTomlException
 import dev.propelmc.cli.config.PropelTomlReader
 import dev.propelmc.cli.testing.shopMetadata
+import dev.propelmc.cli.testing.writeJar
 import dev.propelmc.cli.watch.FileWatcher
 import java.io.File
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -138,11 +137,7 @@ class ProjectRecipeTest {
 
   /** A jar with no more in it than its name. */
   private fun writePlugin(path: String, name: String) {
-    val jar = File(project, path).apply { parentFile.mkdirs() }
-    ZipOutputStream(jar.outputStream()).use {
-      it.putNextEntry(ZipEntry("plugin.yml"))
-      it.write("name: $name\n".toByteArray())
-    }
+    writeJar(File(project, path), "plugin.yml" to "name: $name\n")
   }
 
   @Test

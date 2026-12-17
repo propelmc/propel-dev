@@ -1,5 +1,7 @@
 package dev.propelmc.cli.config
 
+import dev.propelmc.cli.propel.Blob
+
 /**
  * What Propel refuses in a well-formed recipe, checked the same way here. Each problem reads
  * `<field>: <what is wrong>`.
@@ -48,7 +50,6 @@ internal object PropelTomlRules {
 
   private val NAME = Regex("[a-z0-9][a-z0-9._-]{0,62}")
   private val VERSION = Regex("[A-Za-z0-9._-]+")
-  private val SHA256 = Regex("[0-9a-f]{64}")
   private val HEAP = Regex("([0-9]+)([GgMm])")
 
   /** Server files Propel writes itself; nothing may be copied to or under them. */
@@ -254,10 +255,12 @@ internal object PropelTomlRules {
 
   // ── [vm], [java], [network], [snapshot] ─────────────────────────────
 
+  /** What is wrong with [mib] as a server's memory, or null. [field] is where it was said. */
+  fun memoryProblem(field: String, mib: Long): String? =
+      if (mib in MEMORY_MIB && mib % 2 == 0L) null else "$field: must be even and in $MEMORY_MIB"
+
   private fun MutableList<String>.vm(vm: VmSpec) {
-    vm.memoryMib?.let {
-      if (it !in MEMORY_MIB || it % 2 != 0L) add("vm.memory_mib: must be even and in $MEMORY_MIB")
-    }
+    vm.memoryMib?.let { memoryProblem("vm.memory_mib", it) }?.let(::add)
     vm.vcpus?.let { if (it !in VCPUS) add("vm.vcpus: must be in $VCPUS") }
     vm.runMib?.let {
       if (it !in MIN_RUN_MIB..UInt.MAX_VALUE.toLong()) {
@@ -380,7 +383,7 @@ internal object PropelTomlRules {
   }
 
   private fun MutableList<String>.digest(field: String, digest: String) {
-    if (!SHA256.matches(digest)) add("$field: must be 64 lowercase hex digits")
+    if (!Blob.isDigest(digest)) add("$field: must be 64 lowercase hex digits")
   }
 }
 
@@ -404,13 +407,14 @@ internal object JavaArgs {
           "-XX:MinHeapSize=" to SET_HEAP,
           "-Djava.security.properties=" to "set by Propel",
       )
+  private val PROPELS_AGENTS = listOf("propel-guard-agent", "propel-renew-agent")
   private const val SET_HEAP = "set the heap with java.heap"
 
   fun problem(arg: String): String? {
     val flag = arg.trim()
     return when {
       !arg.startsWith('-') -> "not a JVM option: it must start with -"
-      flag.startsWith("-javaagent:") && "propel-guard-agent" in flag -> "installed by Propel"
+      flag.startsWith("-javaagent:") && PROPELS_AGENTS.any(flag::contains) -> "installed by Propel"
       flag in REFUSED_EXACT -> REFUSED_EXACT[flag]
       else -> REFUSED_PREFIXES.firstOrNull { (prefix, _) -> flag.startsWith(prefix) }?.second
     }

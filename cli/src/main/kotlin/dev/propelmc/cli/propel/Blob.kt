@@ -10,6 +10,11 @@ import java.util.HexFormat
 /** Something Propel stores under the SHA-256 of its content. */
 internal class Blob(val sha256: String, val body: RequestBody) {
   companion object {
+    private val DIGEST = Regex("[0-9a-f]{64}")
+
+    /** Whether [text] is a SHA-256 as Propel writes one, and so nothing else, such as a path. */
+    fun isDigest(text: String): Boolean = DIGEST.matches(text)
+
     fun of(bytes: ByteArray) = of(RequestBody.of(bytes))
 
     fun of(file: Path) = of(RequestBody.of(file))

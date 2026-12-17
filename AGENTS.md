@@ -38,7 +38,9 @@ logic in `buildSrc/`.
   - `config/`: `PropelToml` and its strict reader and writer, and `RecipeSynthesizer`, which turns
     a project's recipe into the one the base snapshot is built from. **Mirrors Propel's
     `docs/recipe.md` and `recipe.rs`**: a new recipe field there needs one here, in the model, the
-    reader, the writer and, if it has rules, `PropelTomlRules`.
+    reader, the writer and, if it has rules, `PropelTomlRules`. `PluginJar` and `PluginClassifier`
+    read from the plugins' jars which of them have to wait for their data, and `SnapshotTuning` is
+    what the recipe leaves open.
   - `gradle/`: `GradleBridge` runs the user's build through the Gradle Tooling API and reads
     `build/propel/metadata.json`.
   - `instant/`: decides whether a rebuild can be patched into the running server.
@@ -48,13 +50,15 @@ logic in `buildSrc/`.
     `docs/api-v1.md`, `client.rs` and `ctx.rs`.**
   - `session/`: the dev loop. `PropelDevSession` collects what happens (saves, keys, a server that
     is gone) and has `ReloadLoop` deal with it, round by round, on one thread. Each round compiles
-    once. `Planner` works out the mode and the server a build needs, `ServerHost` is Propel's side
-    (one server at a time, by a name that only this project uses), `StateKeeper` fetches the state
-    from the old server and makes it ready for the next, `Deployer` brings state and plugin into
-    that one.
+    once. `EarlyStart` is the first round's server, started while Gradle still compiles. `Planner`
+    works out the mode and the server a build needs, `ServerHost` is Propel's side (one server at a
+    time, by a name that only this project uses), `StateKeeper` fetches the state from the old
+    server and makes it ready for the next, `Deployer` brings state and plugin into that one.
     `PortRelay` is `--port`, for which Propel has no field.
   - `server/`: `BaseSnapshotPreparer` builds the snapshot every server of a session starts from;
-    `CompanionJarRewriter` gives the companion the plugin's `depend`s.
+    `CompanionJarRewriter` gives the companion the plugin's `depend`s. `RemoteJars` has Propel find
+    and hand over the jars that a recipe names by where they are published. `DevCache` keeps them,
+    and what is worth knowing again in the next session, in `~/.propel/dev-cache`.
   - `sync/`: `StateSync` carries the dev world, its players, the operators and the data of the
     plugin and of those it builds on into a new server and back out of the old one. `SyncPaths` is
     the only way from a received name to a file.
@@ -88,13 +92,32 @@ the same round.
 ### The plugins it builds on
 
 A plugin reads its data as it is loaded, some in `onLoad` already, so one that the snapshot runs
-could not be given any. In dynamic mode these plugins are therefore not in the snapshot. Propel
-starts a server twice for one: as the first start ends, the companion moves their jars from
-`plugins/` to `.propel-dev/waiting/`, and in a restored server `Dependencies` loads them from there,
-right before the developer's plugin and after the files and the world have come. `RecipeSynthesizer`
-asks for it with a system property and `snapshot.bake`, without which Propel starts a server with
-network access only once, and drops `ready` and the warmups' `expect`, which may wait for
-what they say.
+could not be given any. In dynamic mode these plugins are therefore not in the snapshot. Their jars
+wait in `.propel-dev/waiting/`, and in a restored server `Dependencies` loads them from there, right
+before the developer's plugin and after the files and the world have come. `RecipeSynthesizer` gets
+them there in one of two ways:
+
+- **The server starts once**, where the jars tell everything. `PluginClassifier` splits them,
+  `[[files]]` puts those that wait into the directory, with their names and order in `plugins.json`,
+  and `snapshot.bake = false` keeps Propel from starting the server a second time.
+- **The server starts twice**, where they don't. As the first start ends, the companion moves the
+  jars there from `plugins/`. A system property asks it to, and `snapshot.bake = true` Propel, which
+  otherwise starts a server with network access only once. This is for
+  - a jar that cannot be read, two plugins of one name, or a `plugins/*.jar` from `[[files]]` or
+    `seed_files`;
+  - published plugins, when the daemon cannot resolve them;
+  - any plugin that downloads its libraries as it starts, unless the servers have `egress = "nat"`:
+    only Propel's bake has a network. `StartupDownloads` finds those by the addresses in their classes,
+    which is a guess. `bake = false` in the recipe overrules it. What a plugin comes up without, such
+    as Minecraft's client for BKCommonLib, is no reason: whoever wants it says `bake = true`;
+  - a waiting plugin without Mojang's names on Paper 1.20.5 to 1.21.x, which would translate it again
+    in every restored server;
+  - `bake = true` in the recipe.
+
+`PluginClassifier` must come to what `Dependencies` would, and `PluginDescriptor` read from a
+`paper-plugin.yml` what `PaperDependencies` does: change both. With either way the snapshot's
+server runs without these plugins, so `ready` and the warmups' `expect`, which may wait for what they
+say, are dropped.
 
 They are what `CompanionJarRewriter` made the companion's `softdepend`, what those build on, and
 whoever else builds on one of them. The companion tells the CLI their names in its `welcome`. Not
@@ -112,6 +135,27 @@ What the level itself keeps in `data/` (scoreboards, command storage, maps, raid
 swap in dynamic mode. The server reads those files once, as it starts, and writes them from memory
 from then on; files put there later would be ignored and overwritten. For the same reason
 `getWorlds()[0]` is the snapshot's empty world there, not the dev world.
+
+### The early server
+
+When a session begins, `build/propel/metadata.json` still has what the last build said. If it says the
+same again, its server can start while Gradle compiles. Never natively, where the server takes the new
+jar. `Planner.foresee` makes the plan for it,
+`BaseSnapshotPreparer.remembered` works out the request for its snapshot without Propel, and
+`SnapshotIdCache` knows the id that Propel gave it. Once Gradle is done, the round takes the server
+over if the plan and every file in the snapshot are still the same, and ends it otherwise.
+
+It is a guess, so Propel is only asked whether it still has that one snapshot. Nothing is built,
+resolved or looked up for it, and nobody hears of one that came to nothing. Whoever takes a shortcut
+here has to keep that: a newer Paper, for one, goes unnoticed until the snapshot expires.
+
+### Switches in the environment
+
+| Variable | |
+|---|---|
+| `PROPEL_DEV_PARALLEL_START=0` | no early server |
+| `PROPEL_DEV_MEMORY_MIB=N` | the server's memory in dynamic mode, where the recipe has neither `vm.memory_mib` nor `java.heap` (1536) |
+| `PROPEL_DEV_WARMUP_WORLD=1` | load a world before the snapshot |
 
 ## Invariants
 
@@ -136,14 +180,22 @@ from then on; files put there later would be ignored and overwritten. For the sa
   answered does not, since the fix for a plugin that blocks its server has to get through.
 - **A world is thrown away only for one that can take its place.** The seed is checked before a server
   stops or a file goes, and a server whose successor never came is saved from again.
-- **A session leaves nothing behind.** However it ends, its server is killed, by name when its id was
-  never learned. Two sessions in one project are refused (`SessionLock`), and so is
-  `propel dev clean` beside one.
+- **A session leaves nothing behind.** However it ends, its server is killed, by name when its id
+  was never learned, and so is an early one that nobody took over, even while its start is under
+  way. Two sessions in one project are refused (`SessionLock`), and so is `propel dev clean` beside
+  one.
+- **Only Propel knows where plugins are published.** The CLI asks it which jars a recipe means and for
+  their bytes, and contacts nobody else.
+- **The cache is never trusted.** `~/.propel/dev-cache` may be deleted, broken or out of date at any
+  time, which costs a session time and nothing else. A jar from it is used only if its digest is right,
+  and goes after a month if no request that is remembered came to it.
+- **`warmup_join` is left to the recipe**, and so to Propel's default, which spares the first player
+  the wait.
 - **A session removes only snapshots that it had built for one server.** Any other may be the
   developer's or serve the next session, and none is removed while a server runs from it.
 - **The modules share no code.** The message types in `cli/ipc` and in the companion, `Framing`,
   `SyncPaths`, `SyncBundle`, the port, the warmup command, the property that has plugins wait, the
-  metadata's keys and the agent's path
+  directory they wait in and its list, the metadata's keys and the agent's path
   are mirrored; a comment at each names its counterpart. Change
   both, and raise `PROTOCOL_VERSION` in both when a message's shape changes: a snapshot keeps the
   companion it was built with.
@@ -193,15 +245,18 @@ written by hand are fine for edge cases only.
 - `FakePropelDaemon` is Propel's API over TCP or a Unix socket, answering with captured responses.
 - `SessionTestBase` runs whole sessions against `FakePropelHost`, a Propel that remembers its
   snapshots and servers, each with a `FakeCompanion` in it that takes and gives files. `events` has
-  what happened, in order. No unit test may start a session with the default `SessionServices`: they
-  reach the developer's own Propel.
+  what happened, in order, and `calls` every request. `published` are the plugins it can resolve,
+  and `isOld` makes it a Propel that resolves none. No unit test may start a session with the
+  default `SessionServices`: they reach the developer's own Propel, and the cache in their home.
+- `PluginJarFixtures` writes plugin jars, down to classes that name an address.
 - `StateTransferLoopbackTest` runs the CLI's real client against the companion's real server. For it
   alone the companion's *tests* depend on `:cli`.
 - A test that needs a port takes `freePort()`: on macOS, binding port 0 on every address can yield
   one that another program holds on the loopback.
 - MockBukkit stands in for Paper in the companion's tests. It does not show how a real server saves,
   unloads or remaps, so a change there also needs `:cli:liveTest`, on a Paper of each world layout
-  (26.3 and 1.21.11). What it does not implement skips a test instead of failing it.
+  (26.3 and 1.21.11). These also take the two ways to a snapshot: 26.3 starts the server once, and
+  1.21.11 twice. What it does not implement skips a test instead of failing it.
 
 ## Conventions
 

@@ -1,9 +1,12 @@
 package dev.propelmc.cli.session
 
 import dev.propelmc.cli.commands.DevOptions
+import dev.propelmc.cli.config.SnapshotTuning
 import dev.propelmc.cli.gradle.GradleBridge
 import dev.propelmc.cli.propel.PropelClient
 import dev.propelmc.cli.propel.PropelConnection
+import dev.propelmc.cli.server.BaseSnapshotPreparer
+import dev.propelmc.cli.server.DevCache
 import dev.propelmc.cli.server.EmbeddedJars
 import dev.propelmc.cli.ui.InteractivePrompts
 import dev.propelmc.cli.ui.TerminalUI
@@ -30,6 +33,8 @@ internal class SessionServices(
     val propel: ((String) -> Unit) -> PropelClient = PropelConnection()::open,
     val embedded: EmbeddedJars = EmbeddedJars.load(),
     val limits: SessionLimits = SessionLimits(),
+    val cache: DevCache = DevCache.ofThisUser(),
+    val tuning: SnapshotTuning = SnapshotTuning.ofThisMachine(),
 )
 
 /**
@@ -217,7 +222,12 @@ internal class PropelDevSession(
             options.projectDir,
             ui,
             services.limits,
-            services.embedded,
+            BaseSnapshotPreparer(
+                options.projectDir.toPath(),
+                services.embedded,
+                services.cache,
+                services.tuning,
+            ),
             relay,
             open,
         )

@@ -53,6 +53,25 @@ The world is kept in `.propel/`, which belongs in `.gitignore`. Without a `prope
 once about the Minecraft EULA; `propel dev init` writes a recipe instead. `propel dev clean` deletes the
 world and all data, and refuses while a session runs, where `r` + Enter does the same.
 
+### The first start
+
+In native mode there is a snapshot for every build, made with Propel's own defaults. Otherwise the server
+of a session starts from a snapshot that Propel makes once and keeps. From the second session on, it
+starts while Gradle still compiles. `PROPEL_DEV_PARALLEL_START=0` turns that off. While the snapshot
+lasts, a newer build of Paper is not looked for.
+
+Where `propel.toml` says nothing else, the server has 1536 MiB of memory and 2 to 6 CPUs, depending on
+the machine. Give it more with `memory_mib` under `[vm]`, or for all projects with
+`PROPEL_DEV_MEMORY_MIB`. With a `heap` under `[java]` alone, the memory is Propel's default.
+
+Some plugins download their libraries as they start. Propel Dev recognizes them by the addresses in
+their jars, and has them do it while the snapshot is made. If one goes unrecognized and fails without a
+network, or is to have what it can do without, set `bake = true` under `[snapshot]`. BKCommonLib needs
+that on Paper before 1.20.5. With `egress = "nat"` it also spares each fresh server the download.
+
+`~/.propel/dev-cache` has copies of the plugins that were downloaded. What has not been needed for a
+month goes by itself, and all of it can be deleted at any time.
+
 ## Build
 
 Needs Java 21 or later.

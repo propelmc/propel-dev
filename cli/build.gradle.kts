@@ -24,6 +24,7 @@ dependencies {
   implementation(libs.jline.terminal)
   implementation(libs.asm)
   implementation(libs.asm.util)
+  implementation(libs.snakeyaml)
   runtimeOnly(libs.jline.terminal.jni)
 
   testImplementation(libs.junit.jupiter)

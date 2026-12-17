@@ -1,10 +1,12 @@
 package dev.propelmc.cli.gradle
 
 import com.google.gson.Gson
+import com.google.gson.JsonParseException
 import com.google.gson.reflect.TypeToken
 import dev.propelmc.cli.ui.TerminalUI
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.io.OutputStream
 import java.net.URLDecoder
 import org.gradle.tooling.BuildCancelledException
@@ -202,6 +204,16 @@ open class GradleBridge(private val projectDir: File, private val ui: TerminalUI
   /** The same without the plugin's own jar. The jars of sibling projects it needs are made. */
   open fun metadataFast(): MetadataResult = runMetadataTask("propelMetadataFast")
 
+  /** What the last build of this project said, if that can still be read. Never runs Gradle. */
+  fun lastMetadata(): ProjectMetadata? =
+      try {
+        File(projectDir, METADATA_FILE).takeIf { it.isFile }?.let(::parseMetadataFile)
+      } catch (_: IOException) {
+        null
+      } catch (_: JsonParseException) {
+        null // From a build that was cut short.
+      }
+
   private fun runMetadataTask(taskName: String): MetadataResult {
     val stdout = ByteArrayOutputStream()
     val stderr = ByteArrayOutputStream()
@@ -237,7 +249,7 @@ open class GradleBridge(private val projectDir: File, private val ui: TerminalUI
   /** Internal for the golden test that locks in the real on-disk metadata.json shape. */
   internal fun parseMetadataFile(metadataFile: File): ProjectMetadata? {
     val type = object : TypeToken<Map<String, Any>>() {}.type
-    val map: Map<String, Any> = Gson().fromJson(metadataFile.readText(), type)
+    val map: Map<String, Any> = Gson().fromJson(metadataFile.readText(), type) ?: return null
     return ProjectMetadata(
         jarPath = map["jarPath"] as? String ?: return null,
         paperApiVersion = map.str("paperApiVersion", "unknown"),

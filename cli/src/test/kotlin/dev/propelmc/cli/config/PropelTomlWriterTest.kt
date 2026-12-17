@@ -97,6 +97,15 @@ class PropelTomlWriterTest {
   }
 
   @Test
+  fun `whether to bake is written only where somebody said it`() {
+    for (bake in listOf(true, false, null)) {
+      val recipe = PropelToml(paper, snapshot = SnapshotSpec(bake = bake))
+      assertRoundTrip(recipe)
+      assertEquals(bake != null, "bake = $bake" in PropelTomlWriter.write(recipe))
+    }
+  }
+
+  @Test
   fun `the other servers survive`() {
     assertRoundTrip(
         PropelToml(

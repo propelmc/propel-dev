@@ -2,16 +2,21 @@ package dev.propelmc.cli.config
 
 import dev.propelmc.cli.gradle.ProjectMetadata
 import java.io.File
-import java.io.IOException
-import java.util.zip.ZipFile
+import java.nio.file.Path
 
-/** What [RecipeSynthesizer] has to know about the jars a recipe names by path. */
+/** What [RecipeSynthesizer] has to know about the jars of a recipe. */
 interface LocalJars {
   /** The jars in the directory [path], relative to the project, or null when it is not one. */
   fun inDirectory(path: String): List<String>?
 
   /** The plugin's name in the `plugin.yml` or `paper-plugin.yml` of the jar [path], if any. */
   fun pluginName(path: String): String?
+
+  /** The plugins that [source] brings, or null when it is not known which, or what is in one. */
+  fun pluginsOf(source: PluginSource): List<PluginJar>?
+
+  /** Whether [plugin] does not come up at its first start without a network. Takes a while. */
+  fun downloads(plugin: PluginJar): Boolean
 }
 
 /**
@@ -20,10 +25,21 @@ interface LocalJars {
  */
 internal fun LocalJars.isOwnPlugin(jar: String, metadata: ProjectMetadata): Boolean =
     RecipePaths.normalize(jar) == RecipePaths.normalize(metadata.jarPath) ||
-        pluginName(jar) == metadata.pluginName
+        metadata.isCalled(pluginName(jar))
 
-/** [LocalJars] over the project's own files. */
-class ProjectJars(private val projectDir: File) : LocalJars {
+/** Whether [name], which a jar's descriptor says, is the project's own plugin's. */
+internal fun ProjectMetadata.isCalled(name: String?): Boolean =
+    name == PluginDescriptor.nameOf(pluginName)
+
+/** The jar of a plugin from elsewhere, as this machine has it: [file] is called something else. */
+class RemoteJar(val fileName: String, val file: Path)
+
+/** [LocalJars] over the project's own files and those [remote] ones that are here by now. */
+class ProjectJars(
+    private val projectDir: File,
+    private val remote: Map<PluginSource.Remote, RemoteJar> = emptyMap(),
+    private val descriptors: PluginDescriptors = PluginDescriptors(),
+) : LocalJars {
 
   override fun inDirectory(path: String): List<String>? {
     val dir = File(projectDir, path)
@@ -34,27 +50,29 @@ class ProjectJars(private val projectDir: File) : LocalJars {
         .sorted()
   }
 
-  override fun pluginName(path: String): String? {
-    val file = File(projectDir, path)
-    if (!file.isFile) return null
-    return try {
-      ZipFile(file).use { zip ->
-        listOf("paper-plugin.yml", "plugin.yml").firstNotNullOfOrNull { descriptor ->
-          zip.getEntry(descriptor)
-              ?.let { zip.getInputStream(it).reader().readText() }
-              ?.let { NAME_LINE.find(it)?.groupValues?.get(1) }
+  override fun pluginName(path: String): String? =
+      descriptors.of(File(projectDir, path).toPath())?.name
+
+  override fun downloads(plugin: PluginJar): Boolean =
+      plugin.descriptor.downloads || descriptors.hasStartupDownloads(plugin.file)
+
+  override fun pluginsOf(source: PluginSource): List<PluginJar>? =
+      when (source) {
+        is PluginSource.Remote ->
+            remote[source]?.let { jar -> plugin(source, jar.fileName, jar.file)?.let(::listOf) }
+        is PluginSource.Path -> {
+          val paths = inDirectory(source.path) ?: listOf(source.path)
+          val plugins = paths.mapNotNull { path ->
+            val file = File(projectDir, path)
+            plugin(PluginSource.Path(path), file.name, file.toPath())
+          }
+          plugins.takeIf { it.size == paths.size }
         }
       }
-    } catch (_: IOException) {
-      null // Not a readable jar, which Propel reports better when it builds the snapshot.
-    }
-  }
+
+  private fun plugin(source: PluginSource, fileName: String, file: Path): PluginJar? =
+      descriptors.of(file)?.let { PluginJar(source, fileName, file, it) }
 
   /** As Propel takes a directory's jars: any case, not hidden. */
   private fun isPluginJar(name: String) = !name.startsWith('.') && name.endsWith(".jar", true)
-
-  private companion object {
-    /** A plugin name has no spaces or quotes of its own, so one line and a regex will do. */
-    val NAME_LINE = Regex("""^name:\s*['"]?([A-Za-z0-9_.-]+)""", RegexOption.MULTILINE)
-  }
 }

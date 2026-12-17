@@ -28,6 +28,9 @@ internal class ProjectBuild(val projectDir: File, private val gradle: GradleBrid
   /** Has Gradle read every script again: its connection holds on to them as it evaluated them. */
   fun forget() = gradle.close()
 
+  /** What the last build left behind, also that of another session. Runs nothing. */
+  fun last(): ProjectMetadata? = gradle.lastMetadata()
+
   /** Compiles, with the sibling projects that the plugin needs. */
   fun compile(): MetadataResult = gradle.metadataFast()
 

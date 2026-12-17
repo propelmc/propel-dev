@@ -14,7 +14,6 @@ import dev.propelmc.cli.testing.FakePropelDaemon.Request
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.nio.file.Files
-import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -27,29 +26,9 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.io.TempDir
 
-/**
- * [PropelClient] against a daemon that answers with what the real one was captured to answer, over
- * both transports.
- */
-abstract class PropelClientContract {
-
-  @TempDir lateinit var temp: Path
-
-  internal abstract fun daemon(answer: (Request) -> Reply): FakePropelDaemon
-
-  private fun <T> withClient(
-      answer: (Request) -> Reply,
-      timeouts: PropelClient.Timeouts = PropelClient.Timeouts(callMs = 10_000, idleMs = 10_000),
-      token: String? = "secret",
-      block: (PropelClient, FakePropelDaemon) -> T,
-  ): T =
-      daemon(answer).use { daemon ->
-        PropelClient(daemon.target, token, timeouts = timeouts).use { block(it, daemon) }
-      }
+abstract class PropelClientContract : PropelClientTestBase() {
 
   // ── Health and what every call has in common ────────────────────────
 
@@ -418,6 +397,30 @@ abstract class PropelClientContract {
   // ── Instances ───────────────────────────────────────────────────────
 
   @Test
+  fun `says whether a snapshot can still be used`() {
+    withClient({ json(fixture("snapshot.json")) }) { client, daemon ->
+      val snapshot = client.getSnapshot("snp_1")!!
+
+      assertEquals("snp_01MA06E8BT073HBRKJCWC2CC8R", snapshot.id)
+      assertTrue(snapshot.eligible)
+      assertEquals("GET /v1/snapshots/snp_1", "${daemon.requests.single()}")
+    }
+    withClient({ json(fixture("snapshot-ineligible.json")) }) { client, _ ->
+      assertFalse(client.getSnapshot("snp_1")!!.eligible)
+    }
+  }
+
+  @Test
+  fun `a snapshot that is gone is null, and any other refusal is an error`() {
+    withClient({ json(fixture("error-not-found.json"), status = 404) }) { client, _ ->
+      assertNull(client.getSnapshot("snp_x"))
+    }
+    withClient({ recorded("error-unauthorized.http") }) { client, _ ->
+      assertThrows(PropelApiException::class.java) { client.getSnapshot("snp_x") }
+    }
+  }
+
+  @Test
   fun `spawns a server with its metadata`() {
     withClient({ json(fixture("instance-spawned.json"), status = 201) }) { client, daemon ->
       val metadata = JsonObject().apply { addProperty("dev_token", "t0k3n") }
@@ -436,7 +439,7 @@ abstract class PropelClientContract {
           JsonParser.parseString(
               """
               {"snapshot": "snp_1", "name": "dev", "metadata": {"dev_token": "t0k3n"},
-               "timeout_ms": 30000, "wait_capacity_ms": 0}
+               "timeout_ms": 30000, "wait_capacity_ms": 0, "replace": false}
               """
           ),
           JsonParser.parseString(sent.text),
@@ -668,8 +671,5 @@ class PropelClientOverTcpTest : PropelClientContract() {
 }
 
 class PropelClientOverUnixSocketTest : PropelClientContract() {
-  override fun daemon(answer: (Request) -> Reply): FakePropelDaemon {
-    assumeFalse(System.getProperty("os.name").startsWith("Windows"))
-    return FakePropelDaemon.unix(answer)
-  }
+  override fun daemon(answer: (Request) -> Reply) = unixDaemon(answer)
 }
