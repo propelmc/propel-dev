@@ -5,6 +5,7 @@ import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.RemoteJar
 import dev.propelmc.cli.config.ServerSource
 import dev.propelmc.cli.config.ServerSpec
+import dev.propelmc.cli.propel.Features
 import dev.propelmc.cli.propel.PropelApiException
 import dev.propelmc.cli.propel.PropelUnreachableException
 import dev.propelmc.cli.testing.FakePropelHost
@@ -90,10 +91,15 @@ class RemoteJarsTest {
   }
 
   @Test
-  fun `a Propel from before it could resolve plugins leaves them unknown`() {
-    host.isOld = true
-    assertNull(get())
-    assertEquals(1, resolves())
+  fun `a runtime that resolves no plugins is not asked, and leaves them as this machine knows them`() {
+    get()
+    host.features = FakePropelHost.FIRECRACKER - Features.PLUGINS_RESOLVE
+    host.forgetCalls()
+    host.client().use { older ->
+      assertEquals(all, contents { jars.get(older, recipe, null) })
+      assertNull(contents { jars.get(older, recipe, "never asked before") })
+    }
+    assertEquals(0, resolves())
   }
 
   @Test

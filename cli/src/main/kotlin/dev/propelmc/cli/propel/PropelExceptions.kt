@@ -44,13 +44,11 @@ internal class PropelApiException(
     get() = code == NOT_FOUND
 
   /**
-   * Whether it is about what was asked for, so that it says nothing about any other call: a Propel
-   * from before that call, a plugin that it cannot find, or one that it could not download.
+   * Whether it is about what was asked for, so that it says nothing about any other call: a plugin
+   * that Propel cannot find, or one that it could not download.
    */
   val isAboutPlugins: Boolean
-    get() =
-        code in setOf(NOT_FOUND, INVALID_ARGUMENT, RECIPE_INVALID, DOWNLOAD_FAILED) ||
-            status in UNKNOWN_CALL
+    get() = code in setOf(NOT_FOUND, INVALID_ARGUMENT, RECIPE_INVALID, DOWNLOAD_FAILED)
 
   private fun lines(name: String): List<String> =
       details
@@ -65,6 +63,12 @@ internal class PropelApiException(
     const val UNAUTHORIZED = "unauthorized"
     const val NOT_FOUND = "not_found"
     const val CAPACITY_EXHAUSTED = "capacity_exhausted"
+    const val DAEMON_UNREACHABLE = "daemon_unreachable"
+    const val VERSION_MISMATCH = "version_mismatch"
+    const val ENV_UNSUPPORTED = "env_unsupported"
+    const val NOT_IMPLEMENTED = "not_implemented"
+    const val IN_USE = "in_use"
+    const val KVM_ENTRY_FAILED = "infra_kvm_entry_failed"
 
     /** The snapshot was taken on a host that differs from this one, or by another Propel. */
     private const val SNAPSHOT_STALE = "snapshot_stale"
@@ -73,9 +77,6 @@ internal class PropelApiException(
     private const val INVALID_ARGUMENT = "invalid_argument"
     private const val RECIPE_INVALID = "recipe_invalid"
     private const val DOWNLOAD_FAILED = "download_failed"
-
-    /** Not found, and method not allowed: how a daemon answers a call that it does not have. */
-    private val UNKNOWN_CALL = setOf(404, 405)
 
     /** For an error answer that isn't in Propel's shape. */
     const val UNKNOWN = "unknown"
@@ -89,3 +90,13 @@ internal class PropelUnreachableException(message: String, cause: Throwable? = n
 /** Propel answered, but with something this build of propel-dev can't read. */
 internal class PropelProtocolException(message: String, cause: Throwable? = null) :
     PropelException(message, cause)
+
+/**
+ * The runtime lacks [missing], which Propel Dev cannot do without ([Features.REQUIRED]), or speaks
+ * another version of the API.
+ */
+internal class PropelTooOldException(val missing: List<String>) : PropelException(MESSAGE) {
+  companion object {
+    const val MESSAGE = "Your Propel runtime is too old for this version of Propel Dev"
+  }
+}

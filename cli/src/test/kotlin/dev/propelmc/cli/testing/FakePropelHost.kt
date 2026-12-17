@@ -4,6 +4,7 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import dev.propelmc.cli.propel.Blob
+import dev.propelmc.cli.propel.Features
 import dev.propelmc.cli.propel.PropelClient
 import dev.propelmc.cli.testing.FakePropelDaemon.Companion.json
 import dev.propelmc.cli.testing.FakePropelDaemon.Companion.ndjson
@@ -85,8 +86,16 @@ internal class FakePropelHost : AutoCloseable {
   /** What the recipes name by where it is published: each jar by the name it installs under. */
   val published = ConcurrentHashMap<String, Pair<String, ByteArray>>()
 
-  /** Whether it is a Propel from before it resolved plugins and took checkpoints. */
-  @Volatile var isOld = false
+  /**
+   * What it says it offers, every feature of a Firecracker runtime unless a test takes some away.
+   * What it lacks it refuses as such a runtime would, but a session should never ask for it.
+   */
+  @Volatile var features = FIRECRACKER
+
+  /** A gVisor runtime: no checkpoints. */
+  fun likeGvisor() {
+    features = FIRECRACKER - Features.CHECKPOINT
+  }
 
   /** Every call, as `GET /v1/health`. */
   val calls: List<String>
@@ -180,8 +189,10 @@ internal class FakePropelHost : AutoCloseable {
     val path = request.path.substringBefore('?').removePrefix("/v1/")
     val id = path.substringAfter("/").substringBefore("/")
     return when (path.substringBefore("/")) {
+      "health" -> json(health())
       "blobs" -> if (request.method == "HEAD") raw(ByteArray(0)) else blob(id)
-      "plugins" -> if (isOld) notFound(id) else resolve(body(request))
+      "plugins" ->
+          if (Features.PLUGINS_RESOLVE in features) resolve(body(request)) else notFound(id)
       "snapshots" ->
           when (request.method) {
             "POST" -> build(body(request))
@@ -196,7 +207,9 @@ internal class FakePropelHost : AutoCloseable {
       when {
         path == "instances" -> spawn(body(request))
         path.endsWith("/reset") -> reset(id)
-        path.endsWith("/checkpoint") -> if (isOld) notFound(path) else checkpoint(id, body(request))
+        path.endsWith("/checkpoint") ->
+            if (Features.CHECKPOINT in features) checkpoint(id, body(request))
+            else json(Problem("env_unsupported", "checkpoints need firecracker").json, 501)
         path.endsWith("/metadata") -> tell(id, body(request))
         path.endsWith("/logs") -> logs(id, from = request.path.substringAfter("from=", "0").toInt())
         request.method == "DELETE" -> kill(id)
@@ -204,6 +217,16 @@ internal class FakePropelHost : AutoCloseable {
       }
 
   private fun body(request: Request) = JsonParser.parseString(request.text).asJsonObject
+
+  private fun health() =
+      JsonObject()
+          .apply {
+            addProperty("status", "ok")
+            addProperty("api", 1)
+            addProperty("backend", if (Features.CHECKPOINT in features) "firecracker" else "gvisor")
+            add("features", JsonArray().apply { features.forEach(::add) })
+          }
+          .toString()
 
   private fun find(id: String) = servers.lastOrNull { it.isUp && (it.id == id || it.name == id) }
 
@@ -432,16 +455,30 @@ internal class FakePropelHost : AutoCloseable {
         .toString()
   }
 
-  private companion object {
-    const val LOG_POLL_MS = 10L
-    const val KEEPALIVE_MS = 10L
-    const val GAME = 25_565
-    const val COMPANION = 7_173
-    const val EXTRA = 8_123
-    const val CREATED = 201
-    const val NOT_FOUND = 404
-    const val CONFLICT = 409
-    const val UNPROCESSABLE = 422
-    const val UNAVAILABLE = 503
+  companion object {
+    /** Every feature of a Firecracker runtime, as `docs/api-v1.md` lists them. */
+    val FIRECRACKER =
+        setOf(
+            "blobs",
+            "guest.renew_entropy",
+            "instances.checkpoint",
+            "instances.clock_offset",
+            "instances.metadata",
+            "networks",
+            "plugins.resolve",
+            "snapshots.remote",
+            "volumes",
+        )
+
+    private const val LOG_POLL_MS = 10L
+    private const val KEEPALIVE_MS = 10L
+    private const val GAME = 25_565
+    private const val COMPANION = 7_173
+    private const val EXTRA = 8_123
+    private const val CREATED = 201
+    private const val NOT_FOUND = 404
+    private const val CONFLICT = 409
+    private const val UNPROCESSABLE = 422
+    private const val UNAVAILABLE = 503
   }
 }

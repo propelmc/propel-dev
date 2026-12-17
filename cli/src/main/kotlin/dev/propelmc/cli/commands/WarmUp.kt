@@ -7,7 +7,6 @@ import dev.propelmc.cli.config.SnapshotTuning
 import dev.propelmc.cli.propel.PropelApiException
 import dev.propelmc.cli.propel.PropelClient
 import dev.propelmc.cli.propel.PropelConnection
-import dev.propelmc.cli.propel.PropelUnreachableException
 import dev.propelmc.cli.server.DevCache
 import dev.propelmc.cli.server.EmbeddedJars
 import dev.propelmc.cli.server.LayerZeroWarmer
@@ -125,7 +124,8 @@ internal class WarmUp(
         Problem(e.message.orEmpty(), Cause.PROJECT)
       } catch (e: IOException) {
         e.rethrowInterrupt()
-        Problem(e.message ?: e.javaClass.simpleName, Cause.PROPEL, detailsOf(e))
+        val failure = failureOf(e)
+        Problem(failure.headline, Cause.PROPEL, detailsOf(e) + failure.hints)
       }
 
   private fun warm(warmer: LayerZeroWarmer, order: SnapshotOrder): WarmResult =
@@ -138,11 +138,7 @@ internal class WarmUp(
       }
 
   private fun detailsOf(e: IOException): List<String> =
-      when (e) {
-        is PropelApiException -> e.logTail + e.problems
-        is PropelUnreachableException -> listOf("'propel doctor' says what is wrong")
-        else -> emptyList()
-      }
+      (e as? PropelApiException)?.let { it.logTail + it.problems }.orEmpty()
 }
 
 /** This recipe, after the user has said on the command line that they accept the EULA. */

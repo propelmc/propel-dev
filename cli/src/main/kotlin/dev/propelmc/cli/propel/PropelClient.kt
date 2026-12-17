@@ -33,16 +33,24 @@ internal class PropelClient(
       val healthMs: Long = 10_000,
   )
 
+  /** What the runtime offers, as its last [health] said; asks for that when nobody has yet. */
+  @Volatile private var known: Features? = null
+
   fun health(): Health =
-      read(
-          call(
-              request(
-                  "GET",
-                  "/v1/health",
-                  headerTimeoutMs = minOf(timeouts.callMs, timeouts.healthMs),
+      read<Health>(
+              call(
+                  request(
+                      "GET",
+                      "/v1/health",
+                      headerTimeoutMs = minOf(timeouts.callMs, timeouts.healthMs),
+                  )
               )
           )
-      )
+          .also { known = it.features() }
+
+  /** What this runtime offers. Asks it once, unless [health] has been. */
+  val features: Features
+    get() = known ?: health().features()
 
   fun hasBlob(sha256: String): Boolean =
       exchange(request("HEAD", "/v1/blobs/sha256:$sha256")) { response ->

@@ -555,7 +555,7 @@ internal class ReloadLoopTest : SessionTestBase() {
   fun `without room for one, the developer hears so`() {
     host.buildProblem = { Problem("capacity_exhausted", "no memory") }
     round(WAITING) { begin() }
-    assertSaid("no memory")
+    assertSaid("Propel has no room for another server")
   }
 
   // ── Native ──────────────────────────────────────────────────────────

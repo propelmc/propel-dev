@@ -19,7 +19,32 @@ internal data class Health(
     val backend: String = "",
     val instances: Int = 0,
     val maxInstances: Int = 0,
-)
+    /** What it offers ([Features]); none from a runtime that predates the field. */
+    val features: List<String>? = null,
+) {
+  fun features() = Features(features.orEmpty())
+}
+
+/**
+ * `propel-engine connect --json`, which says where the runtime answers and starts it if it sleeps.
+ * The token is never in it: [tokenFile] has it, and is read for each connection.
+ */
+internal data class ConnectInfo(
+    val api: Int = 0,
+    val running: Boolean = false,
+    /** `unix:PATH` or `http://HOST:PORT`. */
+    val endpoint: String = "",
+    /** Null for a Unix socket, and where `PROPEL_API_TOKEN` has the token. */
+    val tokenFile: String? = null,
+    val engine: EngineVersion? = null,
+    val backend: String? = null,
+    val features: List<String>? = null,
+) {
+  fun features() = Features(features.orEmpty())
+}
+
+/** The runtime's version and build. */
+internal data class EngineVersion(val version: String = "", val buildId: String = "")
 
 /** `POST /v1/blobs`. */
 internal data class StoredBlob(val sha256: String = "", val bytes: Long = 0)

@@ -1,0 +1,7 @@
+java.base
+java.logging
+java.management
+java.net.http
+jdk.charsets
+jdk.crypto.ec
+jdk.unsupported

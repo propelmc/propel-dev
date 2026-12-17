@@ -141,8 +141,12 @@ class TerminalUI(terminal: Terminal) {
 
   fun cancelled() = run { cancelled("  ${yellow("⚠")}  ${dim("Cancelled")}") }
 
+  /** `propel --quiet`: no [header] and no [info] lines. Everything else stays. */
+  @Volatile var quiet = false
+
   fun header(version: String) = run {
-    header("  ${cyan("✈")}  ${bold(cyan("Propel Dev"))} ${dim("v$version")}")
+    header("  ${cyan("✈")}  ${bold(cyan("Propel Dev"))} ${dim("v$version")}").takeUnless { quiet }
+        ?: emptyList()
   }
 
   /**
@@ -174,6 +178,7 @@ class TerminalUI(terminal: Terminal) {
   }
 
   fun info(label: String, value: String) {
+    if (quiet) return
     emit("  ${dim("➜")}  ${bold(brightWhite(label))}  $value")
   }
 

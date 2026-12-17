@@ -328,7 +328,7 @@ internal class PropelDevSessionTest : SessionTestBase() {
   fun `a spawn that Propel refuses is reported`() {
     host.spawnProblem = Problem("capacity_exhausted", "no free slot")
     round(WAITING) { begin() }
-    assertSaid("no free slot")
+    assertSaid("Propel has no room for another server")
   }
 
   // ── The end ─────────────────────────────────────────────────────────

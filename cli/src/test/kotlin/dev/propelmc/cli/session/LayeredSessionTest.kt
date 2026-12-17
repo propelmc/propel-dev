@@ -429,10 +429,12 @@ internal class LayeredSessionTest : SessionTestBase() {
         "plugin.yml" to "name: Lib\nload: STARTUP",
     )
     write("propel.toml", twoPlugins.replace("modrinth:lib@2.0", "libs/Lib.jar"))
-    host.isOld = true
+    host.likeGvisor()
     beginAndWatch()
-    assertSaid("Built as a whole: Propel took no checkpoint of the plugins")
+    assertSaid("Built as a whole: this Propel runtime takes no checkpoints")
     assertEquals(1, host.servers.count { it.isUp })
+    assertTrue(host.calls.none { it.endsWith("/checkpoint") }, "nor is one asked for")
+    assertEquals(1, host.events.count { it.startsWith("spawn") }, "nor a server started for it")
   }
 
   @Test

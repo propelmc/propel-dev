@@ -2,85 +2,127 @@ package dev.propelmc.cli.propel
 
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.InvalidPathException
 import java.nio.file.Path
 
 /**
- * Where this machine's Propel is, found the way Propel's own CLI finds it. **Mirrors `client.rs`
- * and `ctx.rs` in Propel**: the same variables, the same files, in the same order.
+ * What Propel Dev takes from its environment. `propel` runs `propel dev …` as `propel-dev …` with
+ * these set, and removes those it has no value for (**mirrors `HANDOFF_VARS` in `dispatch.rs` of
+ * `propelmc/propel`**):
  *
- * On macOS and Windows the daemon runs in a VM, so it is reached over TCP on the loopback, with a
- * token that Propel copies out of the VM. On Linux it is a Unix socket and needs none.
+ * | Variable         |                                                                  |
+ * |------------------|------------------------------------------------------------------|
+ * | `PROPEL_BIN`     | `propel` itself                                                  |
+ * | `PROPEL_ENGINE`  | the runtime's program, which [PropelConnection] asks where it is |
+ * | `PROPEL_HOME`    | `propel`'s directory, where Propel Dev keeps its cache too       |
+ * | `PROPEL_HOST`    | `--host`: a runtime elsewhere                                    |
+ * | `PROPEL_JSON`    | `--json`: `--doctor` answers in JSON                             |
+ * | `PROPEL_QUIET`   | `--quiet`: no header, and no info or status lines                |
+ * | `PROPEL_VERBOSE` | how many `-v`: the runtime's own words below an error            |
+ *
+ * Run on its own, Propel Dev finds `propel-engine` on the `PATH`. Where the runtime answers, and
+ * with which token, is only the runtime's to say ([PropelConnection]), unless `PROPEL_HOST` says it
+ * and `PROPEL_API_TOKEN` has the token, as in CI or for a runtime on another machine ([direct]).
  */
 internal class PropelEnvironment(
     private val env: (String) -> String? = System::getenv,
-    private val osName: String = System.getProperty("os.name", ""),
-    private val systemHome: Path = Path.of(LINUX_HOME),
+    osName: String = System.getProperty("os.name", ""),
+    private val isExecutable: (Path) -> Boolean = {
+      Files.isRegularFile(it) && Files.isExecutable(it)
+    },
+    private val userHome: String? = System.getProperty("user.home"),
 ) {
-  private enum class Os {
-    LINUX,
-    MACOS,
-    WINDOWS,
-  }
+  private val isWindows = osName.startsWith("Windows", ignoreCase = true)
 
-  private val os =
-      when {
-        osName.startsWith("Windows", ignoreCase = true) -> Os.WINDOWS
-        osName.startsWith("Mac", ignoreCase = true) -> Os.MACOS
-        else -> Os.LINUX
-      }
+  /** `propel`, when it started this program. */
+  val frontDoor: String?
+    get() = variable("PROPEL_BIN")
 
-  /** The Propel executable. Propel sets `PROPEL_BIN` for the external commands it runs. */
-  val propelBin: String
-    get() = variable("PROPEL_BIN") ?: "propel"
-
-  /** `PROPEL_HOST`, or null when this machine's own daemon is meant. */
+  /** `PROPEL_HOST`, or null when this machine's own runtime is meant. */
   val explicitHost: String?
     get() = variable("PROPEL_HOST")
 
-  fun target(): PropelTarget =
-      explicitHost?.let(PropelTarget::parse)
-          ?: if (os == Os.LINUX) {
-            PropelTarget.Unix(Path.of(variable("PROPEL_RUN_DIR") ?: LINUX_RUN_DIR, SOCKET))
-          } else PropelTarget.Tcp(LOOPBACK, API_PORT)
+  /** Whether `--json` was asked for. */
+  val json: Boolean
+    get() = isSet("PROPEL_JSON")
+
+  val quiet: Boolean
+    get() = isSet("PROPEL_QUIET")
+
+  /** How many `-v`; 0 without. */
+  val verbose: Int
+    get() = variable("PROPEL_VERBOSE")?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+
+  /** Whether `PROPEL_ENGINE` names the runtime's program. */
+  val isEngineOverridden: Boolean
+    get() = variable("PROPEL_ENGINE") != null
 
   /**
-   * The API token, or null when there is none. The first file that can be read decides, even if it
-   * is empty. Read it again after waking the daemon, which is when Propel copies it out of its VM.
+   * The runtime's program: `PROPEL_ENGINE`, else the first `propel-engine` in an absolute directory
+   * of the `PATH`; null when there is none. A relative directory, such as `.`, would have the
+   * working directory decide what runs.
    */
-  fun token(): String? {
-    variable("PROPEL_API_TOKEN")?.let(::clean)?.let {
-      return it
+  fun engine(): Path? {
+    variable("PROPEL_ENGINE")?.let {
+      return path(it)
     }
-    val text =
-        tokenFiles().firstNotNullOfOrNull { file ->
-          try {
-            Files.readString(file)
-          } catch (_: IOException) {
-            null
-          }
-        }
-    return text?.let(::clean)
+    val name = if (isWindows) "$ENGINE.exe" else ENGINE
+    return variable("PATH")
+        ?.split(if (isWindows) ';' else ':')
+        ?.mapNotNull { path(it.trim().removeSurrounding("\"")) }
+        ?.filter { it.isAbsolute }
+        ?.map { it.resolve(name) }
+        ?.firstOrNull(isExecutable)
   }
 
-  private fun tokenFiles(): List<Path> {
-    val homes = listOfNotNull(propelHome(), home()?.resolve(".propel"), systemHome)
-    return homes.map { it.resolve(TOKEN_FILE) }.distinct()
+  /**
+   * `propel`'s directory: `PROPEL_HOME`, else where `propel` has it, `%LOCALAPPDATA%\propel` on
+   * Windows and `~/.propel` elsewhere. Null without a home.
+   */
+  fun home(): Path? =
+      variable("PROPEL_HOME")?.let(::path)
+          ?: if (isWindows) variable("LOCALAPPDATA")?.let(::path)?.resolve("propel")
+          else userHome?.let(::path)?.resolve(".propel")
+
+  /** `PROPEL_API_TOKEN`, or null without one. */
+  fun explicitToken(): String? = variable("PROPEL_API_TOKEN")?.let(::clean)
+
+  /**
+   * Where the runtime answers, and its token, when the environment says so: a `PROPEL_HOST` that is
+   * a socket, or one with `PROPEL_API_TOKEN`. Null when the runtime is to be asked. Throws an
+   * [InvalidPropelHostException] for a `PROPEL_HOST` that names nothing.
+   */
+  fun direct(): Pair<PropelTarget, String?>? {
+    val target = explicitHost?.let(PropelTarget::parse) ?: return null
+    val token = explicitToken()
+    return if (target is PropelTarget.Unix || token != null) target to token else null
   }
 
-  private fun propelHome(): Path? =
-      variable("PROPEL_HOME")?.let(Path::of)
-          ?: when (os) {
-            Os.LINUX -> systemHome
-            Os.MACOS -> home()?.resolve(".propel")
-            Os.WINDOWS ->
-                (variable("LOCALAPPDATA")?.let(Path::of)
-                        ?: variable("USERPROFILE")?.let { Path.of(it, "AppData", "Local") })
-                    ?.resolve("propel")
-          }
+  /**
+   * The token in [file], which the runtime keeps up to date; null when it is empty. Read for each
+   * connection, as a runtime that was set up again has another. The message of a failure names the
+   * file, never what is in it.
+   */
+  fun readToken(file: Path): String? =
+      try {
+        clean(Files.readString(file))
+      } catch (e: IOException) {
+        throw PropelUnreachableException(
+            "Propel's token cannot be read from $file: ${e.javaClass.simpleName}",
+            e,
+        )
+      }
 
-  private fun home(): Path? = variable("HOME")?.let(Path::of)
+  private fun path(text: String): Path? =
+      try {
+        Path.of(text)
+      } catch (_: InvalidPathException) {
+        null
+      }
 
   private fun variable(name: String): String? = env(name)?.takeIf { it.isNotEmpty() }
+
+  private fun isSet(name: String) = variable(name).let { it != null && it != "0" }
 
   /** Windows editors put a byte order mark in front of a file they save. */
   private fun clean(token: String): String? {
@@ -89,21 +131,16 @@ internal class PropelEnvironment(
             ?: return null
     if (trimmed.any { it.code < MIN_HEADER_CHAR || it.code == DEL_CHAR }) {
       throw PropelProtocolException(
-          "Propel API token contains a line break or control character; check your token file or " +
-              "PROPEL_API_TOKEN"
+          "Propel's API token contains a line break or control character; check its token file " +
+              "or PROPEL_API_TOKEN"
       )
     }
     return trimmed
   }
 
   private companion object {
-    const val LINUX_HOME = "/var/lib/propel"
-    const val LINUX_RUN_DIR = "/run/propel"
-    const val SOCKET = "propel.sock"
-    const val TOKEN_FILE = "api-token"
-    const val LOOPBACK = "127.0.0.1"
-    const val API_PORT = 7171
-    const val BYTE_ORDER_MARK = '﻿'
+    const val ENGINE = "propel-engine"
+    const val BYTE_ORDER_MARK = '\uFEFF'
     const val MIN_HEADER_CHAR = 0x20
     const val DEL_CHAR = 0x7F
   }

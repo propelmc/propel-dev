@@ -1,16 +1,23 @@
 package dev.propelmc.cli.commands
 
+import com.github.ajalt.clikt.completion.completionOption
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.ProgramResult
+import com.github.ajalt.clikt.core.UsageError
+import com.github.ajalt.clikt.core.context
 import com.github.ajalt.clikt.core.subcommands
+import com.github.ajalt.clikt.output.MordantHelpFormatter
 import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
+import com.github.ajalt.clikt.parameters.options.versionOption
 import com.github.ajalt.clikt.parameters.types.enum
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.long
 import com.github.ajalt.clikt.parameters.types.restrictTo
+import com.github.ajalt.mordant.rendering.TextColors
+import com.github.ajalt.mordant.rendering.TextStyles
 import dev.propelmc.cli.Versions
 import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.RequestedMode
@@ -55,18 +62,25 @@ internal data class DevOptions(
 )
 
 /**
- * `propel dev`: the dev session, and the parent of `dev init`, `dev clean` and `dev warm`. Reads
- * and checks everything the session needs, then hands over to [startSession], which returns when it
- * is over.
+ * The program: `propel dev` runs `propel-dev` with what follows `dev` (`propel dev new x` is
+ * `propel-dev new x`), so this is `propel dev` itself. Without a subcommand it is the dev session:
+ * reads and checks everything the session needs, then hands over to [startSession], which returns
+ * when it is over. `new`, `init`, `clean` and `warm` are its subcommands, and `--doctor` is what
+ * `propel doctor` asks of it ([Doctor]).
  */
 internal class DevCommand(
     private val ui: TerminalUI,
     private val prompts: InteractivePrompts,
     private val environment: Map<String, String> = System.getenv(),
     warmUp: WarmUp = WarmUp(ui, environment = environment),
+    private val doctor: () -> Doctor = { Doctor(File(System.getProperty("user.dir"))) },
     private val startSession: (DevOptions) -> Unit = { runSession(it, ui, prompts) },
-) : CliktCommand(name = "dev") {
+) : CliktCommand(name = "propel dev") {
   override val invokeWithoutSubcommand = true
+
+  private val checkUp by
+      option("--doctor", help = "Check that Propel Dev can work here, and exit").flag()
+  private val json by option("--json", help = "With --doctor: answer in JSON").flag()
 
   private val freshWorld by
       option("--fresh-world", help = "Start the dev world and all data over first").flag()
@@ -95,17 +109,43 @@ internal class DevCommand(
           .default(RequestedMode.AUTO)
 
   init {
+    context {
+      helpFormatter = { ctx ->
+        object : MordantHelpFormatter(ctx) {
+          override fun styleSectionTitle(title: String) = (TextColors.cyan + TextStyles.bold)(title)
+
+          override fun styleUsageTitle(title: String) = (TextColors.cyan + TextStyles.bold)(title)
+
+          override fun styleOptionName(name: String) = TextColors.brightWhite(name)
+
+          override fun styleSubcommandName(name: String) = TextColors.brightWhite(name)
+
+          override fun styleMetavar(metavar: String) = TextColors.cyan(metavar)
+        }
+      }
+    }
+    versionOption(Versions.propelDev(), message = { "propel-dev $it" })
+    completionOption()
     subcommands(
+        NewCommand(ui, prompts, warmUp = warmUp),
         InitCommand(ui, prompts, warmUp),
         CleanCommand(ui, prompts),
         WarmCommand(ui, warmUp),
     )
   }
 
-  override fun help(context: Context) = "Start the dev server and reload on every save"
+  override fun help(context: Context) =
+      "Live development of Minecraft plugins: start the dev server and reload on every save"
 
   override fun run() {
     if (currentContext.invokedSubcommand != null) return
+    val asJson = json || isSet(environment["PROPEL_JSON"])
+    if (checkUp) {
+      val code = doctor().run(ui, asJson) { echo(it) }
+      if (code != 0) throw ProgramResult(code)
+      return
+    }
+    if (json) throw UsageError("--json goes with --doctor: the dev session has no JSON output")
     try {
       ui.header(Versions.propelDev())
       val projectDir = File(System.getProperty("user.dir"))
@@ -186,6 +226,8 @@ internal class DevCommand(
       }
     }
   }
+
+  private fun isSet(value: String?) = !value.isNullOrEmpty() && value != "0"
 
   private companion object {
     const val MAX_PORT = 65_535

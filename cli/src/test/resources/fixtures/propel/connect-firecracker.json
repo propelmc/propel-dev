@@ -1,0 +1,10 @@
+{
+  "api": 1,
+  "running": true,
+  "endpoint": "http://127.0.0.1:7171",
+  "token_file": "/var/lib/propel/api-token",
+  "engine": {"version": "0.2.0", "build_id": "1e7c19e00000"},
+  "backend": "firecracker",
+  "features": ["blobs", "guest.renew_entropy", "instances.checkpoint", "instances.clock_offset",
+               "instances.metadata", "networks", "plugins.resolve", "snapshots.remote", "volumes"]
+}

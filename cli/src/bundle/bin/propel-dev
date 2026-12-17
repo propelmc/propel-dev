@@ -1,0 +1,15 @@
+#!/bin/sh
+# Propel Dev, on the Java runtime that came with it: it needs no Java on the PATH.
+# The release archive holds bin/ (this), lib/propel-dev.jar and runtime/ (a jlink image).
+set -e
+self=$0
+# A link to this file, as on the PATH, leads to the archive's own bin/.
+while [ -h "$self" ]; do
+  link=$(readlink "$self")
+  case $link in
+    /*) self=$link ;;
+    *) self=$(dirname -- "$self")/$link ;;
+  esac
+done
+ROOT=$(cd -- "$(dirname -- "$self")/.." && pwd -P)
+exec "$ROOT/runtime/bin/java" --enable-native-access=ALL-UNNAMED -jar "$ROOT/lib/propel-dev.jar" "$@"

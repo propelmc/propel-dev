@@ -32,6 +32,16 @@ class TerminalUITest {
   // ── Typed emitters ─────────────────────────────────────────────────
 
   @Test
+  fun `quiet leaves out the header and info lines, nothing else`() {
+    val (ui, t) = newUi()
+    ui.quiet = true
+    ui.header("1.0.0")
+    ui.info("Server", "localhost:25565")
+    ui.success("Built")
+    assertEquals(listOf("  ✓  Built"), t.writes)
+  }
+
+  @Test
   fun `success without duration emits the check icon and message`() {
     val (ui, t) = newUi()
     ui.success("Built")

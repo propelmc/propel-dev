@@ -49,6 +49,8 @@ class BaseSnapshotPreparerTest {
     val sha256 = name.removePrefix("sha256:")
     when (request.method) {
       "HEAD" -> FakePropelDaemon.raw(ByteArray(0), if (stored.containsKey(sha256)) 200 else 404)
+      "GET" if request.path == "/v1/health" ->
+          FakePropelDaemon.json(FakePropelDaemon.fixture("health-firecracker.json"))
       "GET" -> FakePropelDaemon.raw(stored.getValue(sha256))
       "POST" if request.path == "/v1/plugins/resolve" -> FakePropelDaemon.json(resolved)
       "POST" if request.path.startsWith("/v1/blobs") -> {

@@ -140,6 +140,9 @@ open class GradleBridge(private val projectDir: File, private val ui: TerminalUI
   private var connection: ProjectConnection? = null
   @Volatile private var cancellation: CancellationTokenSource? = null
 
+  /** What Gradle runs on: decided once, as it is the same for every build of a session. */
+  private val jdk by lazy { BuildJdk(projectDir).choose() }
+
   private fun connect(): ProjectConnection {
     if (connection == null) {
       connection = GradleConnector.newConnector().forProjectDirectory(projectDir).connect()
@@ -162,6 +165,7 @@ open class GradleBridge(private val projectDir: File, private val ui: TerminalUI
     try {
       connect()
           .newBuild()
+          .apply { (jdk as? BuildJdk.Choice.Home)?.let { setJavaHome(it.path.toFile()) } }
           .forTasks(taskName)
           .withCancellationToken(source.token())
           .setStandardOutput(stdout)
@@ -216,6 +220,10 @@ open class GradleBridge(private val projectDir: File, private val ui: TerminalUI
       }
 
   private fun runMetadataTask(taskName: String): MetadataResult {
+    if (jdk == BuildJdk.Choice.Missing) {
+      ui.buildError("Java", null, BuildJdk.MISSING)
+      return MetadataResult.TaskFailed
+    }
     val stdout = ByteArrayOutputStream()
     val stderr = ByteArrayOutputStream()
     return try {

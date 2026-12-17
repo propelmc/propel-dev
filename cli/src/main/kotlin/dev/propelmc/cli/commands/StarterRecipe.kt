@@ -9,7 +9,7 @@ import dev.propelmc.cli.gradle.PaperVersionDetector
 import dev.propelmc.cli.gradle.ProjectMetadata
 import java.io.File
 
-/** The `propel.toml` that `create` and `dev init` write. */
+/** The `propel.toml` that `dev new` and `dev init` write. */
 internal object StarterRecipe {
   private const val VIEW_DISTANCE = 6L
   private const val SIMULATION_DISTANCE = 4L

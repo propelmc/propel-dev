@@ -1,0 +1,120 @@
+package dev.propelmc.cli.commands
+
+import dev.propelmc.cli.propel.PropelApiException
+import dev.propelmc.cli.propel.PropelProtocolException
+import dev.propelmc.cli.propel.PropelTooOldException
+import dev.propelmc.cli.propel.PropelUnreachableException
+import java.io.IOException
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Test
+
+class FailuresTest {
+
+  /** What the runtime says may name its own commands, which a user of Propel Dev does not have. */
+  private val engineWords = "run 'propel-engine serve', or 'propel setup' / 'propel vm start'"
+
+  private fun api(code: String, message: String = engineWords) =
+      PropelApiException(503, code, message)
+
+  private fun failure(e: IOException, os: String = "Linux", verbose: Boolean = false) =
+      failureOf(e, os, verbose).let { listOf(it.headline) + it.hints }
+
+  @Test
+  fun `a runtime that is too old is told to update`() {
+    assertEquals(
+        listOf("Your Propel runtime is too old for this version of Propel Dev", UPDATE),
+        failure(PropelTooOldException(listOf("blobs"))),
+    )
+  }
+
+  @Test
+  fun `one that speaks another protocol, too`() {
+    assertEquals(listOf("version 2", UPDATE), failure(PropelProtocolException("version 2")))
+  }
+
+  @Test
+  fun `one that does not answer is for propel doctor`() {
+    assertEquals(
+        listOf("Propel's runtime is not installed", DOCTOR),
+        failure(PropelUnreachableException("Propel's runtime is not installed")),
+    )
+  }
+
+  @Test
+  fun `each code about the runtime itself has the propel command that helps`() {
+    val expected =
+        mapOf(
+            "daemon_unreachable" to listOf("Propel's runtime does not answer", DOCTOR),
+            "unauthorized" to listOf("Propel's runtime does not answer", DOCTOR),
+            "infra_kvm_entry_failed" to
+                listOf("Propel's runtime could not start a server on this machine", DOCTOR),
+            "env_unsupported" to listOf("Propel's runtime cannot do this on this machine", DOCTOR),
+            "version_mismatch" to listOf("Propel's runtime and Propel Dev do not match", UPDATE),
+            "not_implemented" to listOf("Your Propel runtime cannot do this yet", UPDATE),
+            "in_use" to listOf("Propel is still busy with it", "Try again once it is done"),
+        )
+    expected.forEach { (code, said) -> assertEquals(said, failure(api(code)), code) }
+  }
+
+  @Test
+  fun `without room, each system says where room comes from`() {
+    val full = api("capacity_exhausted")
+    assertEquals(
+        listOf(
+            "Propel has no room for another server",
+            "Stop other Propel servers, or give Propel more memory: 'propel config --memory <GiB>'",
+        ),
+        failure(full, "Mac OS X"),
+    )
+    assertEquals(
+        "Stop other Propel servers, or give WSL more memory in %UserProfile%\\.wslconfig",
+        failure(full, "Windows 11")[1],
+    )
+    assertEquals("Stop other Propel servers, or free memory on this machine", failure(full)[1])
+  }
+
+  @Test
+  fun `an error about the user's own things keeps Propel's words`() {
+    assertEquals(
+        listOf("no such plugin"),
+        failure(api("not_found", "no such plugin")),
+    )
+    assertEquals(listOf("disk full"), failure(IOException("disk full")))
+    assertEquals(listOf("IOException"), failure(IOException()))
+  }
+
+  @Test
+  fun `the runtime's own words reach the user only when asked for`() {
+    listOf(
+            "daemon_unreachable",
+            "unauthorized",
+            "infra_kvm_entry_failed",
+            "env_unsupported",
+            "version_mismatch",
+            "not_implemented",
+            "capacity_exhausted",
+            "in_use",
+        )
+        .forEach { code ->
+          val said = failure(api(code)).joinToString("\n")
+          listOf("propel-engine", "propel setup", "propel vm").forEach {
+            assertFalse(said.contains(it), "$code: $said")
+          }
+        }
+    assertEquals(
+        listOf("Propel's runtime does not answer", DOCTOR, "Propel said: $engineWords"),
+        failure(api("daemon_unreachable"), verbose = true),
+    )
+  }
+
+  @Test
+  fun `verbose says what is missing, and nothing twice`() {
+    assertEquals(
+        "It lacks blobs, guest.renew_entropy",
+        failure(PropelTooOldException(listOf("blobs", "guest.renew_entropy")), verbose = true)
+            .last(),
+    )
+    assertEquals(listOf("disk full"), failure(IOException("disk full"), verbose = true))
+  }
+}

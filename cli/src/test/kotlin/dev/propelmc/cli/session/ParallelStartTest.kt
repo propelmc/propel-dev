@@ -3,7 +3,9 @@ package dev.propelmc.cli.session
 import dev.propelmc.cli.config.RequestedMode
 import dev.propelmc.cli.gradle.MetadataResult
 import dev.propelmc.cli.gradle.ProjectMetadata
+import dev.propelmc.cli.propel.Features
 import dev.propelmc.cli.testing.FakeCompanion
+import dev.propelmc.cli.testing.FakePropelHost
 import dev.propelmc.cli.testing.FakePropelHost.Problem
 import dev.propelmc.cli.testing.SessionTestBase
 import dev.propelmc.cli.testing.freePort
@@ -183,7 +185,7 @@ internal class ParallelStartTest : SessionTestBase() {
   @Test
   fun `a Propel that cannot tell what a plugin is has its server start twice`() {
     writePlugins()
-    host.isOld = true
+    host.features = FakePropelHost.FIRECRACKER - Features.PLUGINS_RESOLVE
     runOnce(onOthers)
     val recipe = host.recipes.single()
     assertTrue("bake = true" in recipe, recipe)

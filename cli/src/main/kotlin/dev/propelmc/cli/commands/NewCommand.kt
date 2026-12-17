@@ -16,13 +16,13 @@ import dev.propelmc.cli.ui.TerminalUI
 import java.io.File
 import java.io.IOException
 
-/** `propel create`: asks for everything, or with a name on the command line for nothing. */
-internal class CreateCommand(
+/** `propel dev new`: asks for everything, or with a name on the command line for nothing. */
+internal class NewCommand(
     private val ui: TerminalUI,
     private val prompts: InteractivePrompts,
     private val scaffolder: ProjectScaffolder = ProjectScaffolder(),
     private val warmUp: WarmUp = WarmUp(ui),
-) : CliktCommand(name = "create") {
+) : CliktCommand(name = "new") {
   private val directory by
       argument("directory", help = "Where to create the project; asks when left out").optional()
   private val displayName by option("--name", "-n", help = "The plugin's display name")

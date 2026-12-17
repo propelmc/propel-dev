@@ -6,8 +6,12 @@ Guidance for coding agents working in this repository.
 
 Propel Dev (`propel-dev`) is the live development loop for Minecraft plugins on
 [Propel](https://github.com/propelmc/propel), which restores servers from snapshots. Users reach it through
-Propel's own CLI: `propel dev …` and `propel create …` run `propel-dev dev …` and
-`propel-dev create …`.
+Propel's own CLI, which installs it as its `dev` module: `propel dev ARGS…` runs `propel-dev ARGS…`,
+with `PROPEL_BIN`, `PROPEL_ENGINE`, `PROPEL_HOME`, `PROPEL_HOST`, `PROPEL_JSON`, `PROPEL_QUIET` and
+`PROPEL_VERBOSE` set as the user's `propel` has them, and `propel doctor` runs `propel-dev --doctor
+--json` (`commands/Doctor`). The runtime is the engine binary (`propel-engine`), which Propel Dev
+only ever runs as `connect --json`; a user is never told to run it, only `propel doctor`, `propel
+update` or `propel config`.
 
 The boundary: **Propel owns servers** (VMs, snapshots, downloading Paper and plugins, ports, logs)
 and **Propel Dev owns the loop** (Gradle, file watching, patching, the dev world, scaffolding, the
@@ -21,11 +25,14 @@ server process, a Paper download or a plugin registry client here.
 ./gradlew ktfmtFormat                             # formats Kotlin and the build scripts
 ./gradlew :cli:test --tests "*.RecipeSynthesizerTest"
 ./gradlew :cli:liveTest [-PlivePaper=1.21.11] [-PliveEgress=nat]  # a whole session on a real, running Propel
-./propel-dev dev --help                           # runs the CLI jar built by :cli:shadowJar
+./propel-dev --help                               # runs the CLI jar built by :cli:shadowJar
+./gradlew :cli:bundleArchive                      # build/dist: the release archive, with its own Java
+scripts/smoke-bundle.sh cli/build/dist/*.tar.gz   # runs that archive with no Java on the PATH
+scripts/privacy-check.sh                          # what CI's privacy job checks (also --commits A..B)
 ./gradlew :gradle-plugin:publishToMavenLocal      # lets a created project find the Gradle plugin
 ```
 
-The build runs on Java 21 or later. detekt is strict in every module: fix a finding, do not
+The build runs on Java 21 or later; a missing Java 21 toolchain is downloaded (foojay). detekt is strict in every module: fix a finding, do not
 suppress it, unless the rule is wrong for the case and a comment says why.
 
 ## Architecture
@@ -43,12 +50,17 @@ logic in `buildSrc/`.
     server has to start twice for them, and `Layering` whether it can do without them at first.
     `SnapshotTuning` is what the recipe leaves open.
   - `gradle/`: `GradleBridge` runs the user's build through the Gradle Tooling API and reads
-    `build/propel/metadata.json`.
+    `build/propel/metadata.json`. `BuildJdk` picks the JDK that Gradle runs on: the bundled
+    runtime is no JDK, so `JAVA_HOME`, `java` on the `PATH` or macOS's `java_home`.
   - `instant/`: decides whether a rebuild can be patched into the running server.
   - `ipc/`: the client side of the companion's socket. `Framing` is how files cross it.
-  - `propel/`: the client for Propel's HTTP API, over TCP or a Unix socket. `PropelConnection` finds
-    the daemon and wakes it, `PropelClient` has one function per endpoint. **Mirrors Propel's
-    `docs/api-v1.md`, `client.rs` and `ctx.rs`.**
+  - `propel/`: the client for Propel's HTTP API, over TCP or a Unix socket. `PropelConnection` runs
+    `<engine> connect --json` (which wakes the runtime) once a session, and again only when the
+    endpoint refuses or the token is refused; `PROPEL_HOST` (with `PROPEL_API_TOKEN`) skips it.
+    `PropelEnvironment` is what the front door hands over. `PropelClient` has one function per
+    endpoint. `Features` is what the runtime offers: without a required one nothing starts (`propel
+    update`), without `instances.checkpoint` or `plugins.resolve` the plan does without, never trying
+    a route to read its refusal. **Mirrors Propel's `docs/api-v1.md`.**
   - `session/`: the dev loop. `PropelDevSession` collects what happens (saves, keys, a server that
     is gone) and has `ReloadLoop` deal with it, round by round, on one thread. Each round compiles
     once. `EarlyStart` is the first round's server, started while Gradle still compiles.
@@ -68,7 +80,9 @@ logic in `buildSrc/`.
     plugin and of those it builds on into a new server and back out of the old one. `SyncPaths` is
     the only way from a received name to a file.
   - `world/`: the dev world on the developer's disk, and the seed it started from.
-  - `watch/`, `ui/`, `commands/`: file watching, terminal output, the Clikt commands.
+  - `watch/`, `ui/`, `commands/`: file watching, terminal output, the Clikt commands. `DevCommand`
+    is the root (`propel dev`), with `new`, `init`, `clean` and `warm` below it. `failureOf` is how
+    an error of Propel's reaches the user, by its class and error code alone, never its words.
 - **`gradle-plugin`** — `id("dev.propelmc")` in a user's build. The `propel { }` block generates
   `plugin.yml`; `propelMetadata` and `propelMetadataFast` write `metadata.json`.
 - **`companion-plugin`** — the Bukkit plugin in the base snapshot. Loads the developer's plugin once
@@ -170,7 +184,7 @@ Layer 0 is in nobody's way while it is made:
   would have to stop for it. A reset that finds no room beside it goes on as a new server.
 - It makes layer 0 alone. Layer 1 takes a server, and only the session starts those.
 
-`propel dev warm`, and `--warm` of `create` and `dev init` (all three `WarmUp`), make the same layer 0
+`propel dev warm`, and `--warm` of `dev new` and `dev init` (all three `WarmUp`), make the same layer 0
 ahead of time. `RecipeSynthesizer.layerZero` needs nothing but the recipe for it, so it is the very one
 that a session asks for later. Whether the plugins have something against layers is not known by then:
 `LayerPlanner.problemOf` says only what the recipe tells by itself. Without a `propel.toml`, all go by
@@ -351,7 +365,7 @@ written by hand are fine for edge cases only.
 - `SessionTestBase` runs whole sessions against `FakePropelHost`, a Propel that remembers its
   snapshots and servers, each with a `FakeCompanion` in it that takes and gives files. `events` has
   what happened, in order, and `calls` every request. `published` are the plugins it can resolve,
-  and `isOld` makes it a Propel that resolves none and takes no checkpoints. `room` is for how many
+  and `features` is what it offers (`likeGvisor()`: no checkpoints). `room` is for how many
   servers it has memory. No unit test may start a session with the
   default `SessionServices`, or warm with the default `WarmUp`: they reach the developer's own Propel,
   and the cache in their home. `testWarmUp` has another one.
@@ -365,6 +379,16 @@ written by hand are fine for edge cases only.
   (26.3 and 1.21.11). `LiveSessionTest` goes through the steps with a snapshot that is built as a whole,
   for which 26.3 starts the server once, and 1.21.11 twice. `LiveLayersTest` runs whole sessions in
   layers, one that comes to them from a cold start, and one that has to do without them. What it does not implement skips a test instead of failing it.
+
+## Packaging
+
+A release of Propel Dev is a module of `propel`: one archive per target, holding `bin/propel-dev`
+(`bin/propel-dev.cmd` on Windows), `lib/propel-dev.jar` and `runtime/`, a `jlink` image of the
+modules in `cli/src/main/resources/runtime-modules.txt`, so it needs no Java of the user's. A
+module the program comes to use (`jdeps --print-module-deps` on the shadow jar) goes in that file,
+which `--doctor` checks too. `.github/workflows/release.yml` builds the four targets on a `v*` tag,
+writes `module.json` and `SHA256SUMS` (`scripts/module-manifest.sh`), signs both with minisign and
+drafts the GitHub release; `.github/README.md` has the secrets.
 
 ## Conventions
 

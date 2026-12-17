@@ -4,6 +4,7 @@ import com.google.gson.Gson
 import com.google.gson.JsonParseException
 import com.google.gson.reflect.TypeToken
 import dev.propelmc.cli.propel.Blob
+import dev.propelmc.cli.propel.PropelEnvironment
 import dev.propelmc.cli.propel.ResolvedPlugin
 import dev.propelmc.cli.util.replaceFile
 import dev.propelmc.cli.util.rethrowInterrupt
@@ -46,7 +47,12 @@ internal class DevCache(
   fun tidy() = blobs.tidy(keep = resolvedPlugins.digests())
 
   companion object {
-    fun ofThisUser() = DevCache(Path.of(System.getProperty("user.home"), ".propel", "dev-cache"))
+    /** In `propel`'s directory: `PROPEL_HOME`, else `~/.propel` (`%LOCALAPPDATA%\propel`). */
+    fun ofThisUser() =
+        DevCache(
+            (PropelEnvironment().home() ?: Path.of(System.getProperty("user.home"), ".propel"))
+                .resolve("dev-cache")
+        )
   }
 }
 

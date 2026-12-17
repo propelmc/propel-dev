@@ -3,7 +3,7 @@ package dev.propelmc.cli.commands
 import dev.propelmc.cli.config.PropelToml
 import java.io.File
 
-/** What `propel create` was told about the new project. */
+/** What `propel dev new` was told about the new project. */
 internal data class ProjectSpec(
     val dir: File,
     /** The Gradle project's name, a slug. */
