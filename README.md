@@ -9,6 +9,7 @@ propel dev             # start the dev server and reload on every save
 propel create          # a new plugin project, in Java or Kotlin
 propel dev init        # add Propel Dev to an existing Gradle project
 propel dev clean       # delete the dev world
+propel dev warm        # prepare the base server ahead of the first start
 ```
 
 ## The dev session
@@ -67,6 +68,20 @@ version and settings share, so Paper starts once for all of them. On top of it c
 with the plugins that start with the server: those that yours does not depend on, and the two kinds
 above. It takes seconds to make. A change of those plugins or their files makes another one of these, and
 a change of the server itself (its version, settings, memory or files outside `plugins/`) both.
+
+Where neither is there and the project takes both, the session builds the server as a whole instead,
+as that starts Paper once and not twice, and has the lower layer made in the background while you work.
+From the next change of the server on, or the next session, the snapshot is made in layers. A reload
+that needs a snapshot of its own comes before this, and nothing is said when it does not work out.
+`PROPEL_DEV_SMART_COLD=0` has both layers made at once, and so has `PROPEL_DEV_REFRESH_BASE=1`.
+
+`propel dev warm` makes the lower layer ahead of time, and is done at once if it is there. In a project
+it goes by `propel.toml`. With `--paper 26.3` it is the server that `propel create` gives a project of
+that version, so it needs no project at all. `--refresh` looks for a newer build of Paper. It asks no
+questions, so it can run unattended, but only with an accepted Minecraft EULA: `eula = true` in
+`propel.toml`, or `--eula`. `propel create --warm` and `propel dev init --warm` do the same for the
+project they set up, which is done whatever comes of it. Servers that cannot share this layer are
+refused: one with a jar of its own, Folia, Fabric, or with one of the settings below.
 
 Where a plugin has to be there as the server starts, or the recipe says something about that start
 (`warmup`, `ready`, `settle`, `prep` or `bake = true` under `[snapshot]`), the snapshot is built as a
