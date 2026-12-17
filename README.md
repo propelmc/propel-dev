@@ -1,6 +1,6 @@
 # Propel Dev
 
-Live development of Minecraft plugins, on [Propel](https://propelmc.dev).
+Live development of Minecraft plugins, on [Propel](https://github.com/propelmc/propel).
 
 > **In development.**
 

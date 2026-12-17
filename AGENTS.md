@@ -5,7 +5,7 @@ Guidance for coding agents working in this repository.
 ## What this is
 
 Propel Dev (`propel-dev`) is the live development loop for Minecraft plugins on
-[Propel](https://propelmc.dev), which restores servers from snapshots. Users reach it through
+[Propel](https://github.com/propelmc/propel), which restores servers from snapshots. Users reach it through
 Propel's own CLI: `propel dev …` and `propel create …` run `propel-dev dev …` and
 `propel-dev create …`.
 
