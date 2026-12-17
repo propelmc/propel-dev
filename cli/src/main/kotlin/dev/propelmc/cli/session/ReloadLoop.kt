@@ -196,6 +196,14 @@ internal class ReloadLoop(
    */
   fun isServerWell(): Boolean = server?.let(::isThere) ?: true
 
+  /**
+   * Uses the time between two rounds to have made what the next snapshot can do with. Prints
+   * nothing, does not wait, and may be called whenever nothing else is to be done.
+   */
+  fun useQuietTime() {
+    if (server?.state != null) base?.snapshot?.toWarm?.let(host.warmer::begin)
+  }
+
   /** The round that follows when the server was not well. */
   fun reportCrash(): PhaseEnd {
     ui.error("The server stopped unexpectedly")
@@ -207,6 +215,7 @@ internal class ReloadLoop(
 
   /** Saves the world and ends the server. */
   fun close() {
+    host.warmer.cancel()
     val current = server
     server = null
     if (current == null) {

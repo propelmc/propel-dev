@@ -176,6 +176,8 @@ internal abstract class SessionTestBase {
       parallelStart: Boolean = true,
       layered: Boolean = true,
       refreshBase: Boolean = false,
+      /** Off, as most tests are about what comes of both layers, whatever is made of them first. */
+      smartCold: Boolean = false,
       propel: () -> PropelClient = host::client,
   ): Running {
     val options =
@@ -190,6 +192,7 @@ internal abstract class SessionTestBase {
             parallelStart = parallelStart,
             layered = layered,
             refreshBase = refreshBase,
+            smartCold = smartCold,
         )
     keyboard = Keyboard()
     val cache = DevCache(cacheDir)

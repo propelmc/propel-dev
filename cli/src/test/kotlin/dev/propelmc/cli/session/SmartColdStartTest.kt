@@ -1,0 +1,259 @@
+package dev.propelmc.cli.session
+
+import dev.propelmc.cli.config.RequestedMode
+import dev.propelmc.cli.testing.FakeCompanion
+import dev.propelmc.cli.testing.FakePropelHost.Problem
+import dev.propelmc.cli.testing.SessionTestBase
+import dev.propelmc.cli.testing.isLayerZero
+import dev.propelmc.cli.testing.writeJar
+import java.util.concurrent.CountDownLatch
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+
+/**
+ * Sessions that find neither layer: the first server is built as a whole, and layer 0 is made while
+ * it runs. `Lib` would be in layer 1, and `Carts` waits.
+ */
+internal class SmartColdStartTest : SessionTestBase() {
+
+  @BeforeEach
+  fun setUpPlugins() {
+    write("propel.toml", "plugins = [\"libs/Lib.jar\", \"libs/Carts.jar\"]\n$RECIPE$LIB_FILE")
+    writeJar(file("libs/Lib.jar"), "plugin.yml" to "name: Lib\nload: STARTUP")
+    writeJar(file("libs/Carts.jar"), "plugin.yml" to "name: Carts\nsoftdepend: [Lib]")
+    write("dev/lib.yml", "lib: 1")
+    gradle.nextMetadataFast = shop.copy(depend = listOf("Carts"))
+    host.isHeld = ::isLayerZero
+  }
+
+  private fun beginCold() = begin(smartCold = true)
+
+  /** Begins one whose layer 0 is not done before [openGate]. */
+  private fun beginHeld(): Running {
+    host.buildGate = CountDownLatch(1)
+    return round(WATCHING, ::beginCold).also { awaitWarmUp() }
+  }
+
+  private fun openGate() = host.buildGate.countDown()
+
+  private fun awaitWarmUp(count: Int = 1) =
+      awaiting("warm-up $count") { host.recipes.count(::isLayerZero) >= count }
+
+  private fun awaitBuilt(snapshot: String) =
+      awaiting(snapshot) { "built $snapshot" in host.events && warmers().isEmpty() }
+
+  private fun warmers() =
+      Thread.getAllStackTraces().keys.filter { it.name == BackgroundLayerWarmer.THREAD }
+
+  private fun madeOf(events: List<String>) = events.filter {
+    it.substringBefore(' ') in setOf("built", "found", "spawn", "checkpoint")
+  }
+
+  /** The idle session looks every 50 ms whether there is something to warm. */
+  private fun someTime() = Thread.sleep(200)
+
+  // ── Which way it goes ───────────────────────────────────────────────
+
+  @Test
+  fun `the first server is built as a whole, and layer 0 made once it runs`() {
+    round(WATCHING, ::beginCold)
+    awaitBuilt("snp_2")
+
+    val events = host.events.toList()
+    assertEquals(listOf("built snp_1", "spawn snp_1", "built snp_2"), madeOf(events))
+    assertTrue(events.indexOf("deployComplete") < events.indexOf("built snp_2"), "$events")
+    assertFalse(isLayerZero(host.recipes[0]))
+    assertTrue(isLayerZero(host.recipes[1]))
+    assertSaid("Built as a whole: faster the first time")
+    someTime()
+    assertEquals(2, host.recipes.size, "once is enough")
+    assertEquals(1, host.servers.count { it.isUp })
+  }
+
+  @Test
+  fun `nothing of it is seen`() {
+    beginHeld()
+    val before = screen.writes.size
+    openGate()
+    awaitBuilt("snp_2")
+    someTime()
+    assertEquals(emptyList<String>(), screen.writes.drop(before))
+  }
+
+  @Test
+  fun `on a layer 0 that is there, layer 1 is made right away`() {
+    round(WATCHING, ::beginCold).also { awaitBuilt("snp_2") }.stop()
+    assertEquals(
+        listOf("spawn snp_2", "checkpoint snp_3"),
+        madeOf(eventsOf { beginCold() }),
+        "the next session, and those after it have both",
+    )
+    running().stop()
+    assertEquals(listOf("spawn snp_3"), madeOf(eventsOf { beginCold() }))
+    assertEquals(2, host.recipes.size)
+  }
+
+  @Test
+  fun `a project without a layer of its own has nothing to gain, and gets layer 0 itself`() {
+    write("propel.toml", RECIPE)
+    gradle.nextMetadataFast = shop
+    host.isHeld = { false }
+    round(WATCHING, ::beginCold)
+    someTime()
+    assertEquals(listOf("built snp_1", "spawn snp_1"), madeOf(host.events))
+    assertTrue(isLayerZero(host.recipes.single()))
+    assertNotSaid("Built as a whole")
+  }
+
+  @Test
+  fun `who wants both layers at once gets them, and so does who asks for new ones`() {
+    round(WATCHING) { begin(smartCold = false) }.stop()
+    assertEquals(listOf("built snp_1", "spawn snp_1", "checkpoint snp_2"), madeOf(host.events))
+    listOf("snp_1", "snp_2").forEach(host::expire)
+    assertEquals(
+        listOf("built snp_3", "spawn snp_3", "checkpoint snp_4"),
+        madeOf(eventsOf { begin(smartCold = true, refreshBase = true) }),
+    )
+    assertNotSaid("Built as a whole")
+  }
+
+  @Test
+  fun `without layers there is none to make, nor natively`() {
+    round(WATCHING) { begin(smartCold = true, layered = false) }.also { someTime() }.stop()
+    write("build/libs/shop-1.0.jar", "a jar")
+    round(WATCHING) { begin(smartCold = true, mode = RequestedMode.NATIVE) }
+    someTime()
+    assertFalse(host.recipes.any(::isLayerZero))
+  }
+
+  @Test
+  fun `nor for a project that needs its server built as a whole anyway`() {
+    write("propel.toml", file("propel.toml").readText() + "[snapshot]\nsettle = \"1s\"\n")
+    round(WATCHING, ::beginCold)
+    someTime()
+    assertSaid("Built as a whole: [snapshot] in propel.toml says how the server starts")
+    assertFalse(host.recipes.any(::isLayerZero))
+  }
+
+  @Test
+  fun `a layer 0 that only seems to be there is made again in the background`() {
+    round(WATCHING, ::beginCold).also { awaitBuilt("snp_2") }.stop()
+    host.expire("snp_2")
+    host.seemUsable += "snp_2"
+    val events = eventsOf { beginCold() }
+    assertTrue("found snp_1" in events, events.toString())
+    awaitBuilt("snp_3")
+  }
+
+  // ── What comes after it ─────────────────────────────────────────────
+
+  @Test
+  fun `the next change of the server takes the session into layers`() {
+    host.behavior = FakeCompanion.Behavior(dependencies = listOf("Carts"))
+    round(WATCHING, ::beginCold)
+    host.behavior = FakeCompanion.Behavior() // In layers, it hears of Carts from the session.
+    awaitBuilt("snp_2")
+    serverWith("world/region/r.0.0.mca", "a house")
+    serverWith("plugins/Carts/trains.yml", "fast")
+    val before = host.live!!
+
+    val events = eventsOf { write("dev/lib.yml", "lib: 2 of them") }
+
+    assertEquals(listOf("spawn snp_2", "checkpoint snp_3"), madeOf(events))
+    assertFalse(before.isUp)
+    assertEquals("a house", serverHas()["world/region/r.0.0.mca"])
+    assertEquals("fast", serverHas()["plugins/Carts/trains.yml"])
+    assertEquals(1, host.servers.count { it.isUp })
+    assertEquals(2, host.recipes.size)
+  }
+
+  @Test
+  fun `a session that follows too soon starts early from the same server, and makes it then`() {
+    beginHeld().stop()
+    awaiting("end of the build") { "build cancelled" in host.events }
+    leaveBuildOf(shop.copy(depend = listOf("Carts")))
+    gradle.duringBuild = { awaiting("early server") { "spawn snp_1" in host.events } }
+    openGate()
+    assertEquals(listOf("spawn snp_1"), madeOf(eventsOf { beginCold() }).take(1))
+    awaitBuilt("snp_2")
+  }
+
+  // ── That it is in nobody's way ──────────────────────────────────────
+
+  @Test
+  fun `patches and swaps go on beside it`() {
+    beginHeld()
+    assertTrue("instantSwap" in eventsOf { save(2) })
+    assertTrue("reset" in eventsOf { save(2, "added") })
+    openGate()
+    awaitBuilt("snp_2")
+    assertFalse("build cancelled" in host.events)
+  }
+
+  @Test
+  fun `a round that needs a snapshot ends it first, and it begins again after that`() {
+    beginHeld()
+    val said = { screen.raw.split("Built as a whole").size }
+    val before = said()
+    val meanwhile = mutableListOf<Int>()
+    host.buildProblem = { recipe ->
+      if (!isLayerZero(recipe)) meanwhile += warmers().size
+      null
+    }
+    assertTrue("built snp_2" in eventsOf { write("dev/lib.yml", "lib: 2 of them") })
+    assertEquals(listOf(0), meanwhile)
+    awaiting("end of the first") { "build cancelled" in host.events }
+    awaitWarmUp(2)
+    openGate()
+    awaitBuilt("snp_3")
+    assertEquals(before, said(), "why it is built so is said once")
+  }
+
+  @Test
+  fun `the end of the session ends it, and leaves nothing`() {
+    val session = beginHeld()
+    session.stop()
+    awaiting("end of the build") { "build cancelled" in host.events }
+    assertEquals(emptyList<Thread>(), warmers())
+    assertNull(host.live)
+    assertFalse("snp_2" in cacheDir.resolve("snapshots.json").toFile().readText())
+    assertNull(session.failure)
+  }
+
+  @Test
+  fun `what goes wrong with it is nobody's concern, and not tried again`() {
+    for (code in listOf("capacity_exhausted", "in_use", "boot_failed")) {
+      host.recipes.clear()
+      host.buildProblem = { recipe -> Problem(code, "not now").takeIf { isLayerZero(recipe) } }
+      val session = round(WATCHING, ::beginCold)
+      awaiting("failure") { host.events.contains("build failed") && warmers().isEmpty() }
+      val before = screen.writes.size
+      someTime()
+      assertEquals(1, host.recipes.count(::isLayerZero), code)
+      assertEquals(emptyList<String>(), screen.writes.drop(before))
+      assertTrue(host.live!!.isUp)
+      assertTrue("reset" in eventsOf { save(1, "for$code") }, "the session goes on")
+      assertNotSaid("not now")
+      session.stop()
+    }
+  }
+
+  @Test
+  fun `a server whose plugin does not run is seen to first`() {
+    host.behavior = FakeCompanion.Behavior(loadProblem = "it does not enable")
+    round(WAITING, ::beginCold)
+    someTime()
+    assertFalse(host.recipes.any(::isLayerZero))
+    host.behavior = FakeCompanion.Behavior()
+    round(WATCHING) { save(1, "added") }
+    awaitBuilt("snp_2")
+  }
+
+  private companion object {
+    const val LIB_FILE = "[[files]]\nsrc = \"dev/lib.yml\"\ndest = \"plugins/Lib/config.yml\"\n"
+  }
+}

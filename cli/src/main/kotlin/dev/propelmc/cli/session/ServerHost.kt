@@ -97,6 +97,12 @@ internal class ServerHost(
    */
   @Volatile private var successor: Instance? = null
 
+  /**
+   * Makes the layer 0 of [BaseSnapshot.toWarm] while a server runs. Whatever the session itself
+   * wants of Propel comes first, so a [snapshot] and a [spawn] end it.
+   */
+  val warmer = BackgroundLayerWarmer { snapshots.warm(client, it) }
+
   /** The last snapshot, if the next session may start from it. */
   private var worthKeeping: String? = null
 
@@ -224,6 +230,7 @@ internal class ServerHost(
       return it
     }
     discardUnused()
+    warmer.cancel()
     val builder =
         Builder(
             spareName,
@@ -257,6 +264,7 @@ internal class ServerHost(
       adoptEarly()
           ?: adoptSuccessor(base)
           ?: reconnecting {
+            warmer.cancel()
             relay?.target = null
             // Their room goes to this one, and so does that of their snapshot.
             names.forEach(it::killInstance)

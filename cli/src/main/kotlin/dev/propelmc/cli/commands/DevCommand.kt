@@ -18,6 +18,7 @@ import dev.propelmc.cli.config.PropelTomlReader
 import dev.propelmc.cli.config.RequestedMode
 import dev.propelmc.cli.gradle.GradleBridge
 import dev.propelmc.cli.gradle.PaperVersionDetector
+import dev.propelmc.cli.session.BackgroundLayerWarmer
 import dev.propelmc.cli.session.EarlyStart
 import dev.propelmc.cli.session.EulaRecord
 import dev.propelmc.cli.session.PropelDevSession
@@ -47,6 +48,11 @@ internal data class DevOptions(
     val layered: Boolean = true,
     /** Whether to ask Propel for the snapshots again, and so for the newest build of Paper. */
     val refreshBase: Boolean = false,
+    /**
+     * Whether the first server may be built as a whole when no layer is there, which is faster, and
+     * the one that projects share be made once it runs.
+     */
+    val smartCold: Boolean = true,
 )
 
 /**
@@ -118,6 +124,7 @@ internal class DevCommand(
               parallelStart = EarlyStart.isWanted(environment),
               layered = !noLayered && environment[LAYERED] != "0",
               refreshBase = asksForNewBase(environment),
+              smartCold = BackgroundLayerWarmer.isWanted(environment),
           )
       describe(options)
       startSession(options)

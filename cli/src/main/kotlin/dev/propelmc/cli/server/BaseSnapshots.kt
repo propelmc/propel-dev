@@ -14,6 +14,21 @@ import dev.propelmc.cli.propel.Snapshot
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 
+/** Whether a session makes its snapshot in layers, where that comes to the same. */
+internal enum class LayerPolicy {
+  /** The user wants none. */
+  NEVER,
+
+  /**
+   * Yes, but a project with a layer 1 of its own has to find layer 0 made. To build the server as a
+   * whole takes one start, and to make both layers takes two.
+   */
+  ON_WARM,
+
+  /** Yes, also when both have to be made first. */
+  ALWAYS,
+}
+
 /**
  * A session's way to a [BaseSnapshot]: in layers where that comes to the same, and otherwise as one
  * build with everything in it.
@@ -23,12 +38,18 @@ internal class BaseSnapshots(
     embedded: EmbeddedJars,
     private val cache: DevCache,
     private val tuning: SnapshotTuning,
-    /** Whether the user wants layers at all. */
-    private val layered: Boolean,
+    private val policy: LayerPolicy,
 ) {
   private val servers = ProjectServers(projectDir, cache)
   private val lookup = SnapshotLookup()
-  private val inLayers = LayeredSnapshotPreparer(projectDir, embedded, cache, lookup)
+  private val layerZero = LayerZero(projectDir, embedded, cache, lookup)
+  private val inLayers =
+      LayeredSnapshotPreparer(
+          projectDir,
+          layerZero,
+          lookup,
+          makesBoth = policy == LayerPolicy.ALWAYS,
+      )
   private val asWhole = BaseSnapshotPreparer(projectDir, embedded, cache, tuning)
 
   /**
@@ -50,6 +71,7 @@ internal class BaseSnapshots(
       onProgress: (BuildProgress) -> Unit = {},
   ): Prepared {
     val server = servers.get(client, recipe, metadata, selection, onProgress)
+    var toWarm: SnapshotOrder? = null
     val reason =
         when (val layering = layering(server)) {
           is Layering.Refused -> layering.reason
@@ -57,7 +79,11 @@ internal class BaseSnapshots(
             val work = inLayers.Work(layering, server.lock)
             problemOf(work)
                 ?: try {
-                  return inLayers.prepare(client, work, builder, onProgress)
+                  inLayers.prepare(client, work, builder, onProgress)?.let {
+                    return it
+                  }
+                  toWarm = work.order
+                  FIRST_TIME
                 } catch (e: LayerException) {
                   remember(work, e)
                 } catch (e: PropelApiException) {
@@ -67,7 +93,7 @@ internal class BaseSnapshots(
           }
         }
     val whole = asWhole.prepare(client, server, onProgress)
-    return Prepared(whole.copy(notLayered = reason?.takeIf(told::add)))
+    return Prepared(whole.copy(notLayered = reason?.takeIf(told::add), toWarm = toWarm))
   }
 
   /** Why the layers of [work] would come to nothing, as far as anybody has tried. */
@@ -81,7 +107,7 @@ internal class BaseSnapshots(
   }
 
   private fun layering(server: ProjectServer): Layering =
-      if (!layered) Layering.Refused(reason = null)
+      if (policy == LayerPolicy.NEVER) Layering.Refused(reason = null)
       else
           RecipeSynthesizer(server.jars, tuning)
               .layers(server.recipe, server.metadata, server.selection)
@@ -98,8 +124,17 @@ internal class BaseSnapshots(
     val server = servers.remembered(recipe, metadata, selection) ?: return null
     val layers = layering(server) as? Layering.Layers ?: return asWhole.remembered(server)
     val work = inLayers.Work(layers, server.lock)
-    return if (problemOf(work) != null) asWhole.remembered(server) else inLayers.remembered(work)
+    if (problemOf(work) != null) return asWhole.remembered(server)
+    return inLayers.remembered(work)
+        // The session before may have ended sooner than its warm-up.
+        ?: asWhole
+            .remembered(server)
+            ?.takeIf { policy == LayerPolicy.ON_WARM }
+            ?.copy(toWarm = work.order)
   }
+
+  /** Has the layer 0 of [BaseSnapshot.toWarm] made. Any thread may call it. */
+  fun warm(client: PropelClient, order: SnapshotOrder): WarmResult = layerZero.warm(client, order)
 
   /** The [known] snapshot, if a server can be restored from it. */
   fun look(client: PropelClient, known: RememberedSnapshot): Snapshot? =
@@ -114,4 +149,9 @@ internal class BaseSnapshots(
    */
   fun isComplete(base: BaseSnapshot): Boolean =
       base.toInstall.all { it.source !is PluginSource.Remote || cache.blobs.isSound(it.file) }
+
+  private companion object {
+    const val FIRST_TIME =
+        "faster the first time. The server that all projects share follows in the background"
+  }
 }

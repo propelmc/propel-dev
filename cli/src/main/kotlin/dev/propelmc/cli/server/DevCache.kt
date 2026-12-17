@@ -176,6 +176,8 @@ private class HintFile(private val file: Path) {
 
   fun all(): List<String> = read().values.filterNotNull()
 
+  /** One at a time, or the one would put back what the other has read before. */
+  @Synchronized
   fun remember(digest: String, hint: String) {
     val known = read()
     if (known[digest] == hint) return

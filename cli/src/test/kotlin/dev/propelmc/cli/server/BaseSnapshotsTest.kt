@@ -66,8 +66,10 @@ class BaseSnapshotsTest {
 
   private fun recipe() = checkNotNull(PropelTomlReader.readProject(project))
 
-  private fun snapshots(layered: Boolean = true, cache: DevCache = DevCache(cacheDir)) =
-      BaseSnapshots(project.toPath(), embedded, cache, SnapshotTuning(vcpus = 2), layered)
+  private fun snapshots(
+      policy: LayerPolicy = LayerPolicy.ALWAYS,
+      cache: DevCache = DevCache(cacheDir),
+  ) = BaseSnapshots(project.toPath(), embedded, cache, SnapshotTuning(vcpus = 2), policy)
 
   private fun builder(isBeside: Boolean = false, installMs: Long = 2_000) =
       Builder("builder", isBeside, 0, 2_000, connectMs = 500, installMs = installMs)
@@ -267,7 +269,7 @@ class BaseSnapshotsTest {
 
   @Test
   fun `nobody asks why when the user wanted it so`() {
-    val whole = snapshots(layered = false)
+    val whole = snapshots(LayerPolicy.NEVER)
     assertWhole(null, prepare(whole))
     assertEquals("snp_1", remembered(whole)!!.idOrName)
     assertNull(remembered(whole)!!.waiting)
@@ -349,13 +351,9 @@ class BaseSnapshotsTest {
     val layers =
         RecipeSynthesizer(server.jars, SnapshotTuning(vcpus = 2))
             .layers(server.recipe, metadata, dynamic) as Layering.Layers
-    val preparer =
-        LayeredSnapshotPreparer(
-            project.toPath(),
-            embedded,
-            DevCache(cacheDir),
-            SnapshotLookup(),
-        )
+    val lookup = SnapshotLookup()
+    val layerZero = LayerZero(project.toPath(), embedded, DevCache(cacheDir), lookup)
+    val preparer = LayeredSnapshotPreparer(project.toPath(), layerZero, lookup, makesBoth = true)
     val work = preparer.Work(layers, lock = null)
     writeJar(File(project, "libs/Lib.jar"), "plugin.yml" to "name: Lib\nversion: 2")
 

@@ -14,6 +14,9 @@ import dev.propelmc.cli.server.BaseSnapshots
 import dev.propelmc.cli.server.Builder
 import dev.propelmc.cli.server.DevCache
 import dev.propelmc.cli.server.EmbeddedJars
+import dev.propelmc.cli.server.LayerPolicy
+import dev.propelmc.cli.server.LayerZeroWarmer
+import dev.propelmc.cli.session.BackgroundLayerWarmer
 import dev.propelmc.cli.session.SessionLimits
 import dev.propelmc.cli.testing.SessionTestBase
 import dev.propelmc.cli.testing.freePort
@@ -138,8 +141,13 @@ internal class LiveLayersTest : SessionTestBase() {
 
   private fun saved() = write("src/main/java/Live.java", "${System.nanoTime()}")
 
-  private fun beginHere(): Running =
-      begin(isTty = false, port = port, propel = { PropelConnection().open(::println) })
+  private fun beginHere(smartCold: Boolean = false): Running =
+      begin(
+          isTty = false,
+          port = port,
+          smartCold = smartCold,
+          propel = { PropelConnection().open(::println) },
+      )
 
   /** How long a player waits who comes to a server that is ready. */
   private fun join() {
@@ -155,7 +163,7 @@ internal class LiveLayersTest : SessionTestBase() {
     val version = System.nanoTime().toString() // So that no earlier run has made the upper one.
     LivePlugin.writeStarter(file("libs/starter.jar").toPath(), version)
     try {
-      val first = timed("the first session, both layers", ::beginHere)
+      val first = timed("the first session, both layers") { beginHere() }
       assertHeard("checkpoint: taking the snapshot")
       assertUnheard("Built as a whole")
       assertHeard("${LivePlugin.LIBRARY_KNEW}null")
@@ -186,7 +194,7 @@ internal class LiveLayersTest : SessionTestBase() {
       first.stop()
       file("build/propel").mkdirs()
       leaveBuildOf(metadata)
-      val second = timed("the next session", ::beginHere)
+      val second = timed("the next session") { beginHere() }
       assertHeard("Base snapshot found")
       assertUnheard("checkpoint:")
       assertHeard("${LivePlugin.FOUND}GOLD_BLOCK")
@@ -205,20 +213,86 @@ internal class LiveLayersTest : SessionTestBase() {
     }
   }
 
+  @Test
+  fun `a project that finds neither layer starts as a whole, and goes on in layers`() {
+    val version = System.nanoTime().toString() // So that no earlier run has made any of it.
+    write(
+        "propel.toml",
+        recipe.replace("[server.properties]", "[server.properties]\nmotd = \"$version\""),
+    )
+    LivePlugin.writeStarter(file("libs/starter.jar").toPath(), version)
+    try {
+      val first = timed("the first session, neither layer there") { beginHere(smartCold = true) }
+      assertHeard("Built as a whole: faster the first time")
+      assertUnheard("checkpoint:")
+      assertHeard("${LivePlugin.FOUND}AIR")
+      awaiting("warm-up") { warmers().isNotEmpty() }
+
+      timed("a method more, while layer 0 is made") {
+        LivePlugin.writeClass(classes, goodbye = "2", others = listOf("more"))
+        saved()
+      }
+      assertHeard("${LivePlugin.FOUND}GOLD_BLOCK")
+      val start = System.nanoTime()
+      awaiting("layer 0") { warmers().isEmpty() }
+      println("%-52s %7d ms".format("the rest of layer 0", (System.nanoTime() - start) / 1_000_000))
+      assertUnheard("Built as a whole")
+      PropelConnection().open(::println).use {
+        assertTrue(warmer.warm(it, warmer.order(readRecipe(), lock = null)).alreadyWarm)
+      }
+
+      timed("the first change that takes the layers") {
+        write("dev/starter.yml", "greeting: another one\n")
+      }
+      assertHeard("checkpoint: taking the snapshot")
+      assertUnheard("Built as a whole")
+      assertHeard("${LivePlugin.STARTER_KNOWS}another one")
+      assertHeard("${LivePlugin.LIBRARY_KNEW}yes")
+      assertHeard("${LivePlugin.FOUND}GOLD_BLOCK")
+      join()
+      first.stop()
+
+      timed("the next session") { beginHere(smartCold = true) }.stop()
+      assertHeard("Base snapshot found")
+    } finally {
+      endSessions()
+      removeUpperLayers()
+      write("dev/starter.yml", "greeting: hello\n")
+      remove(LayerPolicy.NEVER)
+      val order = warmer.order(readRecipe(), lock = null)
+      DevCache(cacheDir).snapshotIds.find(order.digest)?.let { id ->
+        PropelConnection().open(::println).use { it.removeSnapshot(id) }
+      }
+    }
+  }
+
+  /** As `propel dev warm` has it, which knows the recipe alone. */
+  private val warmer by lazy {
+    LayerZeroWarmer(project.toPath(), embedded, DevCache(cacheDir), tuning)
+  }
+
+  private fun warmers() =
+      Thread.getAllStackTraces().keys.filter { it.name == BackgroundLayerWarmer.THREAD }
+
+  private fun readRecipe() = checkNotNull(PropelTomlReader.readProject(project))
+
   /** Nobody else has any use for them, and each has the memory of a server in it. */
   private fun removeUpperLayers() {
-    val snapshots =
-        BaseSnapshots(project.toPath(), embedded, DevCache(cacheDir), tuning, layered = true)
+    for (greeting in listOf("hello", "another one")) {
+      write("dev/starter.yml", "greeting: $greeting\n")
+      remove(LayerPolicy.ALWAYS)
+    }
+  }
+
+  /** The snapshot that a session with this [policy] would start from now, if there is one. */
+  private fun remove(policy: LayerPolicy) {
+    val snapshots = BaseSnapshots(project.toPath(), embedded, DevCache(cacheDir), tuning, policy)
     val dynamic = ModeSelection(ReloadMode.DYNAMIC, null, instant = true)
     PropelConnection().open(::println).use { propel ->
-      fun upper(): Snapshot? {
-        val recipe = checkNotNull(PropelTomlReader.readProject(project))
-        return snapshots.remembered(recipe, metadata, dynamic)?.let { snapshots.look(propel, it) }
-      }
-      for (greeting in listOf("hello", "another one")) {
-        write("dev/starter.yml", "greeting: $greeting\n")
-        upper()?.let { propel.removeSnapshot(it.id) }
-      }
+      snapshots
+          .remembered(readRecipe(), metadata, dynamic)
+          ?.let { snapshots.look(propel, it) }
+          ?.let { propel.removeSnapshot(it.id) }
     }
   }
 
@@ -242,7 +316,7 @@ internal class LiveLayersTest : SessionTestBase() {
     val builder = Builder("live-layers", isBeside = false, 0, 0, connectMs = 0, installMs = 0)
     fun bottom(propel: PropelClient): Snapshot {
       val cache = DevCache(cacheDir).withoutSnapshots()
-      val snapshots = BaseSnapshots(project.toPath(), embedded, cache, tuning, layered = true)
+      val snapshots = BaseSnapshots(project.toPath(), embedded, cache, tuning, LayerPolicy.ALWAYS)
       val recipe = checkNotNull(PropelTomlReader.readProject(project))
       val prepared = snapshots.prepare(propel, recipe, metadata, dynamic, builder)
       assertTrue(prepared.base.isLayered, prepared.base.notLayered)
@@ -260,7 +334,7 @@ internal class LiveLayersTest : SessionTestBase() {
     val translates = paper.startsWith("1.21")
     library("1", isMapped = !translates)
     LivePlugin.writeStarter(file("libs/starter.jar").toPath(), "1", needsToStart = !translates)
-    val session = timed("a session without layers", ::beginHere)
+    val session = timed("a session without layers") { beginHere() }
     assertHeard(
         if (translates) "Built as a whole: Paper first has to translate library.jar"
         else "Built as a whole: '${LivePlugin.STARTER}' did not enable"
