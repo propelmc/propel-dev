@@ -210,7 +210,7 @@ internal class ReloadLoop(
     val current = server
     server = null
     if (current == null) {
-      host.kill(null)
+      host.killAll()
       return
     }
     ui.block {
@@ -220,7 +220,7 @@ internal class ReloadLoop(
           warning("What changed in the world since the last reload is lost")
         }
       } finally {
-        isStopped = host.kill(current)
+        isStopped = host.killAll(current)
       }
       if (isStopped) success("Server stopped")
     }
@@ -276,7 +276,7 @@ internal class ReloadLoop(
   private fun drop(current: DevServer?) {
     server = null
     baseline.reset()
-    host.kill(current)
+    if (current == null) host.killAll() else host.kill(current)
   }
 
   /** The snapshot of [current] again, in its place, with whatever else [made] has. */
@@ -292,7 +292,8 @@ internal class ReloadLoop(
           e.rethrowInterrupt()
           host.kill(current)
           if (e !is PropelApiException || !e.isSnapshotUnusable) throw e
-          host.forget(made)
+          // Or it was the server that was gone, which says nothing about its snapshot.
+          if (!e.isNotFound) host.forget(made)
           return replace(null, delivery)
         }
     return serve(fresh, Base(delivery.plan, made), delivery)
@@ -311,14 +312,14 @@ internal class ReloadLoop(
     val current = server
     val isFromIt = snapshot != null && current?.base?.isSameAs(snapshot) == true
     return if (isFromIt && !next.isNative) swap(current, snapshot, delivery)
-    else startFrom(snapshot, isFresh = made == null && snapshot?.isRemembered == false, delivery)
+    else startFrom(snapshot, isReused = made != null, delivery)
   }
 
   /**
    * [found] is null when there is no room to make a snapshot before the old server is gone.
-   * [isFresh] is one that Propel has just been asked to build.
+   * [isReused]: whether another server has started from it, in which case it may be gone by now.
    */
-  private fun startFrom(found: BaseSnapshot?, isFresh: Boolean, delivery: Delivery): PhaseEnd {
+  private fun startFrom(found: BaseSnapshot?, isReused: Boolean, delivery: Delivery): PhaseEnd {
     val next = delivery.plan
     if (!next.isNative && !states.handOver(server, next)) return PhaseEnd.Waiting
     base = null
@@ -328,7 +329,7 @@ internal class ReloadLoop(
         try {
           starting { host.spawn(snapshot, next) }
         } catch (e: PropelApiException) {
-          val isNew = isFresh || found == null && !snapshot.isRemembered
+          val isNew = !isReused && !snapshot.isRemembered
           if (isNew || !e.isSnapshotUnusable) throw e
           host.forget(snapshot)
           return replace(null, delivery)
@@ -344,7 +345,7 @@ internal class ReloadLoop(
       try {
         prepare(next, isBeside = true)
       } catch (e: PropelApiException) {
-        if (e.code != PropelApiException.CAPACITY_EXHAUSTED) throw e
+        if (!e.isCapacityExhausted) throw e
         if (current != null) {
           ui.warning("There is no room for this beside the old server, which stops first")
         }

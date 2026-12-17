@@ -43,7 +43,9 @@ internal class Plan(
 
   /**
    * Whether the base snapshot for [other] does for this build too. Never natively, where the plugin
-   * is in it. Otherwise it has the plugin's name and dependencies, and the packages to record.
+   * is in it. Otherwise one that was built as a whole has the plugin's name and dependencies, and
+   * the packages to record. In layers it may be the same nevertheless, which it takes a look to
+   * tell.
    */
   fun canStartFromBaseOf(other: Plan): Boolean = !isNative && needsSameServerAs(other)
 

@@ -1,14 +1,17 @@
 package dev.propelmc.cli.live
 
+import com.google.gson.JsonElement
 import dev.propelmc.cli.config.ModeSelection
 import dev.propelmc.cli.config.PropelTomlReader
 import dev.propelmc.cli.config.ReloadMode
 import dev.propelmc.cli.config.SnapshotTuning
 import dev.propelmc.cli.gradle.ProjectMetadata
 import dev.propelmc.cli.propel.HostAddress
+import dev.propelmc.cli.propel.PropelClient
 import dev.propelmc.cli.propel.PropelConnection
 import dev.propelmc.cli.propel.Snapshot
 import dev.propelmc.cli.server.BaseSnapshots
+import dev.propelmc.cli.server.Builder
 import dev.propelmc.cli.server.DevCache
 import dev.propelmc.cli.server.EmbeddedJars
 import dev.propelmc.cli.session.SessionLimits
@@ -216,6 +219,39 @@ internal class LiveLayersTest : SessionTestBase() {
         write("dev/starter.yml", "greeting: $greeting\n")
         upper()?.let { propel.removeSnapshot(it.id) }
       }
+    }
+  }
+
+  /** As one that `propel build` wrote, with something in it that only concerns the project. */
+  private fun lockOf(snapshot: Snapshot): String {
+    val server = checkNotNull(snapshot.lock).getAsJsonObject("server")
+    val (tables, values) = server.entrySet().partition { it.value.isJsonObject }
+    fun table(name: String, entries: Collection<Map.Entry<String, JsonElement>>) =
+        entries.joinToString("\n", "[$name]\n", "\n") { "${it.key} = ${it.value}" }
+    return "version = 1\nrecipe_hash = \"sha256:${"1".repeat(64)}\"\n\n" +
+        table("server", values) +
+        tables.joinToString("") { table("server.${it.key}", it.value.asJsonObject.entrySet()) } +
+        "\n[[files]]\nsrc = \"a\"\ndest = \"b\"\nsha256 = \"${"2".repeat(64)}\"\n"
+  }
+
+  @Test
+  fun `a lock pins the server of the bottom layer, and makes no other one of it`() {
+    val (server, files) = recipe.substringAfter("\n").split("[[files]]")
+    write("propel.toml", server + "[vm]" + files.substringAfter("[vm]"))
+    val dynamic = ModeSelection(ReloadMode.DYNAMIC, null, instant = true)
+    val builder = Builder("live-layers", isBeside = false, 0, 0, connectMs = 0, installMs = 0)
+    fun bottom(propel: PropelClient): Snapshot {
+      val cache = DevCache(cacheDir).withoutSnapshots()
+      val snapshots = BaseSnapshots(project.toPath(), embedded, cache, tuning, layered = true)
+      val recipe = checkNotNull(PropelTomlReader.readProject(project))
+      val prepared = snapshots.prepare(propel, recipe, metadata, dynamic, builder)
+      assertTrue(prepared.base.isLayered, prepared.base.notLayered)
+      return prepared.base.snapshot
+    }
+    PropelConnection().open(::println).use { propel ->
+      val first = bottom(propel)
+      write("propel.lock", lockOf(first))
+      assertEquals(first.id, bottom(propel).id)
     }
   }
 

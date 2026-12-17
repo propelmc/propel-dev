@@ -1,5 +1,7 @@
 package dev.propelmc.cli.config
 
+import dev.propelmc.cli.sync.SyncPaths
+
 /**
  * Whether the project's base snapshot can be made in layers: from a server that knows nothing of
  * the project, which it gets once it runs.
@@ -15,9 +17,10 @@ sealed interface Layering {
       val waiting: List<PluginJar>,
       /**
        * What the recipe copies into `plugins` for anybody but [waiting] and the project's plugin.
-       * Their files come with them.
        */
       val files: List<FileCopy>,
+      /** What it copies there for these, which each server gets with them. */
+      val lateFiles: List<FileCopy>,
   ) : Layering
 
   /** [reason] is for the user. Null when there is nothing to tell. */
@@ -33,7 +36,8 @@ internal object LayerPlanner {
         val waiting: List<PluginJar>,
         /** The recipe's files by where they go: into the bare server, or after it. */
         val ofServer: List<FileCopy>,
-        val ofPlugins: List<FileCopy>,
+        val ofStaying: List<FileCopy>,
+        val late: List<FileCopy>,
     ) : Placement
 
     class Refused(val reason: String) : Placement
@@ -46,16 +50,19 @@ internal object LayerPlanner {
   fun place(recipe: PropelToml, ownPlugin: String, start: PluginStart): Placement {
     if (start is PluginStart.Twice) return Placement.Refused(start.reason)
     val split = (start as PluginStart.Once).split
-    (ofServer(recipe) ?: ofStaying(recipe, split.staying))?.let {
+    (ofServer(recipe) ?: ofAny(split) ?: ofStaying(recipe, split.staying))?.let {
       return Placement.Refused(it)
     }
     val (ofPlugins, ofServer) = recipe.files.partition { it.isIn("plugins") }
-    val late = split.waiting.map { it.descriptor.name } + ownPlugin
+    val comesLate = split.waiting.map { it.descriptor.name } + ownPlugin
+    val (late, ofStaying) =
+        ofPlugins.partition { file -> comesLate.any { file.isIn("plugins/$it") } }
     return Placement.Placed(
         staying = PluginClassifier.inLoadOrder(split.staying.map(::whenRunning)),
         waiting = split.waiting,
         ofServer = ofServer,
-        ofPlugins = ofPlugins.filterNot { file -> late.any { file.isIn("plugins/$it") } },
+        ofStaying = ofStaying,
+        late = late,
     )
   }
 
@@ -66,8 +73,17 @@ internal object LayerPlanner {
         recipe.snapshot.saysHowToStart -> "[snapshot] in propel.toml says how the server starts"
         recipe.files.any { it.isIn("plugins/update") } ->
             "only a starting server takes what is in plugins/update/"
+        // Such as an agent. The JVM would not even start without it.
+        recipe.java.args.any { "plugins/" in it } ->
+            "[java] args name a file in plugins/, which is not there yet as the server starts"
         else -> null
       }
+
+  /** Each jar goes to the server under its own name, and is a path there (see [SyncPaths]). */
+  private fun ofAny(split: PluginSplit): String? =
+      (split.staying + split.waiting)
+          .find { !SyncPaths.isName(it.fileName) }
+          ?.let { "the name of ${it.fileName} does not work on every system" }
 
   /** The plugins may need what the project does before its snapshot. */
   private val SnapshotSpec.saysHowToStart: Boolean
@@ -79,6 +95,7 @@ internal object LayerPlanner {
 
   /** Why a server that has started cannot load one of the plugins [staying] in it. */
   private fun ofStaying(recipe: PropelToml, staying: List<PluginJar>): String? {
+    if (staying.isEmpty()) return null
     // By its paper-plugin.yml, Paper would know that there is nothing to translate.
     val misread = staying.filter { it.descriptor.isPaperPlugin && !it.descriptor.isMojangMapped }
     val downloading = staying.filter { it.descriptor.whenRunning?.downloads == true }
@@ -91,6 +108,10 @@ internal object LayerPlanner {
         ?: downloading
             .firstOrNull { PluginStarts.lacksNetwork(recipe) }
             ?.let(PluginStarts::downloading)
+        ?: AFTER_PLUGINS.firstOrNull { file ->
+              recipe.files.any { RecipePaths.normalize(it.dest) == file }
+            }
+            ?.let { "the server reads $it only once, after it has its plugins" }
   }
 
   private fun whenRunning(plugin: PluginJar) =
@@ -101,6 +122,9 @@ internal object LayerPlanner {
           checkNotNull(plugin.descriptor.whenRunning),
       )
 
-  private fun FileCopy.isIn(directory: String) =
-      RecipePaths.normalize(dest).orEmpty().startsWith("$directory/")
+  /**
+   * What they say about a plugin is lost, or wins over the plugin's own word, where it comes later.
+   * Not so `commands.yml`, whose aliases the companion registers again.
+   */
+  private val AFTER_PLUGINS = listOf("permissions.yml", "help.yml")
 }

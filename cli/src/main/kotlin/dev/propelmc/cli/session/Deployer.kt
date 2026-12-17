@@ -1,6 +1,7 @@
 package dev.propelmc.cli.session
 
 import dev.propelmc.cli.config.RecipePaths
+import dev.propelmc.cli.config.isIn
 import dev.propelmc.cli.ipc.CompanionClient
 import dev.propelmc.cli.ipc.InstallPluginsRequest
 import dev.propelmc.cli.ipc.LoadRequest
@@ -19,6 +20,7 @@ import dev.propelmc.cli.sync.SyncPaths
 import dev.propelmc.cli.util.rethrowInterrupt
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
 
 /**
  * Brings the project's state and a build of its plugin, as [plan] has them, into a server fresh
@@ -26,7 +28,7 @@ import java.io.IOException
  * may hold on to it.
  */
 internal class Deployer(
-    private val projectDir: File,
+    projectDir: File,
     private val companion: CompanionClient,
     private val plan: Plan,
     private val base: BaseSnapshot,
@@ -35,6 +37,7 @@ internal class Deployer(
   /** [problem] and [hint] are for the user. */
   class Failure(val problem: String, val hint: String? = null)
 
+  private val inputs = LocalInputs(projectDir.toPath())
   private val state = plan.state
   private val plugin = plan.metadata.pluginName
   private val sync = StateSync(state.store, companion, limits.deployMs)
@@ -56,17 +59,16 @@ internal class Deployer(
   /** Only their jars. They start with the plugin, once they have their data and the world. */
   private fun installWaiting(): Failure? {
     if (base.toInstall.isEmpty()) return null
-    val inputs = LocalInputs(projectDir.toPath())
     val jars =
         base.toInstall.associate {
-          "${InstallPluginsRequest.WAITING}/${it.fileName}" to inputs.jarOf(it).body
+          "${InstallPluginsRequest.WAITING}/${it.fileName}" to inputs.pathOf(it)
         }
     val waiting = base.toInstall.map(WaitingPlugin::of)
     val request = InstallPluginsRequest(newRequestId(), waiting = waiting)
     val result =
         companion.installPlugins(request, limits.deployMs) { out ->
           val bundle = BundleWriter(out)
-          for ((path, jar) in jars) jar.open().use { bundle.file(path, it) }
+          for ((path, jar) in jars) Files.newInputStream(jar).use { bundle.file(path, it) }
           bundle.finish()
         }
     return when (result) {
@@ -82,9 +84,8 @@ internal class Deployer(
     val scope = state.scopeWith(companion.dependencies)
     val declared =
         plan.recipe.files
-            .mapNotNull { file -> RecipePaths.normalize(file.dest)?.let { it to file.src } }
-            .filter { (dest) -> scope.plugins.any { dest.startsWith("${SyncPaths.PLUGINS}/$it/") } }
-            .associate { (dest, src) -> dest to File(projectDir, src).toPath() }
+            .filter { file -> scope.plugins.any { file.isIn("${SyncPaths.PLUGINS}/$it") } }
+            .associate { checkNotNull(RecipePaths.normalize(it.dest)) to inputs.pathOf(it) }
     return when (val result = sync.push(scope, build.files(), declared, isBare = base.isLayered)) {
       is TransferResult.Ok -> null
       is TransferResult.Failed -> Failure("The server did not take the files: ${result.message}")

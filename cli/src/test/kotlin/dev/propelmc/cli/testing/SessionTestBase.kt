@@ -117,6 +117,7 @@ internal abstract class SessionTestBase {
     host.buildGate.countDown()
     host.lookGate.countDown()
     host.spawnAnswerGate.countDown()
+    host.checkpointAnswerGate.countDown()
     sessions.forEach { it.stop() }
     host.close()
   }
@@ -196,6 +197,9 @@ internal abstract class SessionTestBase {
     val prompts = InteractivePrompts(RecordingTerminal(isTty, scriptedReader = keyboard))
     return Running(PropelDevSession(options, ui, prompts, services)).also { sessions += it }
   }
+
+  /** The last session that began. */
+  protected fun running(): Running = sessions.last()
 
   /** Starts a session and waits until it watches. */
   protected fun beginAndWatch(

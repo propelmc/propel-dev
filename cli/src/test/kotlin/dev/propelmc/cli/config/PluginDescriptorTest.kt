@@ -4,6 +4,7 @@ import dev.propelmc.cli.testing.writeJar
 import java.io.File
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -119,8 +120,8 @@ class PluginDescriptorTest {
 
   @Test
   fun `a Paper plugin that has a plugin yml as well is one of Bukkit's to a running server`() {
-    val bukkits = "plugin.yml" to "name: Lib\nsoftdepend: [Vault]\nlibraries: ['a:b:1']"
-    val both = read(bukkits, "paper-plugin.yml" to "name: Lib\nload: STARTUP")!!
+    val bukkits = "plugin.yml" to "$LIB\nsoftdepend: [Vault]\nlibraries: ['a:b:1']"
+    val both = read(bukkits, "paper-plugin.yml" to "$LIB\nload: STARTUP")!!
     assertTrue(both.isPaperPlugin)
     assertFalse(both.downloads)
     val running = both.whenRunning!!
@@ -135,17 +136,38 @@ class PluginDescriptorTest {
 
   @Test
   fun `but not if that would leave a part of it out, or is of another one`() {
-    val bukkits = "plugin.yml" to "name: Lib"
+    val bukkits = "plugin.yml" to LIB
     for (part in listOf("bootstrapper: a.Boot", "loader: a.Loader")) {
-      assertNull(read(bukkits, "paper-plugin.yml" to "name: Lib\n$part")!!.whenRunning, part)
+      assertNull(read(bukkits, "paper-plugin.yml" to "$LIB\n$part")!!.whenRunning, part)
     }
-    val paper = "paper-plugin.yml" to "name: Lib"
+    val paper = "paper-plugin.yml" to LIB
+    assertNotNull(read(bukkits, paper)!!.whenRunning)
     assertNull(read(paper)!!.whenRunning, "there is none")
-    for (yml in listOf("name: Old", "- a list", "name: [Lib")) {
+    val others =
+        listOf(
+            LIB.replace("Lib", "Old"),
+            LIB.replace("a.Main", "a.ForSpigot"),
+            LIB.replace("api-version", "version"),
+            "- a list",
+            "name: [Lib",
+        )
+    for (yml in others) {
       val read = read("plugin.yml" to yml, paper)!!
       assertEquals("Lib", read.name, "which Paper never reads")
       assertNull(read.whenRunning, yml)
     }
+  }
+
+  @Test
+  fun `it keeps the order that Paper would have minded, and needs nobody for it`() {
+    val paper =
+        "$LIB\ndependencies:\n  server:\n    Vault: {load: BEFORE}\n" +
+            "    Chat: {load: BEFORE, required: false}\n    Shop: {load: AFTER, required: false}\n"
+    val running =
+        read("plugin.yml" to "$LIB\ndepend: [Core]", "paper-plugin.yml" to paper)!!.whenRunning!!
+    assertEquals(listOf("Core"), running.depend)
+    assertEquals(listOf("Vault", "Chat"), running.softdepend)
+    assertEquals(listOf("Shop"), running.loadbefore)
   }
 
   @Test
@@ -224,5 +246,10 @@ class PluginDescriptorTest {
     jar.toFile().delete()
     assertNull(descriptors.of(jar))
     assertNull(descriptors.of(dir.toPath()))
+  }
+
+  private companion object {
+    /** What every descriptor has that is for both servers. */
+    const val LIB = "name: Lib\nmain: a.Main\napi-version: '1.21'"
   }
 }

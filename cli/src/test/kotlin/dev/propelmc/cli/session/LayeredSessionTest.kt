@@ -50,8 +50,8 @@ internal class LayeredSessionTest : SessionTestBase() {
   private fun publishLib(version: String) {
     val lib =
         jarBytes(
-            "plugin.yml" to "name: Lib\nload: STARTUP\nversion: $version",
-            "paper-plugin.yml" to "name: Lib\nload: STARTUP",
+            "plugin.yml" to "$LIB\nversion: $version",
+            "paper-plugin.yml" to LIB,
         )
     host.published["modrinth:lib@2.0"] = "Lib.jar" to lib
   }
@@ -493,6 +493,76 @@ internal class LayeredSessionTest : SessionTestBase() {
     assertNull(host.live)
   }
 
+  @Test
+  fun `nor does one while the server starts in which it is made`() {
+    host.spawnAnswerGate = CountDownLatch(1)
+    val session = begin()
+    awaiting("builder") { "spawn snp_1" in host.events }
+    session.stop()
+    assertNull(host.live)
+  }
+
+  @Test
+  fun `nor one while the snapshot of it is taken`() {
+    host.checkpointAnswerGate = CountDownLatch(1)
+    val session = begin()
+    awaiting("checkpoint") { "checkpoint snp_2" in host.events }
+    session.stop()
+    assertNull(host.live)
+  }
+
+  @Test
+  fun `a server that will not go keeps no other one`() {
+    beginAndWatch()
+    val old = host.live!!
+    host.behavior = FakeCompanion.Behavior(ignores = "installPlugins")
+    write("dev/lib.yml", "lib: 2 of them")
+    awaiting("builder") { host.servers.size > 2 && host.events.last().startsWith("install [Lib") }
+    val builder = host.live!!
+    assertNotEquals(old.name, builder.name)
+    host.immortal += listOf(old.id, old.name)
+    endSessions()
+    assertFalse(builder.isUp)
+    assertSaid("Could not stop the server: it will not go")
+  }
+
+  @Test
+  fun `what a session left behind goes with the next one, under whichever name`() {
+    beginAndWatch()
+    val left = host.live!!
+    assertTrue(left.name.endsWith("-next"), left.name)
+    host.immortal += listOf(left.id, left.name)
+    running().stop()
+    assertTrue(left.isUp)
+    host.immortal.clear()
+
+    beginAndWatch()
+    assertFalse(left.isUp)
+    assertEquals(1, host.servers.count { it.isUp })
+  }
+
+  @Test
+  fun `a file that is gone is missed while the old server still runs`() {
+    beginAndWatch()
+    val old = host.live!!
+    val events = eventsOf(WAITING) { file("dev/lines.yml").delete() }
+    assertSaid("files.src: \"dev/lines.yml\" does not exist")
+    assertTrue(old.isUp)
+    assertFalse("pullDelta" in events, events.toString())
+
+    round(WATCHING) { write("dev/lines.yml", "lines: back") }
+    assertEquals("lines: back", serverHas()["plugins/Shop/lines.yml"])
+  }
+
+  @Test
+  fun `a server that is gone by its reset takes no snapshot with it`() {
+    beginAndWatch()
+    host.resetProblem = Problem("not_found", "no such instance")
+    val events = eventsOf { save(1, "added") }
+    assertTrue("spawn snp_2" in events, events.toString())
+    assertFalse(events.any { it.startsWith("checkpoint") }, events.toString())
+  }
+
   // ── Other ways ──────────────────────────────────────────────────────
 
   @Test
@@ -549,5 +619,9 @@ internal class LayeredSessionTest : SessionTestBase() {
     awaiting("build") { host.recipes.isNotEmpty() }
     session.stop()
     assertTrue(host.servers.isEmpty())
+  }
+
+  private companion object {
+    const val LIB = "name: Lib\nmain: a.Lib\napi-version: '1.21'\nload: STARTUP"
   }
 }

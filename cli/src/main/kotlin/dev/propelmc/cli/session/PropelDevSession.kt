@@ -104,7 +104,7 @@ internal class PropelDevSession(
     // Only then, or the session would take the build for a failed one.
     services.gradle.cancel()
     if (finished.await(services.limits.shutdownMs, TimeUnit.MILLISECONDS)) return
-    val kill = Thread({ host?.kill(null) }, "session-last-kill").apply { isDaemon = true }
+    val kill = Thread({ host?.killAll() }, "session-last-kill").apply { isDaemon = true }
     kill.start()
     kill.join(services.limits.lastKillMs)
   }

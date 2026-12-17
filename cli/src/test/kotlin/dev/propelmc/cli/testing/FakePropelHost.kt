@@ -28,6 +28,9 @@ internal class FakePropelHost : AutoCloseable {
 
   /** The recipe of every build, also of one that only found its snapshot. */
   val recipes = CopyOnWriteArrayList<String>()
+
+  /** The lock that came with each, or an empty one. */
+  val locks = CopyOnWriteArrayList<String>()
   val servers = CopyOnWriteArrayList<Server>()
   val live: Server?
     get() = servers.lastOrNull { it.isUp }
@@ -69,6 +72,12 @@ internal class FakePropelHost : AutoCloseable {
 
   /** Holds back the answer that a server is there, which it is by then. */
   @Volatile var spawnAnswerGate = CountDownLatch(0)
+
+  /** Holds back the answer to a checkpoint, whose successor is there by then. */
+  @Volatile var checkpointAnswerGate = CountDownLatch(0)
+
+  /** The ids and names of servers that do not end when they are told to. */
+  val immortal = CopyOnWriteArrayList<String>()
 
   /** What the recipes name by where it is published: each jar by the name it installs under. */
   val published = ConcurrentHashMap<String, Pair<String, ByteArray>>()
@@ -157,6 +166,7 @@ internal class FakePropelHost : AutoCloseable {
     buildGate.countDown()
     lookGate.countDown()
     spawnAnswerGate.countDown()
+    checkpointAnswerGate.countDown()
     servers.forEach { it.end() }
     daemon.close()
   }
@@ -203,6 +213,7 @@ internal class FakePropelHost : AutoCloseable {
   private fun build(request: JsonObject): Reply {
     val recipe = request.get("recipe").asString
     recipes += recipe
+    locks += request.get("lock")?.takeUnless { it.isJsonNull }?.asString.orEmpty()
     buildGate.await()
     buildProblem(recipe)?.let {
       events += "build failed"
@@ -332,6 +343,7 @@ internal class FakePropelHost : AutoCloseable {
     events += "checkpoint $snapshot"
     old.end()
     val successor = describe(start(old.name, snapshot, old.metadata))
+    checkpointAnswerGate.await()
     return json("""{"snapshot":{"id":"$snapshot","name":"$name"},"instance":$successor}""", CREATED)
   }
 
@@ -349,6 +361,7 @@ internal class FakePropelHost : AutoCloseable {
     killProblem?.let {
       return problem(it)
     }
+    if (id in immortal) return problem(Problem("internal", "it will not go"))
     find(id)?.let {
       events += "kill"
       if (!isSlowToKill) it.end()

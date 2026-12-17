@@ -98,6 +98,11 @@ class GradleBridgeTest {
       bridge().parseMetadataFile(File(tempDir, "metadata.json").apply { writeText(json) })
 
   @Test
+  fun `a name is what the server makes of it`() {
+    assertEquals("My_Shop", parse("""{"jarPath":"a.jar","pluginName":"My Shop"}""")?.pluginName)
+  }
+
+  @Test
   fun `parses a real metadata json`() {
     val project = "/home/u/modeseltest"
     assertEquals(

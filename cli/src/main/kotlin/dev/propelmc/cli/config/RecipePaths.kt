@@ -23,3 +23,7 @@ internal object RecipePaths {
 
   private val DRIVE = Regex("^[A-Za-z]:")
 }
+
+/** Whether the server gets it below [directory], which is in its normal form. */
+internal fun FileCopy.isIn(directory: String): Boolean =
+    RecipePaths.normalize(dest).orEmpty().startsWith("$directory/")
