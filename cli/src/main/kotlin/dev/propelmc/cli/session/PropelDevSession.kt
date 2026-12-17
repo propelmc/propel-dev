@@ -5,7 +5,7 @@ import dev.propelmc.cli.config.SnapshotTuning
 import dev.propelmc.cli.gradle.GradleBridge
 import dev.propelmc.cli.propel.PropelClient
 import dev.propelmc.cli.propel.PropelConnection
-import dev.propelmc.cli.server.BaseSnapshotPreparer
+import dev.propelmc.cli.server.BaseSnapshots
 import dev.propelmc.cli.server.DevCache
 import dev.propelmc.cli.server.EmbeddedJars
 import dev.propelmc.cli.ui.InteractivePrompts
@@ -104,7 +104,7 @@ internal class PropelDevSession(
     // Only then, or the session would take the build for a failed one.
     services.gradle.cancel()
     if (finished.await(services.limits.shutdownMs, TimeUnit.MILLISECONDS)) return
-    val kill = Thread({ host?.kill(null) }, "session-last-kill").apply { isDaemon = true }
+    val kill = Thread({ host?.killAll() }, "session-last-kill").apply { isDaemon = true }
     kill.start()
     kill.join(services.limits.lastKillMs)
   }
@@ -222,11 +222,12 @@ internal class PropelDevSession(
             options.projectDir,
             ui,
             services.limits,
-            BaseSnapshotPreparer(
+            BaseSnapshots(
                 options.projectDir.toPath(),
                 services.embedded,
-                services.cache,
+                if (options.refreshBase) services.cache.withoutSnapshots() else services.cache,
                 services.tuning,
+                options.layered,
             ),
             relay,
             open,

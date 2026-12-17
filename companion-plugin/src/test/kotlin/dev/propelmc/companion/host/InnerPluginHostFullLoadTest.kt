@@ -47,6 +47,9 @@ class InnerPluginHostFullLoadTest {
   private lateinit var paperManager: MinimalEnableManager
   private lateinit var fakeServer: Server
   private lateinit var host: InnerPluginHost
+
+  /** What the agent was told to record, and how many plugins there were by then. */
+  private val recorded = mutableListOf<Pair<List<String>, Int>>()
   private val waiting
     get() = File(tempDir, "waiting")
 
@@ -69,6 +72,7 @@ class InnerPluginHostFullLoadTest {
             probe,
             Logger.getLogger("InnerPluginHostFullLoadTest"),
             dependencies,
+            recordPackages = { recorded += it to TestInnerPluginCounters.constructed.get() },
         )
     TestInnerPluginCounters.reset()
   }
@@ -150,6 +154,14 @@ class InnerPluginHostFullLoadTest {
     )
     assertNotNull(spm.getPermission("registers.fly"))
     assertNotNull(server.helpMap.getHelpTopic("/fly"))
+  }
+
+  @Test
+  fun `the agent is told what to record before the plugin's first class is there`() {
+    host.handleRequest(makeLoadRequest("Recorded").copy(recordedPackages = listOf("com.acme")))
+
+    assertEquals(listOf(listOf("com.acme") to 0), recorded)
+    assertEquals(1, TestInnerPluginCounters.constructed.get())
   }
 
   @Test
@@ -397,10 +409,12 @@ class InnerPluginHostFullLoadTest {
 object TestInnerPluginCounters {
   val enableCount: AtomicInteger = AtomicInteger(0)
   val disableCount: AtomicInteger = AtomicInteger(0)
+  val constructed: AtomicInteger = AtomicInteger(0)
 
   fun reset() {
     enableCount.set(0)
     disableCount.set(0)
+    constructed.set(0)
   }
 }
 
@@ -411,6 +425,10 @@ object TestInnerPluginCounters {
  * DevPluginClassLoader from the JAR).
  */
 class TestInnerPlugin : JavaPlugin() {
+  init {
+    TestInnerPluginCounters.constructed.incrementAndGet()
+  }
+
   override fun onEnable() {
     TestInnerPluginCounters.enableCount.incrementAndGet()
   }

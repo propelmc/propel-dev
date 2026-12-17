@@ -3,6 +3,7 @@ package dev.propelmc.cli.gradle
 import com.google.gson.Gson
 import com.google.gson.JsonParseException
 import com.google.gson.reflect.TypeToken
+import dev.propelmc.cli.config.PluginDescriptor
 import dev.propelmc.cli.ui.TerminalUI
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -254,7 +255,8 @@ open class GradleBridge(private val projectDir: File, private val ui: TerminalUI
         jarPath = map["jarPath"] as? String ?: return null,
         paperApiVersion = map.str("paperApiVersion", "unknown"),
         mainClass = map.str("mainClass", "unknown"),
-        pluginName = map.str("pluginName", "unknown"),
+        // As the server calls it, and the directory of its data.
+        pluginName = PluginDescriptor.nameOf(map.str("pluginName", "unknown")),
         projectDir = map.str("projectDir", this.projectDir.absolutePath),
         version = map.str("version", "unknown"),
         classesDir = map.str("classesDir", ""),

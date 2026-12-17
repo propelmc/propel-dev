@@ -36,16 +36,23 @@ internal enum class TransferStatus {
   @SerializedName("failed") FAILED,
 }
 
+/** What the companion answers once it has made use of a bundle. */
+internal interface BundleReport {
+  val requestId: String
+  val status: TransferStatus?
+  val message: String?
+}
+
 /** The companion's answer to a push, once every file is in its place (`filesPushed`). */
 internal data class FilesPushed(
-    val requestId: String = "",
-    val status: TransferStatus? = null,
+    override val requestId: String = "",
+    override val status: TransferStatus? = null,
     val files: Int = 0,
     val bytes: Long = 0,
     /** From the request to the last file in place, inside the server. */
     val durationMs: Long = 0,
-    val message: String? = null,
-)
+    override val message: String? = null,
+) : BundleReport
 
 /**
  * The companion's answer to a pull (`filesDelta`). With [TransferStatus.OK] the chunks of a bundle

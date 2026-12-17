@@ -49,14 +49,14 @@ internal class ServerHostTest : SessionTestBase() {
 
   @Test
   fun `a server that an earlier session left behind makes room for this one`() {
-    val first = beginAndWatch()
+    val first = beginAndWatch(layered = false)
     host.killProblem = Problem("internal", "it will not go")
     first.stop()
     host.killProblem = null
     assertTrue(host.live!!.isUp)
 
     host.buildProblem = { Problem("capacity_exhausted", "no memory").takeIf { host.live != null } }
-    val events = eventsOf { begin() }
+    val events = eventsOf { begin(layered = false) }
     val order = listOf("build failed", "kill", "found snp_1", "spawn snp_1")
     assertEquals(order, events.filter { it in order })
     assertNotSaid("beside the old server")

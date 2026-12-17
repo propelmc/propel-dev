@@ -17,7 +17,8 @@ propel dev clean       # delete the dev world
 method bodies is patched into the running server. Any other change gets a fresh server, with the world,
 the players and the plugin's data as they were, and the data of the plugins it depends on; whoever is
 online is handed over and stays connected.
-Only a server of another kind, as after a change to `propel.toml`, has to be joined again.
+Only a server of another kind, as after a change to the memory or the version in `propel.toml`, has to
+be joined again.
 
 | Key         |                                       |
 |-------------|---------------------------------------|
@@ -31,6 +32,7 @@ Only a server of another kind, as after a change to `propel.toml`, has to be joi
 | `--port N`        | the port to join on; Propel picks one otherwise                          |
 | `--fresh-world`   | start the dev world and all data over first                              |
 | `--no-instant`    | never patch, always take a fresh server                                  |
+| `--no-layered`    | make the snapshot in one piece, not in layers (see below)                |
 | `--mode native`   | load the plugin as the server starts; chosen by itself where it has to be |
 | `--debounce MS`   | how long the files have to be quiet before a build (300)                 |
 
@@ -58,7 +60,19 @@ world and all data, and refuses while a session runs, where `r` + Enter does the
 In native mode there is a snapshot for every build, made with Propel's own defaults. Otherwise the server
 of a session starts from a snapshot that Propel makes once and keeps. From the second session on, it
 starts while Gradle still compiles. `PROPEL_DEV_PARALLEL_START=0` turns that off. While the snapshot
-lasts, a newer build of Paper is not looked for.
+lasts, a newer build of Paper is not looked for, unless `PROPEL_DEV_REFRESH_BASE=1` asks for it.
+
+That snapshot is made in two layers. The lower one is the bare server, which all projects with the same
+version and settings share, so Paper starts once for all of them. On top of it comes a project's own,
+with the plugins that start with the server: those that yours does not depend on, and the two kinds
+above. It takes seconds to make. A change of those plugins or their files makes another one of these, and
+a change of the server itself (its version, settings, memory or files outside `plugins/`) both.
+
+Where a plugin has to be there as the server starts, or the recipe says something about that start
+(`warmup`, `ready`, `settle`, `prep` or `bake = true` under `[snapshot]`), the snapshot is built as a
+whole instead, and the session says why. `--no-layered` or `PROPEL_DEV_LAYERED=0` asks for that every
+time, for example to see whether a plugin minds being loaded late. One that refuses is not tried again
+until it changes, or `PROPEL_DEV_REFRESH_BASE=1` is set.
 
 Where `propel.toml` says nothing else, the server has 1536 MiB of memory and 2 to 6 CPUs, depending on
 the machine. Give it more with `memory_mib` under `[vm]`, or for all projects with

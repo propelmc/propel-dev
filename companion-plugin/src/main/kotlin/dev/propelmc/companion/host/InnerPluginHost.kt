@@ -1,5 +1,6 @@
 package dev.propelmc.companion.host
 
+import dev.propelmc.companion.AgentAccess
 import dev.propelmc.companion.DevPluginClassLoader
 import dev.propelmc.companion.PluginInitContext
 import java.io.File
@@ -41,6 +42,7 @@ open class InnerPluginHost(
     private val probe: ReflectionProbe,
     private val logger: Logger,
     private val dependencies: Dependencies,
+    private val recordPackages: (List<String>) -> Unit = AgentAccess::setRecordedPackages,
 ) {
 
   companion object {
@@ -120,6 +122,8 @@ open class InnerPluginHost(
     var loaded = false
     try {
       ranPlugin = description.name
+      // Before its first class is defined: a patch is verified against what is recorded from here.
+      recordPackages(request.recordedPackages)
       val plugin = instantiate(classLoader, description)
       register(plugin, description)
       server.pluginManager.enablePlugin(plugin)
@@ -246,7 +250,7 @@ open class InnerPluginHost(
           .toTypedArray()
 }
 
-private const val PLUGIN_YML = "plugin.yml"
+internal const val PLUGIN_YML = "plugin.yml"
 internal const val PAPER_PLUGIN_YML = "paper-plugin.yml"
 
 /** A load the host turns down with a message meant for the developer, not a stack trace. */

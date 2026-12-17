@@ -36,11 +36,12 @@ logic in `buildSrc/`.
 - **`cli`** — the program (Kotlin, Clikt). Carries the companion and the agent as `.bin` resources,
   because Shadow unpacks every `.jar` it finds.
   - `config/`: `PropelToml` and its strict reader and writer, and `RecipeSynthesizer`, which turns
-    a project's recipe into the one the base snapshot is built from. **Mirrors Propel's
+    a project's recipe into the one the base snapshot is built from, or into layers. **Mirrors Propel's
     `docs/recipe.md` and `recipe.rs`**: a new recipe field there needs one here, in the model, the
     reader, the writer and, if it has rules, `PropelTomlRules`. `PluginJar` and `PluginClassifier`
-    read from the plugins' jars which of them have to wait for their data, and `SnapshotTuning` is
-    what the recipe leaves open.
+    read from the plugins' jars which of them have to wait for their data, `PluginStart` whether the
+    server has to start twice for them, and `Layering` whether it can do without them at first.
+    `SnapshotTuning` is what the recipe leaves open.
   - `gradle/`: `GradleBridge` runs the user's build through the Gradle Tooling API and reads
     `build/propel/metadata.json`.
   - `instant/`: decides whether a rebuild can be patched into the running server.
@@ -55,7 +56,8 @@ logic in `buildSrc/`.
     time, by a name that only this project uses), `StateKeeper` fetches the state from the old
     server and makes it ready for the next, `Deployer` brings state and plugin into that one.
     `PortRelay` is `--port`, for which Propel has no field.
-  - `server/`: `BaseSnapshotPreparer` builds the snapshot every server of a session starts from;
+  - `server/`: `BaseSnapshots` comes to the snapshot every server of a session starts from:
+    `LayeredSnapshotPreparer` makes it in layers, `BaseSnapshotPreparer` as a whole.
     `CompanionJarRewriter` gives the companion the plugin's `depend`s. `RemoteJars` has Propel find
     and hand over the jars that a recipe names by where they are published. `DevCache` keeps them,
     and what is worth knowing again in the next session, in `~/.propel/dev-cache`.
@@ -68,38 +70,85 @@ logic in `buildSrc/`.
   `plugin.yml`; `propelMetadata` and `propelMetadataFast` write `metadata.json`.
 - **`companion-plugin`** — the Bukkit plugin in the base snapshot. Loads the developer's plugin once
   per server, after the plugins it builds on (`Dependencies`), patches method bodies, reloads the
-  dev world, shows the build's state in the game. `MdsClient` reads the session's metadata,
+  dev world, shows the build's state in the game. `PluginInstaller` takes plugins into a server that has
+  started, and `LatePlugins` loads them. `MdsClient` reads the session's metadata,
   `DeployLoginLatch` holds logins until the deploy is complete, `WorldSyncHandler` is the server's
   end of `StateSync`, and `WorldLayout` knows where a Paper version keeps its worlds and players.
   `DevWorldRouter` sends players to the dev world instead of the void one, and `OtherDimensions`
   swaps the nether and the end.
 - **`agent`** — a Java agent without dependencies that records the CRC32 of the bytes each class was
-  defined from, which is what a patch is verified against.
+  defined from, which is what a patch is verified against. In a snapshot that knows no project it
+  records nothing (`RECORD_LATER`) until the companion says which packages.
 
 ### How a change reaches the server
 
 1. **Patch:** only method bodies changed, so `InstantLane` replaces them in the running server.
 2. **Swap:** the state is pulled, the same snapshot restored in the old server's place (its players
-   are handed over), and state and plugin pushed into it.
-3. **Replace:** a server from another snapshot, when `propel.toml` or a file it names changed, or the
-   plugin's name or dependencies. The old one runs until the new snapshot is there, or stops first
-   when Propel has no room for both. Its players are not handed over.
+   are handed over), and state and plugin pushed into it. Also when `propel.toml` or a file it names
+   changed, if the snapshot turns out to be the same.
+3. **Replace:** a server from another snapshot, when something in that has changed. The old one runs
+   until the new snapshot is there, or stops first when Propel has no room for both. Its players are
+   not handed over.
 
 A change to a library on the runtime classpath, a sibling project's output included, is never patched.
 A snapshot that Propel no longer takes (expired, removed, from before an update) is made again in
 the same round.
+
+### The layers
+
+In dynamic mode the snapshot is made in two layers:
+
+- **Layer 0** is Paper with the companion as it is and the agent, and nothing of the project but how
+  the recipe describes the server: its properties, JVM, VM and network, the files outside `plugins/`,
+  and what `propel.lock` pins of it (`lockOfServer`). Every project with the same of these asks for the
+  same, to the letter. It is the one time that Paper starts, and that Propel's `warmup_join` is paid:
+  every server from here on has what the first player needs. Its id is in `SnapshotIdCache`, so a
+  session that finds it there asks Propel only whether it still has it.
+- **Layer 1** is a server from layer 0 in which the companion has loaded the plugins that don't wait,
+  with their files (`installPlugins`), as a checkpoint. Its name, `dev-l1-<hash>`, says all that is in
+  it, so whoever knows layer 0 can ask for it by name. Without such plugins and files there is none,
+  and layer 0 is the snapshot. The server it was made in goes on as the session's.
+
+What waits, what the recipe copies into the data of those plugins or of the project's own, and the
+project's plugin are in neither. `Deployer` brings them to each server, so a change of any of them is a
+swap. `BaseSnapshot.toInstall` says who they are. A server gets them only once the one before it is
+gone, so that all of them can be used is checked as the snapshot is prepared.
+
+`LayerPlanner` refuses what would not come to the same server:
+
+- a `[snapshot]` with `warmup`, `ready`, `settle`, `prep` or `bake = true`;
+- a server jar of the project's own, and JVM arguments that name a file in `plugins/`;
+- whatever takes a first start (see below), and files in `plugins/update/`;
+- beside plugins that don't wait, a `permissions.yml` or `help.yml`, which Paper reads after them;
+- a plugin that only a starting server can load, or that Paper would translate once it runs.
+
+The companion loads a plugin that has a `paper-plugin.yml` by the `plugin.yml` beside it, from a copy
+without the former, unless it has a `bootstrapper` or a `loader` (`BOOT_ONLY`, in both modules) or another
+`main`. Those with `load: STARTUP` hear of the worlds before the others are enabled, as when Paper starts.
+
+What fails at runtime (a plugin that does not enable late, a Propel without checkpoints) throws a
+`LayerException`. In either case the server is **built as a whole**, the user is told why, and the session
+does not try the same layer 1 again. Nor does the next one if the plugins are to blame
+(`LayerProblemCache`), unless `PROPEL_DEV_REFRESH_BASE=1` asks for it.
+
+Layer 1 is made beside the running server, under the second of a project's two names
+(`ServerHost.names`), and takes its place from there. Without room for both, the old one stops first.
+Its first token is in the snapshot's memory, so it is good for that one server: the successor gets
+the session's with its metadata.
 
 ### The plugins it builds on
 
 A plugin reads its data as it is loaded, some in `onLoad` already, so one that the snapshot runs
 could not be given any. In dynamic mode these plugins are therefore not in the snapshot. Their jars
 wait in `.propel-dev/waiting/`, and in a restored server `Dependencies` loads them from there, right
-before the developer's plugin and after the files and the world have come. `RecipeSynthesizer` gets
-them there in one of two ways:
+before the developer's plugin and after the files and the world have come. They get there in one of
+three ways:
 
-- **The server starts once**, where the jars tell everything. `PluginClassifier` splits them,
-  `[[files]]` puts those that wait into the directory, with their names and order in `plugins.json`,
-  and `snapshot.bake = false` keeps Propel from starting the server a second time.
+- **The session sends them** to each server, where the snapshot is made in layers.
+- **The server starts once** with them waiting, where the snapshot is built as a whole and the jars
+  tell everything. `PluginClassifier` splits them, `[[files]]` puts those that wait into the directory,
+  with their names and order in `plugins.json`, and `snapshot.bake = false` keeps Propel from starting
+  the server a second time.
 - **The server starts twice**, where they don't. As the first start ends, the companion moves the
   jars there from `plugins/`. A system property asks it to, and `snapshot.bake = true` Propel, which
   otherwise starts a server with network access only once. This is for
@@ -115,13 +164,14 @@ them there in one of two ways:
   - `bake = true` in the recipe.
 
 `PluginClassifier` must come to what `Dependencies` would, and `PluginDescriptor` read from a
-`paper-plugin.yml` what `PaperDependencies` does: change both. With either way the snapshot's
+`paper-plugin.yml` what `PaperDependencies` does: change both. With any of them the snapshot's
 server runs without these plugins, so `ready` and the warmups' `expect`, which may wait for what they
 say, are dropped.
 
-They are what `CompanionJarRewriter` made the companion's `softdepend`, what those build on, and
-whoever else builds on one of them. The companion tells the CLI their names in its `welcome`. Not
-among them are those that the snapshot has to run: a plugin with `load: STARTUP`, one with a
+They are the project's `depend` and `softdepend`, what those build on, and whoever else builds on one of
+them. Where the snapshot is built as a whole, `CompanionJarRewriter` makes the former the companion's own,
+and the companion tells the CLI all their names in its `welcome`. In layers the CLI has sent them, and the
+answer to that (`pluginsInstalled`) has the names. Not among them are those that the snapshot has to run: a plugin with `load: STARTUP`, one with a
 `paper-plugin.yml`, which Paper cannot load late, and what these need. Their data starts over with
 every server.
 
@@ -141,9 +191,10 @@ from then on; files put there later would be ignored and overwritten. For the sa
 When a session begins, `build/propel/metadata.json` still has what the last build said. If it says the
 same again, its server can start while Gradle compiles. Never natively, where the server takes the new
 jar. `Planner.foresee` makes the plan for it,
-`BaseSnapshotPreparer.remembered` works out the request for its snapshot without Propel, and
-`SnapshotIdCache` knows the id that Propel gave it. Once Gradle is done, the round takes the server
-over if the plan and every file in the snapshot are still the same, and ends it otherwise.
+`BaseSnapshots.remembered` works out the request for its snapshot without Propel, and `SnapshotIdCache`
+knows the id that Propel gave it, or that of the layer 0 which the name of layer 1 builds on. Once
+Gradle is done, the round takes the server over if the plan and every file in the snapshot are still the
+same, and ends it otherwise. What each server is sent after its start may have changed meanwhile.
 
 It is a guess, so Propel is only asked whether it still has that one snapshot. Nothing is built,
 resolved or looked up for it, and nobody hears of one that came to nothing. Whoever takes a shortcut
@@ -154,6 +205,8 @@ here has to keep that: a newer Paper, for one, goes unnoticed until the snapshot
 | Variable | |
 |---|---|
 | `PROPEL_DEV_PARALLEL_START=0` | no early server |
+| `PROPEL_DEV_LAYERED=0` | the snapshot is built as a whole, as with `--no-layered` |
+| `PROPEL_DEV_REFRESH_BASE=1` | the first time that a session needs a snapshot, Propel is asked to build it, and so looks for a newer Paper |
 | `PROPEL_DEV_MEMORY_MIB=N` | the server's memory in dynamic mode, where the recipe has neither `vm.memory_mib` nor `java.heap` (1536) |
 | `PROPEL_DEV_WARMUP_WORLD=1` | load a world before the snapshot |
 
@@ -182,23 +235,28 @@ here has to keep that: a newer Paper, for one, goes unnoticed until the snapshot
   stops or a file goes, and a server whose successor never came is saved from again.
 - **A session leaves nothing behind.** However it ends, its server is killed, by name when its id
   was never learned, and so is an early one that nobody took over, even while its start is under
-  way. Two sessions in one project are refused (`SessionLock`), and so is `propel dev clean` beside
-  one.
+  way, and one that layer 1 was made in. These go by either of the project's two names, and one that
+  does not go keeps no other one. Two sessions in one project are refused (`SessionLock`), and so is
+  `propel dev clean` beside one.
 - **Only Propel knows where plugins are published.** The CLI asks it which jars a recipe means and for
   their bytes, and contacts nobody else.
 - **The cache is never trusted.** `~/.propel/dev-cache` may be deleted, broken or out of date at any
   time, which costs a session time and nothing else. A jar from it is used only if its digest is right,
   and goes after a month if no request that is remembered came to it.
 - **`warmup_join` is left to the recipe**, and so to Propel's default, which spares the first player
-  the wait.
+  the wait. In layers it is part of layer 0, and nobody waits for it again.
+- **Layer 0 knows nothing of the project but its server.** What gets into it makes another one for each
+  project, and has Paper start for each.
+- **Nothing is in layer 1 that its name does not tell.** A jar that changes while it is sent makes none.
 - **A session removes only snapshots that it had built for one server.** Any other may be the
   developer's or serve the next session, and none is removed while a server runs from it.
 - **The modules share no code.** The message types in `cli/ipc` and in the companion, `Framing`,
   `SyncPaths`, `SyncBundle`, the port, the warmup command, the property that has plugins wait, the
-  directory they wait in and its list, the metadata's keys and the agent's path
-  are mirrored; a comment at each names its counterpart. Change
-  both, and raise `PROTOCOL_VERSION` in both when a message's shape changes: a snapshot keeps the
-  companion it was built with.
+  directory they wait in and its list, the places in the bundle of `installPlugins`, what makes a
+  plugin need a starting server (`BOOT_ONLY`), the metadata's keys, the agent's path and its
+  `RECORD_LATER` are mirrored; a comment at each names its counterpart. Change both, and raise
+  `PROTOCOL_VERSION` (9) in both when a message's shape changes: a snapshot keeps the companion it was
+  built with.
 - **The session token is in no snapshot, file or log.** The companion learns it from Propel's
   metadata service after each restore, and `ProtocolTee` records the handshake without it.
 - **A name from the other side is never a path until `SyncPaths` has resolved it.** It refuses what
@@ -246,17 +304,19 @@ written by hand are fine for edge cases only.
 - `SessionTestBase` runs whole sessions against `FakePropelHost`, a Propel that remembers its
   snapshots and servers, each with a `FakeCompanion` in it that takes and gives files. `events` has
   what happened, in order, and `calls` every request. `published` are the plugins it can resolve,
-  and `isOld` makes it a Propel that resolves none. No unit test may start a session with the
+  and `isOld` makes it a Propel that resolves none and takes no checkpoints. `room` is for how many
+  servers it has memory. No unit test may start a session with the
   default `SessionServices`: they reach the developer's own Propel, and the cache in their home.
 - `PluginJarFixtures` writes plugin jars, down to classes that name an address.
 - `StateTransferLoopbackTest` runs the CLI's real client against the companion's real server. For it
-  alone the companion's *tests* depend on `:cli`.
+  alone the companion's *tests* depend on `:cli`, and for `AgentAccessTest` on `:agent`.
 - A test that needs a port takes `freePort()`: on macOS, binding port 0 on every address can yield
   one that another program holds on the loopback.
 - MockBukkit stands in for Paper in the companion's tests. It does not show how a real server saves,
   unloads or remaps, so a change there also needs `:cli:liveTest`, on a Paper of each world layout
-  (26.3 and 1.21.11). These also take the two ways to a snapshot: 26.3 starts the server once, and
-  1.21.11 twice. What it does not implement skips a test instead of failing it.
+  (26.3 and 1.21.11). `LiveSessionTest` goes through the steps with a snapshot that is built as a whole,
+  for which 26.3 starts the server once, and 1.21.11 twice. `LiveLayersTest` runs whole sessions in
+  layers, and one that has to do without them. What it does not implement skips a test instead of failing it.
 
 ## Conventions
 

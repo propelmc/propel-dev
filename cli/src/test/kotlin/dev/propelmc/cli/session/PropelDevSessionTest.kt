@@ -39,8 +39,9 @@ internal class PropelDevSessionTest : SessionTestBase() {
     )
     assertEquals(listOf("metadataFast"), gradle.calls.toList())
     val server = host.live!!
-    assertEquals("world", server.metadata!!.get("dev_world").asString)
-    assertTrue(server.metadata.get("deploy_pending").asBoolean)
+    val metadata = server.metadata!!
+    assertEquals("world", metadata.get("dev_world").asString)
+    assertTrue(metadata.get("deploy_pending").asBoolean)
     assertTrue(serverHas().keys.any { it.startsWith("build/classes/0/com/example/shop/Shop") })
     for (text in
         listOf(
@@ -82,7 +83,7 @@ internal class PropelDevSessionTest : SessionTestBase() {
     host.events.clear()
 
     beginAndWatch()
-    assertEquals("found snp_1", host.events.first())
+    assertEquals("spawn snp_1", host.events.first(), "it knows the snapshot by its id")
     assertSaid("Base snapshot found")
     assertTrue("refresh" in host.events, host.events.toString())
     assertEquals("a house", serverHas()["world/region/r.0.0.mca"])

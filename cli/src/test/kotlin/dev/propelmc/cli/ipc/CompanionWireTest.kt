@@ -116,6 +116,33 @@ class CompanionWireTest {
   }
 
   @Test
+  fun `an installation names its plugins, and its answer whose data is kept`() {
+    val waiting = WaitingPlugin("Train_Carts", "TrainCarts.jar", listOf("TC"))
+    val request = InstallPluginsRequest("i1", listOf("BKCommonLib.jar"), listOf(waiting))
+    assertEquals(
+        """{"requestId":"i1","loadNow":["BKCommonLib.jar"],"waiting":[{"name":"Train_Carts",""" +
+            """"jar":"TrainCarts.jar","provides":["TC"]}],"type":"installPlugins"}""",
+        CompanionWire.encodeInstallPlugins(request),
+    )
+
+    val answer =
+        """{"type":"pluginsInstalled","requestId":"i1","status":"ok",""" +
+            """"loaded":["BKCommonLib"],"dependencies":["Train_Carts"],"durationMs":12}"""
+    assertEquals(
+        CompanionEvent.InstallReport(
+            PluginsInstalled(
+                "i1",
+                TransferStatus.OK,
+                listOf("BKCommonLib"),
+                listOf("Train_Carts"),
+                durationMs = 12,
+            )
+        ),
+        CompanionWire.decode(answer),
+    )
+  }
+
+  @Test
   fun `a welcome names the plugins whose data is kept, each fit to be a directory`() {
     fun namesIn(dependencies: String) =
         (CompanionWire.decode("""{"type":"welcome","protocolVersion":8$dependencies}""")

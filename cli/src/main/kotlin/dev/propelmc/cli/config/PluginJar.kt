@@ -41,7 +41,20 @@ data class PluginDescriptor(
     val downloads: Boolean = false,
     /** Whether it is compiled against Mojang's names, so that no Paper has to translate it. */
     val isMojangMapped: Boolean = false,
+    /**
+     * Of a Paper plugin, what the `plugin.yml` says that it has for Bukkit's servers, with the
+     * order that Paper would mind. Null without one, and where that would be another plugin, or
+     * less of it.
+     */
+    val forBukkit: PluginDescriptor? = null,
 ) {
+  /**
+   * What the plugin is to a server that has started. Such a one loads no Paper plugin, but the
+   * companion can take it for Bukkit's. Null for one that only a starting server can load.
+   */
+  val whenRunning: PluginDescriptor?
+    get() = if (isPaperPlugin) forBukkit else this
+
   companion object {
     private const val PLUGIN_YML = "plugin.yml"
     private const val PAPER_PLUGIN_YML = "paper-plugin.yml"
@@ -49,6 +62,20 @@ data class PluginDescriptor(
     /** What names a plugin's loader: in a `paper-plugin.yml`, and in a `plugin.yml`. */
     private const val PAPER_LOADER = "loader"
     private const val BUKKIT_LOADER = "paper-plugin-loader"
+
+    /**
+     * What of a Paper plugin only a starting server runs. Mirror of the companion's
+     * `PluginInstaller.BOOT_ONLY`.
+     */
+    private val BOOT_ONLY = listOf("bootstrapper", PAPER_LOADER)
+
+    /**
+     * Another one for Bukkit makes another plugin. The companion's `PluginInstaller` checks, too.
+     */
+    private const val MAIN = "main"
+
+    /** Without it, Bukkit takes the plugin for one from before 1.13, and changes its code. */
+    private const val API_VERSION = "api-version"
 
     /** Far more than any descriptor has, and nothing to fill the memory with. */
     private const val MAX_YML_BYTES = 1 shl 20
@@ -72,22 +99,53 @@ data class PluginDescriptor(
         }
 
     private fun read(jar: JarFile): PluginDescriptor? {
-      val paper = jar.yaml(PAPER_PLUGIN_YML)
       // Where there are both, Paper goes by its own and by nothing in the other.
-      val main = paper ?: jar.yaml(PLUGIN_YML) ?: return null
-      val name = main["name"]?.toString()?.takeIf(VALID_NAME::matches) ?: return null
-      val ofPaper = paper?.let(::paperDependencies)
+      val paper =
+          jar.yaml(PAPER_PLUGIN_YML)
+              ?: return jar.yaml(PLUGIN_YML)?.let { describe(jar, it, isPaper = false) }
+      return describe(jar, paper, isPaper = true)?.let {
+        it.copy(forBukkit = forBukkit(jar, paper, it))
+      }
+    }
+
+    private fun forBukkit(jar: JarFile, paper: Map<*, *>, plugin: PluginDescriptor) =
+        try {
+          jar.takeIf { BOOT_ONLY.none(paper::containsKey) }
+              ?.yaml(PLUGIN_YML)
+              ?.takeIf { it[MAIN] == paper[MAIN] && API_VERSION in it }
+              ?.let { describe(jar, it, isPaper = false) }
+              ?.takeIf { it.name == plugin.name }
+              ?.inOrderOf(plugin)
+        } catch (_: IOException) {
+          null // Paper does not read it, so it is no reason to refuse the plugin.
+        } catch (_: YAMLException) {
+          null
+        }
+
+    /** Also after and before whom [paper] would come, without needing any of them. */
+    private fun PluginDescriptor.inOrderOf(paper: PluginDescriptor) =
+        copy(
+            softdepend =
+                (softdepend + (paper.depend + paper.softdepend - paper.loadbefore.toSet()))
+                    .distinct(),
+            loadbefore = (loadbefore + paper.loadbefore).distinct(),
+        )
+
+    /** What [yml] says, which is a `paper-plugin.yml` if it [isPaper]. */
+    private fun describe(jar: JarFile, yml: Map<*, *>, isPaper: Boolean): PluginDescriptor? {
+      val name = yml["name"]?.toString()?.takeIf(VALID_NAME::matches) ?: return null
+      val ofPaper = if (isPaper) paperDependencies(yml) else null
       return PluginDescriptor(
           name = nameOf(name),
-          provides = main.names("provides"),
-          depend = ofPaper?.called { it.isRequired } ?: main.names("depend"),
-          softdepend = ofPaper?.called { !it.isRequired } ?: main.names("softdepend"),
-          loadbefore = ofPaper?.called { it.isAfter } ?: main.names("loadbefore"),
-          startsEarly = main["load"]?.toString().equals("STARTUP", ignoreCase = true),
-          isPaperPlugin = paper != null,
+          provides = yml.names("provides"),
+          depend = ofPaper?.called { it.isRequired } ?: yml.names("depend"),
+          softdepend = ofPaper?.called { !it.isRequired } ?: yml.names("softdepend"),
+          loadbefore = ofPaper?.called { it.isAfter } ?: yml.names("loadbefore"),
+          startsEarly = yml["load"]?.toString().equals("STARTUP", ignoreCase = true),
+          isPaperPlugin = isPaper,
           downloads =
-              main.names("libraries").isNotEmpty() ||
-                  main.containsKey(if (paper != null) PAPER_LOADER else BUKKIT_LOADER),
+              yml.names("libraries").isNotEmpty() ||
+                  yml.containsKey(if (isPaper) PAPER_LOADER else BUKKIT_LOADER),
           isMojangMapped = jar.manifest?.mainAttributes?.getValue(NAMESPACE) in MOJANG_NAMESPACES,
       )
     }

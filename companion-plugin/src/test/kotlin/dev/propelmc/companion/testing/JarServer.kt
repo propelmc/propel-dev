@@ -11,6 +11,8 @@ import org.bukkit.command.PluginCommandYamlParser
 import org.bukkit.event.EventHandler
 import org.bukkit.event.Listener
 import org.bukkit.event.server.ServerLoadEvent
+import org.bukkit.event.world.WorldInitEvent
+import org.bukkit.event.world.WorldLoadEvent
 import org.bukkit.plugin.InvalidPluginException
 import org.bukkit.plugin.Plugin
 import org.bukkit.plugin.PluginDescriptionFile
@@ -111,6 +113,16 @@ open class SamplePlugin : JavaPlugin(), Listener {
 
   override fun onDisable() {
     SampleLog.events += "disable $name"
+  }
+
+  @EventHandler
+  fun onWorldInit(event: WorldInitEvent) {
+    SampleLog.events += "$name hears ${event.eventName} of ${event.world.name}"
+  }
+
+  @EventHandler
+  fun onWorldLoad(event: WorldLoadEvent) {
+    SampleLog.events += "$name hears ${event.eventName} of ${event.world.name}"
   }
 
   @EventHandler

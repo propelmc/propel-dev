@@ -25,9 +25,9 @@ internal class ParallelStartTest : SessionTestBase() {
     get() = screen.writes.drop(drawnBefore)
 
   /** Leaves everything there that the next session needs for an early server. */
-  private fun runOnce(metadata: ProjectMetadata = shop) {
+  private fun runOnce(metadata: ProjectMetadata = shop, layered: Boolean = true) {
     gradle.nextMetadataFast = metadata
-    beginAndWatch().also { serverWith("world/region/r.0.0.mca", "a house") }.stop()
+    beginAndWatch(layered = layered).also { serverWith("world/region/r.0.0.mca", "a house") }.stop()
     leaveBuildOf(metadata)
     forget()
   }
@@ -165,7 +165,7 @@ internal class ParallelStartTest : SessionTestBase() {
   @Test
   fun `plugins that wait, from here and from elsewhere, are in a server that starts once`() {
     writePlugins()
-    runOnce(onOthers)
+    runOnce(onOthers, layered = false)
     val recipe = host.recipes.single()
     assertTrue("bake = false" in recipe, recipe)
     for (jar in listOf("Vault.jar", "LuckPerms-5.5.71.jar", "plugins.json")) {
@@ -174,7 +174,7 @@ internal class ParallelStartTest : SessionTestBase() {
     assertFalse("modrinth" in recipe, recipe)
 
     whileItStarts()
-    beginAndWatch()
+    beginAndWatch(layered = false)
     assertEquals(listOf("spawn snp_1"), servers())
     val asked = host.calls.filterNot { "/instances" in it }
     assertEquals(setOf("GET /v1/snapshots/snp_1"), asked.toSet(), "everything else is here")
@@ -197,9 +197,9 @@ internal class ParallelStartTest : SessionTestBase() {
   @Test
   fun `a jar that the build has changed takes another server`() {
     writePlugins()
-    runOnce(onOthers)
+    runOnce(onOthers, layered = false)
     whileItStarts { writeJar(file("libs/Vault.jar"), "plugin.yml" to "name: Vault\nversion: 2") }
-    beginAndWatch()
+    beginAndWatch(layered = false)
     assertEquals(listOf("spawn snp_1", "kill", "spawn snp_2"), servers())
     assertOneServer()
   }
@@ -208,10 +208,10 @@ internal class ParallelStartTest : SessionTestBase() {
 
   @Test
   fun `a build that needs another server ends the early one`() {
-    runOnce()
+    runOnce(layered = false)
     gradle.nextMetadataFast = shop.copy(softdepend = listOf("Vault"))
     whileItStarts()
-    beginAndWatch()
+    beginAndWatch(layered = false)
     assertEquals(listOf("spawn snp_1", "kill", "spawn snp_2"), servers())
     assertOneServer()
   }
@@ -424,7 +424,7 @@ internal class ParallelStartTest : SessionTestBase() {
       whileNothingStarts(look = null)
       lateinit var running: Running
       round(WATCHING) { running = start() }
-      assertEquals(listOf("found snp_1", "spawn snp_1"), host.events.take(2), case)
+      assertEquals("spawn snp_1", host.events.first(), case)
       running.stop()
     }
   }

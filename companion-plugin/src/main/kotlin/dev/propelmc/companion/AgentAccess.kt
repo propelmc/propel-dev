@@ -60,6 +60,20 @@ object AgentAccess {
     }
   }
 
+  /**
+   * Has the agent record the classes of [packages] from here on, or every class when there are
+   * none. A snapshot that serves many projects could not tell it which.
+   */
+  fun setRecordedPackages(packages: List<String>) {
+    try {
+      agentClass()
+          .getMethod("setRecordedPackages", String::class.java)
+          .invoke(null, packages.joinToString(","))
+    } catch (_: ReflectiveOperationException) {
+      // Agent absent, which the welcome has told the CLI.
+    }
+  }
+
   private fun agentClass(): Class<*> =
       ClassLoader.getSystemClassLoader().loadClass("dev.propelmc.agent.PropelDevAgent")
 }

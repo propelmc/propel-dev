@@ -515,6 +515,24 @@ abstract class PropelClientContract : PropelClientTestBase() {
     }
   }
 
+  /** The answer is made of two captured ones, in the shape that Propel's API document has. */
+  @Test
+  fun `a checkpoint answers with the snapshot and the server that goes on`() {
+    val built = JsonParser.parseString(fixture("build-cached.ndjson").lines()[2]).asJsonObject
+    val answer =
+        """{"snapshot":${built.get("snapshot")},"instance":${fixture("instance-reset.json")},""" +
+            """"forks":[],"timings_ms":{"blink":412.5,"total":1200.1}}"""
+    withClient({ json(answer, status = 201) }) { client, daemon ->
+      val taken = client.checkpointInstance("ins_old", "dev-l1-0123", timeoutMs = 5_000)
+
+      assertEquals(built.getAsJsonObject("snapshot").get("id").asString, taken.snapshot.id)
+      assertEquals("ins_01M9XHW8MZ00WR18YK07P7XTYX", taken.instance.id)
+      val sent = daemon.requests.single()
+      assertEquals("POST /v1/instances/ins_old/checkpoint", sent.toString())
+      assertEquals("""{"name":"dev-l1-0123","timeout_ms":5000}""", sent.text)
+    }
+  }
+
   @Test
   fun `an address is written as others read it`() {
     for (address in listOf("127.0.0.1:25565", "[::1]:25565")) {

@@ -38,7 +38,8 @@ internal class Changes(
  *
  * Every round compiles once. Then a change takes the cheapest way that is certain to be right:
  * 1. **Patch**: only method bodies changed, so [InstantLane] replaces them in the running server.
- * 2. **Swap**: the base snapshot is restored again in the place of the old server.
+ * 2. **Swap**: the base snapshot is restored again in the place of the old server. Also where the
+ *    recipe or a file that it names has changed, if that is nothing that the snapshot knows of.
  * 3. **Replace**: a server from another snapshot, since `propel.toml` changed or the plugin is part
  *    of the snapshot. This is also how the first server starts.
  *
@@ -184,8 +185,8 @@ internal class ReloadLoop(
     val output = lane.capture(plan.metadata)
     val next = planner.packed(plan) ?: return buildFailed(current, began)
     val delivery = Delivery(next, output, began)
-    val made = base?.takeIf { next.canStartFromBaseOf(it.plan) }
-    return if (current != null && made != null) swap(current, made, delivery)
+    val made = base?.takeIf { next.canStartFromBaseOf(it.plan) && host.canRepeat(it.snapshot) }
+    return if (current != null && made != null) swap(current, made.snapshot, delivery)
     else replace(made, delivery)
   }
 
@@ -209,7 +210,7 @@ internal class ReloadLoop(
     val current = server
     server = null
     if (current == null) {
-      host.kill(null)
+      host.killAll()
       return
     }
     ui.block {
@@ -219,7 +220,7 @@ internal class ReloadLoop(
           warning("What changed in the world since the last reload is lost")
         }
       } finally {
-        isStopped = host.kill(current)
+        isStopped = host.killAll(current)
       }
       if (isStopped) success("Server stopped")
     }
@@ -233,7 +234,7 @@ internal class ReloadLoop(
       try {
         sayingProblems(work)
       } finally {
-        host.discardEarly()
+        host.discardUnused()
       }
 
   private fun sayingProblems(work: (began: Long) -> PhaseEnd): PhaseEnd {
@@ -275,11 +276,11 @@ internal class ReloadLoop(
   private fun drop(current: DevServer?) {
     server = null
     baseline.reset()
-    host.kill(current)
+    if (current == null) host.killAll() else host.kill(current)
   }
 
-  /** The same snapshot again, in the place of [current]. */
-  private fun swap(current: DevServer, made: Base, delivery: Delivery): PhaseEnd {
+  /** The snapshot of [current] again, in its place, with whatever else [made] has. */
+  private fun swap(current: DevServer, made: BaseSnapshot, delivery: Delivery): PhaseEnd {
     if (!states.handOver(current, delivery.plan)) return PhaseEnd.Waiting
     base = null
     server = null
@@ -291,33 +292,46 @@ internal class ReloadLoop(
           e.rethrowInterrupt()
           host.kill(current)
           if (e !is PropelApiException || !e.isSnapshotUnusable) throw e
+          // Or it was the server that was gone, which says nothing about its snapshot.
+          if (!e.isNotFound) host.forget(made)
           return replace(null, delivery)
         }
-    return serve(fresh, Base(delivery.plan, made.snapshot), delivery)
+    return serve(fresh, Base(delivery.plan, made), delivery)
   }
 
   /**
    * A server from [made] or from another snapshot, in the place of the current one if there is one.
    * That one stays as long as it can: until its state is needed, which natively is in the snapshot,
-   * or until Propel has no room for both.
+   * or until Propel has no room for both. Where it turns out to be from the very snapshot, it makes
+   * way as in a [swap], and its players are handed over.
    */
   private fun replace(made: Base?, delivery: Delivery): PhaseEnd {
     val next = delivery.plan
     if (next.isNative && !states.handOver(server, next)) return PhaseEnd.Waiting
-    var snapshot = made?.snapshot ?: prepareBeside(server, next)
+    val snapshot = made?.snapshot ?: prepareBeside(server, next)
+    val current = server
+    val isFromIt = snapshot != null && current?.base?.isSameAs(snapshot) == true
+    return if (isFromIt && !next.isNative) swap(current, snapshot, delivery)
+    else startFrom(snapshot, isReused = made != null, delivery)
+  }
+
+  /**
+   * [found] is null when there is no room to make a snapshot before the old server is gone.
+   * [isReused]: whether another server has started from it, in which case it may be gone by now.
+   */
+  private fun startFrom(found: BaseSnapshot?, isReused: Boolean, delivery: Delivery): PhaseEnd {
+    val next = delivery.plan
     if (!next.isNative && !states.handOver(server, next)) return PhaseEnd.Waiting
     base = null
-    if (server != null || snapshot == null) drop(server)
-    if (snapshot == null) {
-      host.dispose()
-      snapshot = prepare(next)
-    }
+    if (server != null || found == null) drop(server)
+    val snapshot = found ?: prepareAlone(next)
     val fresh =
         try {
           starting { host.spawn(snapshot, next) }
         } catch (e: PropelApiException) {
-          val isFresh = made == null && !snapshot.isRemembered
-          if (isFresh || !e.isSnapshotUnusable) throw e
+          val isNew = !isReused && !snapshot.isRemembered
+          if (isNew || !e.isSnapshotUnusable) throw e
+          host.forget(snapshot)
           return replace(null, delivery)
         }
     return serve(fresh, Base(next, snapshot), delivery)
@@ -329,20 +343,25 @@ internal class ReloadLoop(
    */
   private fun prepareBeside(current: DevServer?, next: Plan): BaseSnapshot? =
       try {
-        prepare(next)
+        prepare(next, isBeside = true)
       } catch (e: PropelApiException) {
-        if (e.code != PropelApiException.CAPACITY_EXHAUSTED) throw e
+        if (!e.isCapacityExhausted) throw e
         if (current != null) {
           ui.warning("There is no room for this beside the old server, which stops first")
         }
         null
       }
 
-  private fun prepare(next: Plan): BaseSnapshot {
+  private fun prepareAlone(next: Plan): BaseSnapshot {
+    host.dispose()
+    return prepare(next, isBeside = false)
+  }
+
+  private fun prepare(next: Plan, isBeside: Boolean): BaseSnapshot {
     val began = System.currentTimeMillis()
     val snapshot =
         ui.spin("Preparing the base snapshot...") {
-          host.snapshot(next) { progress ->
+          host.snapshot(next, isBeside) { progress ->
             progress.msg?.let { ui.spinSubstatus("${progress.phase}: $it") }
           }
         }
@@ -350,6 +369,7 @@ internal class ReloadLoop(
         if (snapshot.snapshot.cached) "Base snapshot found" else "Base snapshot built",
         since(began),
     )
+    snapshot.notLayered?.let { ui.status("Built as a whole: $it") }
     if (!snapshot.snapshot.cached && next.hasIdleWarmup) {
       ui.warning(
           "The warmup commands ran without ${next.metadata.buildsOn.joinToString()}, as what your " +
@@ -369,10 +389,11 @@ internal class ReloadLoop(
   /** Makes [fresh] the server, and brings it what it takes to play there. */
   private fun serve(fresh: DevServer, made: Base, delivery: Delivery): PhaseEnd {
     server = fresh
+    fresh.base = made.snapshot
     base = made
     val plan = delivery.plan
     if (plan.hasCompanion) {
-      if (!deploy(fresh, plan)) return PhaseEnd.Waiting
+      if (!deploy(fresh, made)) return PhaseEnd.Waiting
       fresh.state = plan.state
       lane.confirmFullSwap(baseline, delivery.output, plan.metadata)
       fresh.companion?.sendDeployComplete()
@@ -385,15 +406,18 @@ internal class ReloadLoop(
   }
 
   /** Brings the state and the plugin to [fresh]. False when the plugin does not run there. */
-  private fun deploy(fresh: DevServer, plan: Plan): Boolean {
+  private fun deploy(fresh: DevServer, made: Base): Boolean {
+    val plan = made.plan
     val began = System.currentTimeMillis()
     val plugin = plan.metadata.pluginName
     val companion =
         checkNotNull(fresh.companion) { "only a server with a companion is deployed to" }
-    states.dependencies = companion.dependencies - plugin
+    // A server that has yet to get them cannot tell.
+    val toInstall = made.snapshot.toInstall.map { it.descriptor.name }
+    states.dependencies = toInstall.ifEmpty { companion.dependencies - plugin }
     val failure =
         ui.spin("Loading $plugin...") {
-          Deployer(options.projectDir, companion, plan, limits).deploy()
+          Deployer(options.projectDir, companion, plan, made.snapshot, limits).deploy()
         }
     if (failure == null) {
       ui.success("$plugin loaded", since(began))

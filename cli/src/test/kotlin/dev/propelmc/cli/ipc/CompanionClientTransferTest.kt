@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
-/** Edge-case tests for [CompanionClient]'s `pushFiles` and `pullDelta` transfers. */
+/** Edge-case tests for [CompanionClient]'s transfers of files. */
 class CompanionClientTransferTest {
 
   private fun connectOrFail(client: CompanionClient) {
@@ -88,6 +88,49 @@ class CompanionClientTransferTest {
       assertTrue(closeElapsed < 2_000, "close() deadlocked for ${closeElapsed}ms")
       assertEquals(TransferResult.ServerExited, pushResult.get())
     }
+  }
+
+  private fun install(answer: String?): Pair<TransferResult<PluginsInstalled>, List<String>> =
+      FakeCompanionSocket(dependencies = listOf("Before")).use { companion ->
+        companion.start()
+        CompanionClient({ companion.endpoint }).use { client ->
+          connectOrFail(client)
+          companion.awaitConnection()
+          val sender = Thread {
+            companion.awaitReceived(3) // hello + installPlugins + its chunk
+            answer?.let(companion::send)
+          }
+          sender.start()
+          val result =
+              client.installPlugins(InstallPluginsRequest("i1"), 500) { it.write(byteArrayOf(1)) }
+          sender.join(2_000)
+          result to client.dependencies
+        }
+      }
+
+  @Test
+  fun `an installation says whose data the server keeps from then on`() {
+    val (result, dependencies) =
+        install(
+            """{"type":"pluginsInstalled","requestId":"i1","status":"ok",""" +
+                """"loaded":["Lib"],"dependencies":["Vault","../up"]}"""
+        )
+    val installed = assertInstanceOf(TransferResult.Ok::class.java, result).value
+    assertEquals(listOf("Lib"), (installed as PluginsInstalled).loaded)
+    assertEquals(listOf("Vault"), dependencies, "and no name that is a path")
+  }
+
+  @Test
+  fun `one that fails or has no answer changes nothing about that`() {
+    val failed = """{"type":"pluginsInstalled","requestId":"i1","status":"failed","message":"no"}"""
+    assertEquals(TransferResult.Failed("no") to listOf("Before"), install(failed))
+    val mute = """{"type":"pluginsInstalled","requestId":"i1"}"""
+    assertEquals(
+        TransferResult.Failed("the server could not take the plugins"),
+        install(mute).first,
+    )
+    val another = """{"type":"pluginsInstalled","requestId":"i0","status":"ok"}"""
+    assertEquals(TransferResult.TimedOut, install(another).first)
   }
 
   /** Accepts, completes the welcome handshake, and then never reads again so writes block. */

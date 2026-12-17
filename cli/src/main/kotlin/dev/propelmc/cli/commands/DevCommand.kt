@@ -43,6 +43,10 @@ internal data class DevOptions(
     val debounceMs: Long,
     /** Whether the first server may start while Gradle still compiles. */
     val parallelStart: Boolean = true,
+    /** Whether to make the base snapshot from a server that other projects share. */
+    val layered: Boolean = true,
+    /** Whether to ask Propel for the snapshots again, and so for the newest build of Paper. */
+    val refreshBase: Boolean = false,
 )
 
 /**
@@ -52,6 +56,7 @@ internal data class DevOptions(
 internal class DevCommand(
     private val ui: TerminalUI,
     private val prompts: InteractivePrompts,
+    private val environment: Map<String, String> = System.getenv(),
     private val startSession: (DevOptions) -> Unit = { runSession(it, ui, prompts) },
 ) : CliktCommand(name = "dev") {
   override val invokeWithoutSubcommand = true
@@ -60,6 +65,13 @@ internal class DevCommand(
       option("--fresh-world", help = "Start the dev world and all data over first").flag()
   private val noInstant by
       option("--no-instant", help = "Restart the server for every change, even in method bodies")
+          .flag()
+  private val noLayered by
+      option(
+              "--no-layered",
+              help =
+                  "Build a server of the project's own, rather than start from one that all share",
+          )
           .flag()
   private val port by
       option("--port", help = "Port to join the server on (default: one Propel picks)")
@@ -97,7 +109,9 @@ internal class DevCommand(
               instant = !noInstant,
               port = port,
               debounceMs = debounce,
-              parallelStart = EarlyStart.isWanted(System.getenv()),
+              parallelStart = EarlyStart.isWanted(environment),
+              layered = !noLayered && environment[LAYERED] != "0",
+              refreshBase = environment[REFRESH_BASE] == "1",
           )
       describe(options)
       startSession(options)
@@ -173,6 +187,9 @@ internal class DevCommand(
   private companion object {
     const val MAX_PORT = 65_535
     const val MAX_DEBOUNCE_MS = 60_000L
+
+    const val LAYERED = "PROPEL_DEV_LAYERED"
+    const val REFRESH_BASE = "PROPEL_DEV_REFRESH_BASE"
   }
 }
 

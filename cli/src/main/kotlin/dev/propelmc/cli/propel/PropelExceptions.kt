@@ -35,6 +35,14 @@ internal class PropelApiException(
   val isSnapshotUnusable: Boolean
     get() = code in setOf(NOT_FOUND, SNAPSHOT_STALE, UNSUPPORTED_SNAPSHOT)
 
+  /** Whether the host has no room left, which it has again once another server is gone. */
+  val isCapacityExhausted: Boolean
+    get() = code == CAPACITY_EXHAUSTED
+
+  /** Whether there is no such thing, or not any more. */
+  val isNotFound: Boolean
+    get() = code == NOT_FOUND
+
   /**
    * Whether it is about what was asked for, so that it says nothing about any other call: a Propel
    * from before that call, a plugin that it cannot find, or one that it could not download.
@@ -56,8 +64,6 @@ internal class PropelApiException(
   companion object {
     const val UNAUTHORIZED = "unauthorized"
     const val NOT_FOUND = "not_found"
-
-    /** The host has no room left, which it has again once another server is gone. */
     const val CAPACITY_EXHAUSTED = "capacity_exhausted"
 
     /** The snapshot was taken on a host that differs from this one, or by another Propel. */

@@ -24,6 +24,7 @@ class RecipeSynthesizer(
     private val jars: LocalJars,
     private val tuning: SnapshotTuning,
 ) {
+  private val starts = PluginStarts(jars)
 
   fun synthesize(
       recipe: PropelToml,
@@ -32,12 +33,13 @@ class RecipeSynthesizer(
   ): SynthesizedRecipe {
     if (selection.mode == ReloadMode.NATIVE) {
       val (withPlugin) = placePlugin(recipe, metadata, bake = true)
-      val native = if (selection.instant) addCompanion(withPlugin, metadata) else withPlugin
+      val native =
+          if (selection.instant) addCompanion(withPlugin, recordedBy(metadata)) else withPlugin
       return SynthesizedRecipe(checked(native), devWorld = null)
     }
     val (others, strippedOwn) = placePlugin(recipe, metadata, bake = false)
     val buildsOnSome = metadata.buildsOn.isNotEmpty()
-    val split = splitOf(others, metadata)
+    val split = (starts.of(others, metadata) as? PluginStart.Once)?.split
     // The companion needs the list even when nobody is on it. Without one, it would take the
     // plugins that do run for what has to wait.
     val waiting = split?.waiting?.takeIf { buildsOnSome }
@@ -50,10 +52,47 @@ class RecipeSynthesizer(
     val someWait = if (split != null) split.waiting.isNotEmpty() else buildsOnSome
     val base = useVoidWorld(lean(placed), isMissingSome = strippedOwn || someWait)
     return SynthesizedRecipe(
-        checked(addCompanion(base, metadata)),
+        checked(addCompanion(base, recordedBy(metadata))),
         devWorld(recipe),
         waiting,
     )
+  }
+
+  /**
+   * The same server in layers, where that comes to the same: one for every project whose server is
+   * like this one's, and what a running one takes to become the project's.
+   *
+   * The first is made of nothing that is the project's own, and written in one way only, so that
+   * two projects ask for the same. The companion tells the agent what to record.
+   */
+  fun layers(
+      recipe: PropelToml,
+      metadata: ProjectMetadata,
+      selection: ModeSelection,
+  ): Layering {
+    if (selection.mode == ReloadMode.NATIVE) return Layering.Refused(reason = null)
+    val (others) = placePlugin(recipe, metadata, bake = false)
+    val start = starts.of(others, metadata)
+    return when (val placement = LayerPlanner.place(others, metadata.pluginName, start)) {
+      is LayerPlanner.Placement.Refused -> Layering.Refused(placement.reason)
+      is LayerPlanner.Placement.Placed -> {
+        val bare =
+            others.copy(
+                plugins = emptyList(),
+                files = placement.ofServer.sortedBy { it.dest },
+            )
+        val base = useVoidWorld(lean(startOnce(bare, waiting = null)), isMissingSome = false)
+        val sorted = base.server.copy(properties = base.server.properties.toSortedMap())
+        Layering.Layers(
+            server = checked(addCompanion(base.copy(server = sorted), RECORD_LATER)),
+            devWorld = devWorld(recipe),
+            staying = placement.staying,
+            waiting = placement.waiting,
+            files = placement.ofStaying,
+            lateFiles = placement.late,
+        )
+      }
+    }
   }
 
   private fun checked(recipe: PropelToml): PropelToml {
@@ -89,41 +128,6 @@ class RecipeSynthesizer(
   }
 
   // ── The other plugins ───────────────────────────────────────────────
-
-  /**
-   * Who of [recipe]'s plugins starts when, or null when it takes a first start: to tell, as a jar
-   * cannot be read, or to have a plugin ready for its late start.
-   */
-  private fun splitOf(recipe: PropelToml, metadata: ProjectMetadata): PluginSplit? {
-    if (!mayStartOnce(recipe) || recipe.bringsPluginAsFile()) return null
-    val plugins = recipe.plugins.flatMap { jars.pluginsOf(it) ?: return null }
-    val split = PluginClassifier.split(plugins, metadata.buildsOn) ?: return null
-    val needsTranslation =
-        translates(recipe.server) && split.waiting.any { !it.descriptor.isMojangMapped }
-    // Only Propel's bake has a network then. `bake = false` says that nobody needs one.
-    val lacksNetwork = recipe.network.egress != EGRESS_NAT && recipe.snapshot.bake != false
-    return split.takeUnless { needsTranslation || lacksNetwork && plugins.any(jars::downloads) }
-  }
-
-  /** Such a jar may be one more plugin, or stand for one that the recipe names as well. */
-  private fun PropelToml.bringsPluginAsFile() =
-      (files.map { it.dest } + server.seedFiles.map { it.dest }).any {
-        PLUGIN_JAR.matches(RecipePaths.normalize(it).orEmpty())
-      }
-
-  /**
-   * Whether [server] translates a plugin's names as it loads it, as Paper did from 1.20.5 until
-   * Minecraft came without obfuscation. It keeps the result, so a first start saves each restored
-   * server from doing so again. True where the version does not tell.
-   */
-  private fun translates(server: ServerSpec): Boolean {
-    val version = (server.source as? ServerSource.Managed)?.version ?: return true
-    val numbers = version.split('.').map { it.toIntOrNull() ?: return true }
-    val (major, minor, patch) = numbers + listOf(0, 0)
-    return major == 1 &&
-        (minor > TRANSLATES_SINCE_MINOR ||
-            minor == TRANSLATES_SINCE_MINOR && patch >= TRANSLATES_SINCE_PATCH)
-  }
 
   /** Has the server start once, with [waiting] and their list, if any, already in their place. */
   private fun startOnce(recipe: PropelToml, waiting: List<PluginJar>?): PropelToml {
@@ -201,7 +205,10 @@ class RecipeSynthesizer(
 
   // ── Companion and agent ─────────────────────────────────────────────
 
-  private fun addCompanion(recipe: PropelToml, metadata: ProjectMetadata): PropelToml {
+  private fun recordedBy(metadata: ProjectMetadata) = metadata.recordedPackages.joinToString(",")
+
+  /** [recorded] is the agent's argument: packages, none for every class, or [RECORD_LATER]. */
+  private fun addCompanion(recipe: PropelToml, recorded: String): PropelToml {
     if (COMPANION_PORT in recipe.network.ports) {
       throw PropelTomlException(
           PropelToml.FILE_NAME,
@@ -211,9 +218,8 @@ class RecipeSynthesizer(
           ),
       )
     }
-    val packages = metadata.recordedPackages.joinToString(",")
     val agentArg =
-        "-javaagent:$GUEST_SERVER_DIR/$AGENT_DEST" + (if (packages.isEmpty()) "" else "=$packages")
+        "-javaagent:$GUEST_SERVER_DIR/$AGENT_DEST" + (if (recorded.isEmpty()) "" else "=$recorded")
     return recipe.copy(
         plugins = recipe.plugins + PluginSource.Path(COMPANION_JAR),
         files = recipe.files + FileCopy(AGENT_JAR, AGENT_DEST),
@@ -253,9 +259,7 @@ class RecipeSynthesizer(
      * There they only tell whether one is the project's own.
      */
     fun dependsOnJars(recipe: PropelToml, selection: ModeSelection): Boolean =
-        selection.mode == ReloadMode.DYNAMIC && mayStartOnce(recipe)
-
-    private fun mayStartOnce(recipe: PropelToml) = recipe.snapshot.bake != true
+        selection.mode == ReloadMode.DYNAMIC && !PluginStarts.asksForFirstStart(recipe)
 
     /** The world that [recipe] describes, as the session keeps it between servers. */
     fun devWorld(recipe: PropelToml): DevWorld =
@@ -306,12 +310,11 @@ class RecipeSynthesizer(
      */
     const val WAIT_PROPERTY = "propel-dev.dependencies-wait"
 
-    private val PLUGIN_JAR = Regex("""plugins/[^/]+\.jar""", RegexOption.IGNORE_CASE)
-    private const val EGRESS_NAT = "nat"
-
-    /** Paper 1.20.5. */
-    private const val TRANSLATES_SINCE_MINOR = 20
-    private const val TRANSLATES_SINCE_PATCH = 5
+    /**
+     * The agent's argument where nobody knows the project yet: it records nothing until the
+     * companion says what. Mirror of the agent's `RECORD_LATER`, and no package's name.
+     */
+    const val RECORD_LATER = "-"
 
     /** The server's directory in the guest. */
     const val GUEST_SERVER_DIR = "/srv/server"

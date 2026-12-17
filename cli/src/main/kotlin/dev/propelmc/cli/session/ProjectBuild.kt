@@ -77,6 +77,7 @@ internal class BuildFiles(private val metadata: ProjectMetadata) {
           classesDirs = classes.keys.map(StateSync::guestBuildPath),
           resourcesDir = StateSync.guestBuildPath(RESOURCES),
           runtimeClasspath = libraries.keys.map(StateSync::guestBuildPath),
+          recordedPackages = metadata.recordedPackages,
       )
 
   private companion object {

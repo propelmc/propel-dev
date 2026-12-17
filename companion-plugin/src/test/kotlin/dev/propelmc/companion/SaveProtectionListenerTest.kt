@@ -2,6 +2,7 @@ package dev.propelmc.companion
 
 import dev.propelmc.companion.CompanionSocketServer.StatusUpdate
 import dev.propelmc.companion.host.HostLoadReport
+import dev.propelmc.companion.host.HostPluginsInstalled
 import dev.propelmc.companion.testing.WorldsServerMock
 import java.io.File
 import org.bukkit.Material
@@ -74,6 +75,8 @@ class SaveProtectionListenerTest {
     override fun sendWorldReport(report: HostWorldReport) = Unit
 
     override fun sendFilesPushed(report: HostFilesPushed) = Unit
+
+    override fun sendPluginsInstalled(report: HostPluginsInstalled) = Unit
 
     override fun sendFilesDelta(header: HostFilesDelta, bundle: java.io.File?) = Unit
   }

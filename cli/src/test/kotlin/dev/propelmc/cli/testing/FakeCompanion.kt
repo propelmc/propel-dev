@@ -13,6 +13,7 @@ import dev.propelmc.cli.sync.stampOf
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
 import java.util.TreeMap
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * A server's inside, as far as a session can tell: it takes files, loads the world and the plugin,
@@ -30,6 +31,7 @@ internal class FakeCompanion(
       val worldProblem: String? = null,
       val swapProblem: String? = null,
       val pushProblem: String? = null,
+      val installProblem: String? = null,
       val pullProblem: String? = null,
       /** The message type that ends the server, or that it leaves without an answer. */
       val diesOn: String? = null,
@@ -54,6 +56,18 @@ internal class FakeCompanion(
   private val sharedRoots = mutableSetOf<String>()
   private var incoming = ByteArrayOutputStream()
 
+  /** The `installPlugins` whose bundle is on its way, if it is not that of a push. */
+  private var installing: JsonObject? = null
+
+  /** What an installation has wait here, beside [Behavior.dependencies]. */
+  private val waiting = CopyOnWriteArrayList<String>()
+
+  /** The path in its bundle of everything that was installed. */
+  val installed = CopyOnWriteArrayList<String>()
+
+  /** The packages that the agent was told to record. */
+  @Volatile var recorded: List<String>? = null
+
   private val socket =
       FakeCompanionSocket(
               token,
@@ -74,6 +88,11 @@ internal class FakeCompanion(
   }
 
   fun contents(): Map<String, String> = synchronized(files) { TreeMap(files) }
+
+  /** The companion reads the metadata again whenever somebody calls. */
+  fun expect(token: String) {
+    socket.token = token
+  }
 
   fun dropConnection() = socket.dropConnection()
 
@@ -98,8 +117,9 @@ internal class FakeCompanion(
       }
       "load" -> {
         isNative = message.get("jarPath").asString.isEmpty()
+        recorded = message.getAsJsonArray("recordedPackages").map { it.asString }
         if (behavior.loadProblem == null) {
-          for (plugin in behavior.dependencies + message.get("pluginName").asString) {
+          for (plugin in behavior.dependencies + waiting + message.get("pluginName").asString) {
             synchronized(files) { files.putIfAbsent("plugins/$plugin/config.yml", "default") }
           }
         }
@@ -108,6 +128,7 @@ internal class FakeCompanion(
         }
       }
       "instantSwap" -> swap(out, message, id)
+      "installPlugins" -> installing = message
       "pullDelta" -> give(out, gson.fromJson(message, PullDeltaRequest::class.java))
     }
   }
@@ -116,6 +137,11 @@ internal class FakeCompanion(
       when (type) {
         "status" -> "status ${message.get("state").asString}"
         "load" -> if (message.get("jarPath").asString.isEmpty()) "check" else "load"
+        "installPlugins" -> {
+          val now = message.getAsJsonArray("loadNow").map { it.asString }
+          val later = message.getAsJsonArray("waiting").map { it.asJsonObject.get("name").asString }
+          "install $now, waiting $later"
+        }
         "worldRefresh" -> if (message.has("generation")) "generate" else "refresh"
         else -> type
       }
@@ -157,10 +183,23 @@ internal class FakeCompanion(
         }
     BundleReader(incoming.toByteArray().inputStream()).read(target)
     incoming = ByteArrayOutputStream()
+    installing?.let {
+      installing = null
+      return install(out, it, received.keys)
+    }
     for ((path, content) in received) change(path, content.toString())
     sharedRoots += received.keys.map(SyncPaths::rootOf)
     if (behavior.ignores != "pushFiles") {
       out.reply("filesPushed", chunk.get("requestId").asString, behavior.pushProblem)
+    }
+  }
+
+  private fun install(out: FakeCompanionSocket, message: JsonObject, paths: Set<String>) {
+    installed += paths
+    waiting += message.getAsJsonArray("waiting").map { it.asJsonObject.get("name").asString }
+    if (behavior.ignores == "installPlugins") return
+    out.reply("pluginsInstalled", message.get("requestId").asString, behavior.installProblem) {
+      add("dependencies", gson.toJsonTree(behavior.dependencies + waiting))
     }
   }
 

@@ -8,6 +8,7 @@ import dev.propelmc.cli.ipc.InstantWaitResult
 import dev.propelmc.cli.propel.HostAddress
 import dev.propelmc.cli.propel.LogStream
 import dev.propelmc.cli.propel.PropelClient
+import dev.propelmc.cli.server.BaseSnapshot
 import dev.propelmc.cli.ui.TerminalUI
 import dev.propelmc.cli.ui.formatServerLine
 import dev.propelmc.cli.ui.isAboutTheCompanion
@@ -32,6 +33,9 @@ internal class DevServer(
    * holds whose deploy failed must never replace what it was given.
    */
   var state: DevState? = null
+
+  /** What it was restored from. Null until it has been made the session's. */
+  var base: BaseSnapshot? = null
 
   /** Saving the state stops the plugin, so that it writes what it has in memory. */
   var isPluginStopped = false

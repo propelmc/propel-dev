@@ -26,9 +26,10 @@ class DevCommandTest : RenderTestBase() {
   private fun newCommand(
       keys: String = "",
       isTty: Boolean = true,
+      environment: Map<String, String> = emptyMap(),
   ): Pair<DevCommand, RecordingTerminal> {
     val (ui, terminal) = newUi(keys, isTty)
-    return DevCommand(ui, newPrompts(terminal)) { sessions += it } to terminal
+    return DevCommand(ui, newPrompts(terminal), environment) { sessions += it } to terminal
   }
 
   private fun writeRecipe(eula: Boolean = true) {
@@ -55,6 +56,8 @@ class DevCommandTest : RenderTestBase() {
     assertNull(options.port)
     assertEquals(300, options.debounceMs)
     assertTrue(options.parallelStart)
+    assertTrue(options.layered)
+    assertFalse(options.refreshBase)
     t.assertEmittedInOrder("Propel Dev", "paper@1.21.11", "arena")
     t.assertViewClosed()
   }
@@ -76,6 +79,7 @@ class DevCommandTest : RenderTestBase() {
                 "0",
                 "--mode",
                 "native",
+                "--no-layered",
             ),
     )
 
@@ -85,6 +89,25 @@ class DevCommandTest : RenderTestBase() {
     assertEquals(25570, options.port)
     assertEquals(0, options.debounceMs)
     assertEquals(RequestedMode.NATIVE, options.mode)
+    assertFalse(options.layered)
+  }
+
+  @Test
+  fun `the environment has a say in how a session starts`() {
+    writeRecipe()
+    val no =
+        mapOf(
+            "PROPEL_DEV_PARALLEL_START" to "0",
+            "PROPEL_DEV_LAYERED" to "0",
+            "PROPEL_DEV_REFRESH_BASE" to "1",
+        )
+    newCommand(environment = no).first.exitCode()
+    val yes = no.mapValues { (_, value) -> if (value == "0") "1" else "0" }
+    newCommand(environment = yes).first.exitCode()
+
+    assertEquals(listOf(false, true), sessions.map { it.parallelStart })
+    assertEquals(listOf(false, true), sessions.map { it.layered })
+    assertEquals(listOf(true, false), sessions.map { it.refreshBase })
   }
 
   @Test
