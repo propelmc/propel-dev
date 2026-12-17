@@ -1,0 +1,1 @@
+{"error":{"code":"daemon_unreachable","message":"propel daemon unreachable at unix:/tmp/nonexist.sock: No such file or directory (os error 2): no daemon is running; start it with `sudo systemctl start propel.socket` (installed by `sudo propel-engine setup`)","retryable":true,"details":{"host":"unix:/tmp/nonexist.sock"}}}

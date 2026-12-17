@@ -1,0 +1,219 @@
+# A pushed `v*` tag builds Propel Dev for its four targets and opens a DRAFT GitHub Release; a
+# maintainer reviews and publishes it. Assets (what `propel install dev` and `propel update dev`
+# download):
+#
+#   propel-dev-VERSION-aarch64-apple-darwin.tar.gz       macOS on Apple silicon
+#   propel-dev-VERSION-x86_64-unknown-linux-gnu.tar.gz   x86_64 Linux (glibc)
+#   propel-dev-VERSION-aarch64-unknown-linux-gnu.tar.gz  arm64 Linux (glibc)
+#   propel-dev-VERSION-x86_64-pc-windows-msvc.zip        Windows
+#   module.json                                          the module manifest: entry, `--doctor`, the
+#                                                        engine API, each target's archive and sha256
+#                                                        (scripts/module-manifest.sh)
+#   SHA256SUMS                                           `sha256sum` lines for the four archives
+#   module.json.minisig, SHA256SUMS.minisig              minisign signatures of both, by the release key
+#
+# Each archive holds bin/propel-dev (bin/propel-dev.cmd on Windows), lib/propel-dev.jar and
+# runtime/, a jlink image: it runs with no Java installed, which each build checks.
+#
+# Signing needs the `MINISIGN_SECRET_KEY` secret (a minisign secret key file's contents) and, if
+# that key has a password, `MINISIGN_PASSWORD`, and the release key's public half committed as
+# `.github/minisign.pub` (the key `propel` has compiled in): the signatures are checked against
+# that file, so a wrong or rotated secret fails the run. The committed key is a placeholder until
+# the first release (.github/README.md), which preflight refuses. Without a real key no draft is
+# made, checked before anything is built.
+#
+# Publishing the release publishes the Gradle plugin (`dev.propelmc`) of its tag to the Gradle
+# Plugin Portal, with the `GRADLE_PUBLISH_KEY` and `GRADLE_PUBLISH_SECRET` secrets; without them
+# that job says so and publishes nothing.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # Fails at once, not after the builds, when a release could not be signed or names another version.
+  preflight:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - name: the signing key is there
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$MINISIGN_SECRET_KEY" ]; then
+            echo "::error::the MINISIGN_SECRET_KEY secret is not set: a release is never published without signed module.json and SHA256SUMS"
+            exit 1
+          fi
+          if [ ! -s .github/minisign.pub ]; then
+            echo "::error::.github/minisign.pub (the release key's public half) is not committed: the signatures are checked against it"
+            exit 1
+          fi
+          if grep -q PLACEHOLDER .github/minisign.pub; then
+            echo "::error::.github/minisign.pub is still the placeholder key: commit the release key's public half first (.github/README.md)"
+            exit 1
+          fi
+      - name: the tag is the build's version
+        run: |
+          set -euo pipefail
+          v=$(scripts/version.sh)
+          test "v$v" = "$GITHUB_REF_NAME" || { echo "::error::the build says $v, the tag is $GITHUB_REF_NAME"; exit 1; }
+
+  build:
+    name: build (${{ matrix.target }})
+    needs: preflight
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      matrix:
+        include:
+          - { target: aarch64-apple-darwin, os: macos-latest }
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-latest }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: true
+      # The tests ran on the commit in ci.yml; the archive is built on the system it is for, as
+      # its runtime is that system's.
+      - run: ./gradlew :cli:bundleArchive -x test --console=plain
+      - name: the archive is for ${{ matrix.target }}
+        id: archive
+        run: |
+          set -euo pipefail
+          ext=tar.gz
+          case ${{ matrix.target }} in *windows*) ext=zip ;; esac
+          file=propel-dev-${GITHUB_REF_NAME#v}-${{ matrix.target }}.$ext
+          test -f "cli/build/dist/$file" || { echo "::error::no cli/build/dist/$file:"; ls cli/build/dist; exit 1; }
+          mkdir -p out
+          cp "cli/build/dist/$file" out/
+          echo "file=out/$file" >> "$GITHUB_OUTPUT"
+      - name: it runs without Java, and says the tag's version
+        if: runner.os != 'Windows'
+        run: scripts/smoke-bundle.sh "${{ steps.archive.outputs.file }}" "${GITHUB_REF_NAME#v}"
+      - name: it runs without Java, and says the tag's version (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/smoke-bundle.ps1 "${{ steps.archive.outputs.file }}" ($env:GITHUB_REF_NAME.TrimStart('v'))
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ matrix.target }}
+          path: out/
+
+  draft:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: out
+      - name: install minisign
+        run: |
+          set -euo pipefail
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y minisign > /dev/null
+          minisign -v
+      - name: module.json and SHA256SUMS
+        run: |
+          set -euo pipefail
+          scripts/module-manifest.sh out "${GITHUB_REF_NAME#v}"
+          cat out/module.json out/SHA256SUMS
+      - name: sign module.json and SHA256SUMS
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          key=$RUNNER_TEMP/minisign.key
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && printf '%s\n' "$MINISIGN_SECRET_KEY" > "$key")
+          for f in module.json SHA256SUMS; do
+            # Prehashed (minisign's default): `propel` refuses legacy signatures. It reads the
+            # trusted comment's last two words as the tag and the asset.
+            printf '%s\n' "${MINISIGN_PASSWORD:-}" \
+              | minisign -S -s "$key" -m "out/$f" -x "out/$f.minisig" -t "propel-dev $GITHUB_REF_NAME $f"
+          done
+          # What `propel` will check, checked here: a secret that isn't the release key fails
+          # before any draft.
+          for f in module.json SHA256SUMS; do
+            minisign -V -p .github/minisign.pub -m "out/$f" -x "out/$f.minisig" || {
+              echo "::error::out/$f.minisig doesn't verify with .github/minisign.pub: MINISIGN_SECRET_KEY is not the release key"
+              exit 1
+            }
+          done
+      - name: draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd out
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "propel-dev $GITHUB_REF_NAME" --generate-notes \
+            propel-dev-* module.json SHA256SUMS module.json.minisig SHA256SUMS.minisig
+
+  # A published release (never a draft) puts its Gradle plugin on the Gradle Plugin Portal.
+  gradle-plugin:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.release.tag_name }}
+      - name: the portal's keys are there
+        id: keys
+        env:
+          GRADLE_PUBLISH_KEY: ${{ secrets.GRADLE_PUBLISH_KEY }}
+          GRADLE_PUBLISH_SECRET: ${{ secrets.GRADLE_PUBLISH_SECRET }}
+        run: |
+          if [ -n "$GRADLE_PUBLISH_KEY" ] && [ -n "$GRADLE_PUBLISH_SECRET" ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::GRADLE_PUBLISH_KEY and GRADLE_PUBLISH_SECRET are not both set: the Gradle plugin is not published (.github/README.md)"
+          fi
+      # A release event's ref is its tag.
+      - name: the tag is the build's version
+        if: steps.keys.outputs.ok == 'true'
+        run: |
+          set -euo pipefail
+          v=$(scripts/version.sh)
+          test "v$v" = "$GITHUB_REF_NAME" || { echo "::error::the build says $v, the tag is $GITHUB_REF_NAME"; exit 1; }
+      - if: steps.keys.outputs.ok == 'true'
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - if: steps.keys.outputs.ok == 'true'
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: true
+      - name: publish dev.propelmc
+        if: steps.keys.outputs.ok == 'true'
+        env:
+          GRADLE_PUBLISH_KEY: ${{ secrets.GRADLE_PUBLISH_KEY }}
+          GRADLE_PUBLISH_SECRET: ${{ secrets.GRADLE_PUBLISH_SECRET }}
+        run: ./gradlew :gradle-plugin:publishPlugins --no-configuration-cache --console=plain

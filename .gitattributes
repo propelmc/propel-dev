@@ -1,0 +1,2 @@
+# The Windows launcher of the release archive: cmd.exe reads batch files by CRLF lines.
+*.cmd text eol=crlf

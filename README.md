@@ -6,7 +6,7 @@ Live development of Minecraft plugins, on [Propel](https://github.com/propelmc/p
 
 ```bash
 propel dev             # start the dev server and reload on every save
-propel create          # a new plugin project, in Java or Kotlin
+propel dev new         # a new plugin project, in Java or Kotlin
 propel dev init        # add Propel Dev to an existing Gradle project
 propel dev clean       # delete the dev world
 propel dev warm        # prepare the base server ahead of the first start
@@ -79,13 +79,13 @@ its own comes before the work in the background, and nothing is said when that d
 `PROPEL_DEV_SMART_COLD=0` has both layers made at once, and so has `PROPEL_DEV_REFRESH_BASE=1`.
 
 `propel dev warm` makes the lower layer ahead of time, and is done at once if it is there. In a project
-it goes by `propel.toml`. With `--paper 26.3` it is the server that `propel create` gives a project of
+it goes by `propel.toml`. With `--paper 26.3` it is the server that `propel dev new` gives a project of
 that version, so it needs no project at all. `--refresh` looks for a newer build of Paper. A project
 whose server was built as a whole gets that one with its next change, or with `PROPEL_DEV_REFRESH_BASE=1`.
 The command asks no questions, so it can run unattended, but only with an accepted Minecraft EULA:
 `eula = true` in `propel.toml`, or `--eula`. Without a `propel.toml` it goes by the Paper version of the
 build.
-`propel create --warm` and `propel dev init --warm` do the same for the project they set up, which is done
+`propel dev new --warm` and `propel dev init --warm` do the same for the project they set up, which is done
 whatever comes of it. Servers that cannot share this layer are refused: Folia, Fabric, one with a jar of
 its own, with a plugin's jar or an update that `[[files]]` copies into `plugins/`, with `[java]`
 arguments that name a file there, or with one of the settings below.
@@ -105,8 +105,15 @@ their jars, and has them do it while the snapshot is made. If one goes unrecogni
 network, or is to have what it can do without, set `bake = true` under `[snapshot]`. BKCommonLib needs
 that on Paper before 1.20.5. With `egress = "nat"` it also spares each fresh server the download.
 
-`~/.propel/dev-cache` has copies of the plugins that were downloaded. What has not been needed for a
+`dev-cache` in `propel`'s directory (`PROPEL_HOME`, else `~/.propel`, or `%LOCALAPPDATA%\propel` on Windows) has copies of the plugins that were downloaded. What has not been needed for a
 month goes by itself, and all of it can be deleted at any time.
+
+## Install
+
+`propel install dev` installs Propel Dev as a module of [Propel](https://github.com/propelmc/propel),
+with a Java runtime of its own. Building a plugin still needs a JDK (17 or later) for Gradle:
+`JAVA_HOME`, `java` on the `PATH`, or on macOS whatever `/usr/libexec/java_home` names.
+`propel doctor` checks both.
 
 ## Build
 
@@ -115,10 +122,11 @@ Needs Java 21 or later.
 ```bash
 ./gradlew :cli:shadowJar
 ./propel-dev --help
+./gradlew :cli:bundleArchive   # the release archive for this machine, in cli/build/dist
 ```
 
-`propel` finds `propel-dev` on the `PATH`, so linking the launcher there makes `propel dev` use this
-checkout. See [AGENTS.md](AGENTS.md) for the architecture and tests.
+`PROPEL_MODULE_DEV=/path/to/propel-dev/propel-dev propel dev …` has `propel` run this checkout in
+place of the module it installed. See [AGENTS.md](AGENTS.md) for the architecture and tests.
 
 ## License
 

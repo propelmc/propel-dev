@@ -2,7 +2,7 @@ package dev.propelmc.cli
 
 /** The versions a new project is created with. Each is the project's to change afterwards. */
 internal object Versions {
-  /** Offered by `create`, newest first; pinned, because a template is only tested against these. */
+  /** Offered by `new`, newest first; pinned, because a template is only tested against these. */
   val PAPER = listOf("26.3", "1.21.11")
 
   /** What the companion is built and tested against. */

@@ -1,6 +1,7 @@
 package dev.propelmc.cli.session
 
 import dev.propelmc.cli.commands.DevOptions
+import dev.propelmc.cli.commands.failureOf
 import dev.propelmc.cli.config.SnapshotTuning
 import dev.propelmc.cli.gradle.GradleBridge
 import dev.propelmc.cli.propel.PropelClient
@@ -236,11 +237,8 @@ internal class PropelDevSession(
       }
     } catch (e: IOException) {
       e.rethrowInterrupt()
-      throw SessionFailedException(
-          e.message ?: "Propel does not answer",
-          listOf("'propel doctor' says what is wrong"),
-          e,
-      )
+      val failure = failureOf(e)
+      throw SessionFailedException(failure.headline, failure.hints, e)
     }
   }
 

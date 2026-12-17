@@ -91,7 +91,7 @@ abstract class PropelClientContract : PropelClientTestBase() {
     withClient({ newer }) { client, _ ->
       val e = assertThrows(PropelProtocolException::class.java) { client.health() }
 
-      assertTrue(e.message!!.contains("speaks version 2 of its API, propel-dev speaks 1"))
+      assertTrue(e.message!!.contains("speaks version 2 of its API, Propel Dev speaks 1"))
     }
   }
 

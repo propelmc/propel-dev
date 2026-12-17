@@ -80,7 +80,17 @@ sealed class MetadataResult {
 
 internal data class CompileError(val file: String, val line: Int, val message: String)
 
-open class GradleBridge(private val projectDir: File, private val ui: TerminalUI) : AutoCloseable {
+open class GradleBridge
+internal constructor(
+    private val projectDir: File,
+    private val ui: TerminalUI,
+    chooseJdk: () -> BuildJdk.Choice,
+) : AutoCloseable {
+  constructor(
+      projectDir: File,
+      ui: TerminalUI,
+  ) : this(projectDir, ui, { BuildJdk(projectDir).choose() })
+
   companion object {
     private const val MAX_DISPLAYED_ERRORS = 5
     private const val MAX_FALLBACK_LINES = 10
@@ -140,6 +150,9 @@ open class GradleBridge(private val projectDir: File, private val ui: TerminalUI
   private var connection: ProjectConnection? = null
   @Volatile private var cancellation: CancellationTokenSource? = null
 
+  /** What Gradle runs on: decided once, as it is the same for every build of a session. */
+  private val jdk by lazy(chooseJdk)
+
   private fun connect(): ProjectConnection {
     if (connection == null) {
       connection = GradleConnector.newConnector().forProjectDirectory(projectDir).connect()
@@ -162,6 +175,7 @@ open class GradleBridge(private val projectDir: File, private val ui: TerminalUI
     try {
       connect()
           .newBuild()
+          .apply { (jdk as? BuildJdk.Choice.Home)?.let { setJavaHome(it.path.toFile()) } }
           .forTasks(taskName)
           .withCancellationToken(source.token())
           .setStandardOutput(stdout)
@@ -216,6 +230,10 @@ open class GradleBridge(private val projectDir: File, private val ui: TerminalUI
       }
 
   private fun runMetadataTask(taskName: String): MetadataResult {
+    if (jdk == BuildJdk.Choice.Missing) {
+      ui.buildError("Java", null, BuildJdk.MISSING)
+      return MetadataResult.TaskFailed
+    }
     val stdout = ByteArrayOutputStream()
     val stderr = ByteArrayOutputStream()
     return try {

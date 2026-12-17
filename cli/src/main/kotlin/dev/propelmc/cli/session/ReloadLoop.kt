@@ -1,6 +1,7 @@
 package dev.propelmc.cli.session
 
 import dev.propelmc.cli.commands.DevOptions
+import dev.propelmc.cli.commands.failureOf
 import dev.propelmc.cli.config.PropelTomlException
 import dev.propelmc.cli.config.UnsupportedRecipeException
 import dev.propelmc.cli.gradle.MetadataResult
@@ -154,7 +155,7 @@ internal class ReloadLoop(
               "This project does not apply the dev.propelmc Gradle plugin",
               listOf(
                   "Add it to an existing project with 'propel dev init'",
-                  "Or start a new one with 'propel create'",
+                  "Or start a new one with 'propel dev new'",
               ),
           )
         }
@@ -259,8 +260,9 @@ internal class ReloadLoop(
         } catch (e: IOException) {
           e.rethrowInterrupt()
           (e as? PropelApiException)?.logTail?.forEach(ui::serverLog)
-          ui.error(e.message ?: e.javaClass.simpleName)
-          (e as? PropelApiException)?.problems.orEmpty()
+          val failure = failureOf(e)
+          ui.error(failure.headline)
+          (e as? PropelApiException)?.problems.orEmpty() + failure.hints
         }
     problems.forEach(ui::status)
     server?.let {

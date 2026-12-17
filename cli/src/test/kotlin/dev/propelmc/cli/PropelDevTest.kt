@@ -1,49 +1,57 @@
 package dev.propelmc.cli
 
-import com.github.ajalt.clikt.core.parse
 import com.github.ajalt.clikt.testing.test
+import com.google.gson.JsonParser
 import dev.propelmc.cli.commands.DevCommand
 import dev.propelmc.cli.commands.DevOptions
+import dev.propelmc.cli.commands.Doctor
+import dev.propelmc.cli.gradle.BuildJdk
+import dev.propelmc.cli.server.EmbeddedJars
 import dev.propelmc.cli.testing.RenderTestBase
 import dev.propelmc.cli.testing.testWarmUp
-import dev.propelmc.cli.ui.assertEmittedInOrder
-import dev.propelmc.cli.ui.assertViewClosed
+import java.nio.file.Path
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
-/** The program from its arguments on: that each way to call it reaches the right command. */
+/**
+ * The program from its arguments on. `propel dev …` runs it with what follows `dev` (`dispatch.rs`
+ * of `propelmc/propel` passes the rest of the command line as it is), so `propel dev new x` is
+ * `propel-dev new x`, and `propel dev` alone is `propel-dev`.
+ */
 class PropelDevTest : RenderTestBase() {
 
   // Lazy: the commands take the working directory when they are made.
   private val ui by lazy { newUi() }
   private val terminal by lazy { ui.second }
   private val sessions = mutableListOf<DevOptions>()
+  private var environment = emptyMap<String, String>()
   private val program by lazy {
     val prompts = newPrompts(terminal)
     val warmUp = testWarmUp(ui.first, home.toPath().resolve("cache"))
-    PropelDev(
-        ui.first,
-        prompts,
-        DevCommand(ui.first, prompts, emptyMap(), warmUp) { sessions += it },
-    )
+    val doctor = {
+      Doctor(
+          canonicalTempDir,
+          Doctor.JavaRuntime(Runtime.version(), Path.of("/jdk"), null) { true },
+          { EmbeddedJars.load() },
+          { BuildJdk.Choice.Default("this JVM") },
+      )
+    }
+    DevCommand(ui.first, prompts, environment, warmUp, doctor) { sessions += it }
   }
 
-  @Test
-  fun `without arguments it lists the commands`() {
-    program.parse(emptyList())
+  private fun writeRecipe() =
+      write("propel.toml", "[server]\ntype = \"paper@1.21.11\"\neula = true\n")
 
-    terminal.assertEmittedInOrder(
-        "Propel Dev vdev",
-        "dev",
-        "dev init",
-        "dev clean",
-        "dev warm",
-        "create",
-        "propel dev --help",
-    )
-    terminal.assertViewClosed()
+  @Test
+  fun `without arguments it is the dev session`() {
+    writeRecipe()
+
+    assertEquals(0, program.exitCode())
+    assertEquals(0, program.exitCode("--fresh-world", "--port", "25570"))
+
+    assertEquals(listOf(null, 25570), sessions.map { it.port })
   }
 
   @Test
@@ -54,56 +62,137 @@ class PropelDevTest : RenderTestBase() {
   }
 
   @Test
-  fun `--help lists the subcommands and an unknown one is refused`() {
+  fun `--help names it propel dev and lists the subcommands`() {
     val help = program.test("--help")
     assertEquals(0, help.statusCode)
-    assertTrue(help.output.contains("dev") && help.output.contains("create"), help.output)
-
-    val unknown = program.test("build")
-    assertEquals(1, unknown.statusCode)
-    assertTrue(unknown.output.contains("no such subcommand build"), unknown.output)
+    assertTrue(help.output.startsWith("Usage: propel dev "), help.output)
+    for (command in listOf("new", "init", "clean", "warm", "--doctor")) {
+      assertTrue(help.output.contains(command), command)
+    }
+    assertTrue(sessions.isEmpty())
   }
 
   @Test
-  fun `dev runs the session, with and without flags`() {
-    write("propel.toml", "[server]\ntype = \"paper@1.21.11\"\neula = true\n")
-
-    assertEquals(0, program.exitCode("dev"))
-    assertEquals(0, program.exitCode("dev", "--fresh-world", "--port", "25570"))
-    assertEquals(listOf(null, 25570), sessions.map { it.port })
+  fun `create, and dev from before, are no commands any more`() {
+    for (old in listOf("create", "dev", "build")) {
+      val unknown = program.test(old)
+      assertEquals(1, unknown.statusCode, old)
+      assertTrue(unknown.output.contains("no such subcommand $old"), unknown.output)
+    }
+    assertTrue(sessions.isEmpty())
   }
 
   @Test
-  fun `dev init does not start a session`() {
-    assertEquals(1, program.exitCode("dev", "init"))
+  fun `new makes a project`() {
+    assertEquals(0, program.exitCode("new", "first"))
+
+    assertTrue(file("first/propel.toml").isFile)
+    assertTrue(sessions.isEmpty())
+  }
+
+  @Test
+  fun `init does not start a session`() {
+    assertEquals(1, program.exitCode("init"))
 
     assertTrue(terminal.writes.any { it.contains("No build.gradle.kts") })
     assertTrue(sessions.isEmpty())
   }
 
   @Test
-  fun `dev clean does not start a session`() {
-    assertEquals(0, program.exitCode("dev", "clean", "--all", "--force"))
+  fun `clean does not start a session`() {
+    assertEquals(0, program.exitCode("clean", "--all", "--force"))
 
     assertTrue(terminal.writes.any { it.contains("Nothing to clean") })
     assertTrue(sessions.isEmpty())
-    assertFalse(terminal.writes.any { it.contains("propel dev --help") }, "nor the overview")
   }
 
   @Test
-  fun `dev warm does not start a session`() {
-    assertEquals(1, program.exitCode("dev", "warm"))
+  fun `warm does not start a session`() {
+    assertEquals(1, program.exitCode("warm"))
 
     assertTrue(terminal.writes.any { it.contains("the Minecraft EULA is not accepted") })
     assertTrue(sessions.isEmpty())
   }
 
-  @Test
-  fun `create and new are the same command`() {
-    assertEquals(0, program.exitCode("create", "first"))
-    assertEquals(0, program.exitCode("new", "second"))
+  // ── --doctor ────────────────────────────────────────────────────────
 
-    assertTrue(file("first/propel.toml").isFile)
-    assertTrue(file("second/propel.toml").isFile)
+  @Test
+  fun `--doctor --json answers as propel doctor reads it`() {
+    writeRecipe()
+
+    val result = program.test("--doctor --json")
+
+    assertEquals(0, result.statusCode)
+    val checks =
+        JsonParser.parseString(terminal.writes.single()).asJsonObject.getAsJsonArray("checks")
+    assertEquals(
+        listOf("java", "jars", "jdk", "recipe"),
+        checks.map { it.asJsonObject.get("id").asString },
+    )
+    assertTrue(checks.all { it.asJsonObject.get("status").asString == "pass" }, "$checks")
+    assertTrue(sessions.isEmpty())
+  }
+
+  @Test
+  fun `PROPEL_JSON is --json`() {
+    environment = mapOf("PROPEL_JSON" to "1")
+
+    program.test("--doctor")
+
+    assertTrue(terminal.writes.single().startsWith("{\"checks\":["), "${terminal.writes}")
+  }
+
+  @Test
+  fun `a failed check ends with 1`() {
+    write("propel.toml", "[server]\ntype = 1\n")
+
+    val result = program.test("--doctor --json")
+
+    assertEquals(1, result.statusCode)
+    assertTrue(terminal.writes.single().contains("\"status\":\"fail\""), "${terminal.writes}")
+  }
+
+  @Test
+  fun `--doctor without --json is for people`() {
+    assertEquals(0, program.exitCode("--doctor"))
+
+    assertTrue(terminal.writes.any { it.contains("Propel Dev is ready") })
+    assertFalse(terminal.writes.any { it.contains("{") })
+  }
+
+  @Test
+  fun `--json alone is a usage error`() {
+    val result = program.test("--json")
+
+    assertEquals(1, result.statusCode)
+    assertTrue(result.output.contains("--json goes with --doctor"), result.output)
+    assertTrue(sessions.isEmpty())
+  }
+
+  @Test
+  fun `PROPEL_JSON starts no session either`() {
+    writeRecipe()
+    environment = mapOf("PROPEL_JSON" to "1")
+
+    val result = program.test("")
+
+    assertEquals(1, result.statusCode)
+    assertTrue(result.output.contains("--json goes with --doctor"), result.output)
+    assertTrue(sessions.isEmpty())
+  }
+
+  @Test
+  fun `--doctor and --json go with no subcommand`() {
+    for (args in listOf("--doctor warm", "--json new x")) {
+      val result = program.test(args)
+      assertEquals(1, result.statusCode, args)
+      assertTrue(result.output.contains("go before no subcommand"), result.output)
+    }
+    assertFalse(file("x").exists())
+  }
+
+  @Test
+  fun `there is no completion of its own, which propel has`() {
+    assertEquals(1, program.test("--generate-completion bash").statusCode)
   }
 }

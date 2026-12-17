@@ -17,7 +17,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 
-class CreateCommandTest : RenderTestBase() {
+class NewCommandTest : RenderTestBase() {
 
   private val userName = System.getProperty("user.name")
 
@@ -36,10 +36,10 @@ class CreateCommandTest : RenderTestBase() {
       isTty: Boolean = true,
       scaffolder: ProjectScaffolder = ProjectScaffolder(),
       host: FakePropelHost? = null,
-  ): Pair<CreateCommand, RecordingTerminal> {
+  ): Pair<NewCommand, RecordingTerminal> {
     val (ui, terminal) = newUi(keys, isTty)
     val warmUp = testWarmUp(ui, home.toPath().resolve("cache"), propel = host?.let { it::client })
-    return CreateCommand(ui, newPrompts(terminal), scaffolder, warmUp) to terminal
+    return NewCommand(ui, newPrompts(terminal), scaffolder, warmUp) to terminal
   }
 
   private fun recipe(project: String) = PropelTomlReader.readProject(file(project))!!

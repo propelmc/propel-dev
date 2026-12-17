@@ -12,7 +12,7 @@ import java.io.File
 
 /**
  * `propel dev warm`: has the server made that projects share, so that the next `propel dev` need
- * not wait for Paper to start. For the project here, or for one that `propel create` is yet to
+ * not wait for Paper to start. For the project here, or for one that `propel dev new` is yet to
  * make. Asks nothing, so it can run unattended, and changes nothing in the project.
  */
 internal class WarmCommand(
@@ -20,7 +20,7 @@ internal class WarmCommand(
     private val warmUp: WarmUp,
 ) : CliktCommand(name = "warm") {
   private val paper by
-      paperOption("Minecraft version of the server that 'propel create' would give a project")
+      paperOption("Minecraft version of the server that 'propel dev new' would give a project")
   private val eula by eulaOption()
   private val refresh by option("--refresh", help = "Look for a newer build of Paper, too").flag()
   private val projectDir = File(System.getProperty("user.dir"))

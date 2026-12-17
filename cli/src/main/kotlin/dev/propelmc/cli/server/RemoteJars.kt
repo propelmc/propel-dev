@@ -3,6 +3,7 @@ package dev.propelmc.cli.server
 import dev.propelmc.cli.config.PluginSource
 import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.RemoteJar
+import dev.propelmc.cli.propel.Features
 import dev.propelmc.cli.propel.PropelApiException
 import dev.propelmc.cli.propel.PropelClient
 import dev.propelmc.cli.propel.PropelException
@@ -21,7 +22,8 @@ internal class RemoteJars(private val cache: DevCache) {
 
   /**
    * Null when nobody can tell which jars they are. Then the recipe's build either manages without
-   * knowing, or says better what is wrong.
+   * knowing, or says better what is wrong. A runtime without [Features.PLUGINS_RESOLVE] is not
+   * asked: they are what this machine knew of them.
    */
   fun get(
       client: PropelClient,
@@ -30,6 +32,7 @@ internal class RemoteJars(private val cache: DevCache) {
   ): Map<PluginSource.Remote, RemoteJar>? {
     val wanted = remoteIn(recipe)
     if (wanted.isEmpty()) return emptyMap()
+    if (!client.features.resolvesPlugins) return remembered(recipe, lock)
     val request = ResolvePluginsRequest.of(recipe.server.type, wanted, lock)
     return try {
       wanted.zip(fetch(client, request)).toMap()

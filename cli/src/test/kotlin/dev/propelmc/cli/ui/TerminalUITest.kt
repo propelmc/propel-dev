@@ -32,6 +32,16 @@ class TerminalUITest {
   // ── Typed emitters ─────────────────────────────────────────────────
 
   @Test
+  fun `quiet leaves out the header, nothing else`() {
+    val t = RecordingTerminal()
+    val ui = TerminalUI(t, quiet = true)
+    ui.header("1.0.0")
+    ui.info("Server:", "localhost:25565")
+    ui.success("Built")
+    assertEquals(listOf("  ➜  Server:  localhost:25565", "  ✓  Built"), t.writes)
+  }
+
+  @Test
   fun `success without duration emits the check icon and message`() {
     val (ui, t) = newUi()
     ui.success("Built")

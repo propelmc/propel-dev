@@ -10,6 +10,8 @@ build/
 .settings/
 .claude/
 bin/
+# …but the release archive's launchers are sources.
+!/cli/src/bundle/bin/
 
 # OS
 .DS_Store

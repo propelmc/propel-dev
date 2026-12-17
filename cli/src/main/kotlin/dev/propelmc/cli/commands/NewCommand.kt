@@ -16,13 +16,13 @@ import dev.propelmc.cli.ui.TerminalUI
 import java.io.File
 import java.io.IOException
 
-/** `propel create`: asks for everything, or with a name on the command line for nothing. */
-internal class CreateCommand(
+/** `propel dev new`: asks for everything, or with a name on the command line for nothing. */
+internal class NewCommand(
     private val ui: TerminalUI,
     private val prompts: InteractivePrompts,
     private val scaffolder: ProjectScaffolder = ProjectScaffolder(),
     private val warmUp: WarmUp = WarmUp(ui),
-) : CliktCommand(name = "create") {
+) : CliktCommand(name = "new") {
   private val directory by
       argument("directory", help = "Where to create the project; asks when left out").optional()
   private val displayName by option("--name", "-n", help = "The plugin's display name")
@@ -125,12 +125,15 @@ internal class CreateCommand(
     }
     ui.block { success("${spec.displayName} is ready") }
     if (warm) warmUp.afterSetup(spec.dir, spec.eula)
+    if (ui.quiet && spec.eula) return
     ui.block {
-      val path = spec.dir.relativeToOrSelf(workingDir).path
-      info("cd", "$path  ${Ansi.dim("switch to your project")}")
-      info("propel", "dev  ${Ansi.dim("start the dev server")}")
+      if (!ui.quiet) {
+        val path = spec.dir.relativeToOrSelf(workingDir).path
+        info("cd", "$path  ${Ansi.dim("switch to your project")}")
+        info("propel", "dev  ${Ansi.dim("start the dev server")}")
+      }
       if (!spec.eula) {
-        blank()
+        if (!ui.quiet) blank()
         eulaReminder()
       }
     }

@@ -33,16 +33,24 @@ internal class PropelClient(
       val healthMs: Long = 10_000,
   )
 
+  /** What the runtime offers, as its last [health] said; asks for that when nobody has yet. */
+  @Volatile private var known: Features? = null
+
   fun health(): Health =
-      read(
-          call(
-              request(
-                  "GET",
-                  "/v1/health",
-                  headerTimeoutMs = minOf(timeouts.callMs, timeouts.healthMs),
+      read<Health>(
+              call(
+                  request(
+                      "GET",
+                      "/v1/health",
+                      headerTimeoutMs = minOf(timeouts.callMs, timeouts.healthMs),
+                  )
               )
           )
-      )
+          .also { known = it.features() }
+
+  /** What this runtime offers. Asks it once, unless [health] has been. */
+  val features: Features
+    get() = known ?: health().features()
 
   fun hasBlob(sha256: String): Boolean =
       exchange(request("HEAD", "/v1/blobs/sha256:$sha256")) { response ->
@@ -320,7 +328,7 @@ internal class PropelClient(
       else -> {
         response.close()
         throw PropelProtocolException(
-            "Propel at $target speaks version $api of its API, propel-dev speaks $API_VERSION"
+            "Propel at $target speaks version $api of its API, Propel Dev speaks $API_VERSION"
         )
       }
     }
@@ -357,20 +365,6 @@ internal class PropelClient(
     return apiError(response.status, error)
   }
 
-  private fun apiError(status: Int?, error: JsonElement?): PropelApiException {
-    val body = error?.takeIf { it.isJsonObject }?.asJsonObject ?: JsonObject()
-    val fallback =
-        if (status == HTTP_UNAUTHORIZED) PropelApiException.UNAUTHORIZED
-        else PropelApiException.UNKNOWN
-    return PropelApiException(
-        status = status,
-        code = body.primitive("code") ?: fallback,
-        message = body.primitive("message") ?: "Propel answered with an error (HTTP $status)",
-        retryable = body.primitive("retryable").toBoolean(),
-        details = body.get("details")?.takeIf { it.isJsonObject }?.asJsonObject,
-    )
-  }
-
   private inline fun <reified T> read(json: String): T =
       try {
         gson.fromJson(json, T::class.java)
@@ -379,7 +373,34 @@ internal class PropelClient(
       } ?: throw PropelProtocolException("Propel's answer was empty")
 
   companion object {
+    /**
+     * The version of the runtime's API that this build speaks, in its `Propel-Api` header and in
+     * `connect --json`'s `api`. `scripts/module-manifest.sh` says the same as `engine.api`.
+     */
     const val API_VERSION = "1"
+
+    /**
+     * The `error` of an answer in Propel's shape, `{code, message, retryable, details}`. [status]
+     * is null where no HTTP answer carried it, as from `connect`.
+     */
+    internal fun apiError(
+        status: Int?,
+        error: JsonElement?,
+        fallbackMessage: String = "Propel answered with an error (HTTP $status)",
+    ): PropelApiException {
+      val body = error?.takeIf { it.isJsonObject }?.asJsonObject ?: JsonObject()
+      val fallback =
+          if (status == HTTP_UNAUTHORIZED) PropelApiException.UNAUTHORIZED
+          else PropelApiException.UNKNOWN
+      return PropelApiException(
+          status = status,
+          code = body.primitive("code") ?: fallback,
+          message = body.primitive("message") ?: fallbackMessage,
+          retryable = body.primitive("retryable").toBoolean(),
+          details = body.get("details")?.takeIf { it.isJsonObject }?.asJsonObject,
+      )
+    }
+
     private const val JSON = "application/json"
     private const val NDJSON = "application/x-ndjson"
     private const val OCTETS = "application/octet-stream"

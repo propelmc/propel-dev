@@ -184,7 +184,9 @@ internal class BaseSnapshots(
   /** The [known] snapshot, if a server can be restored from it. Has nothing built. */
   fun look(client: PropelClient, known: RememberedSnapshot): BaseSnapshot? {
     val base = lookup.find(client, known.idOrName)?.let(known::asBase) ?: return null
-    val isWarm = base.toWarm?.let { layerZero.find(client, it) } != null
+    val toWarm = base.toWarm ?: return base
+    // Without checkpoints there will be no layer 1 on it.
+    val isWarm = !client.features.takesCheckpoints || layerZero.find(client, toWarm) != null
     return if (isWarm) base.copy(toWarm = null) else base
   }
 

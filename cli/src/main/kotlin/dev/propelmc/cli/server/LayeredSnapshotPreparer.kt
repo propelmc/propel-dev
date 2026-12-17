@@ -12,6 +12,7 @@ import dev.propelmc.cli.ipc.newRequestId
 import dev.propelmc.cli.propel.Blob
 import dev.propelmc.cli.propel.BuildProgress
 import dev.propelmc.cli.propel.Checkpoint
+import dev.propelmc.cli.propel.Features
 import dev.propelmc.cli.propel.Instance
 import dev.propelmc.cli.propel.PropelApiException
 import dev.propelmc.cli.propel.PropelClient
@@ -144,8 +145,9 @@ internal class LayeredSnapshotPreparer(
 
   /**
    * Makes the one that is not there as [remembered]. Throws a [LayerException] when layer 1 cannot
-   * be made. What is wrong with layer 0, with the connection to Propel or with the room there would
-   * be wrong with any other snapshot too.
+   * be made, at once and before any server starts when the runtime takes no checkpoints (a gVisor
+   * one: its [Features] say so). What is wrong with layer 0, with the connection to Propel or with
+   * the room there would be wrong with any other snapshot too.
    *
    * Null when neither layer is there, and it is not to [make both][makesBoth]: each takes a server
    * of its own, and a snapshot of that.
@@ -162,6 +164,7 @@ internal class LayeredSnapshotPreparer(
     if (!work.hasUpperLayer) {
       return Prepared(work.base(layerZero.build(client, work.order, onProgress)))
     }
+    if (!client.features.takesCheckpoints) throw LayerException(NO_CHECKPOINTS)
     val known = layerZero.find(client, work.order)
     if (known == null) return if (makesBoth) addToNew(client, work, builder, onProgress) else null
     return try {
@@ -316,6 +319,9 @@ internal class LayeredSnapshotPreparer(
   companion object {
     /** The phases that follow those of Propel's build. */
     const val LOADING = "plugins"
+
+    /** Why a runtime without [Features.CHECKPOINT] has every server built as a whole. */
+    const val NO_CHECKPOINTS = "this Propel runtime takes no checkpoints"
     const val CHECKPOINT = "checkpoint"
 
     private const val PREFIX = "dev-l1-"

@@ -145,8 +145,9 @@ abstract class PropelClientPluginsContract : PropelClientTestBase() {
       }
     }
     assertTrue(PropelApiException(503, "download_failed", "").isAboutPlugins)
-    assertTrue(PropelApiException(405, PropelApiException.UNKNOWN, "").isAboutPlugins)
-    for ((status, code) in listOf(401 to "unauthorized", 409 to "in_use", 500 to "internal")) {
+    // By the code alone: a runtime without the call says so in its features, not by its status.
+    val others = listOf(401 to "unauthorized", 409 to "in_use", 500 to "internal", 405 to "unknown")
+    for ((status, code) in others) {
       assertFalse(PropelApiException(status, code, "").isAboutPlugins, code)
     }
   }

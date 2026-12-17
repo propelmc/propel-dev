@@ -23,8 +23,12 @@ import kotlin.concurrent.withLock
  * The block/footer rules — separator handling, PERSIST vs TRANSIENT semantics, log interleaving
  * above the pinned footer, spinner frame management — all live in [BlockState] and are
  * unit-testable without a real terminal.
+ *
+ * [quiet] is `propel --quiet`: no [header], and the commands leave out what only decorates (the
+ * next steps after `dev new`, the session's opening summary). What the user needs to act on, such
+ * as what `dev clean` deletes or where to join the server, is never left out.
  */
-class TerminalUI(terminal: Terminal) {
+class TerminalUI(terminal: Terminal, val quiet: Boolean = false) {
   companion object {
     private const val SPINNER_FRAME_INTERVAL_MS = 80L
     private const val SPINNER_THREAD_JOIN_TIMEOUT_MS = 200L
@@ -134,6 +138,12 @@ class TerminalUI(terminal: Terminal) {
 
   private fun emit(text: String) = run { emit(text) }
 
+  /**
+   * Prints [text] as it is, for a program to read (`--doctor --json`): no indent, no colour, and
+   * not left out when [quiet].
+   */
+  fun data(text: String) = run { data(text) }
+
   /** Prints a server log line above the pinned footer. */
   fun serverLog(line: String) = run { serverLog(line) }
 
@@ -142,7 +152,9 @@ class TerminalUI(terminal: Terminal) {
   fun cancelled() = run { cancelled("  ${yellow("⚠")}  ${dim("Cancelled")}") }
 
   fun header(version: String) = run {
-    header("  ${cyan("✈")}  ${bold(cyan("Propel Dev"))} ${dim("v$version")}")
+    // The header also begins a view, which a quiet one needs as much.
+    val ops = header("  ${cyan("✈")}  ${bold(cyan("Propel Dev"))} ${dim("v$version")}")
+    if (quiet) emptyList() else ops
   }
 
   /**

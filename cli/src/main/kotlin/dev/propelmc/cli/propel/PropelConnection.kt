@@ -1,47 +1,70 @@
 package dev.propelmc.cli.propel
 
-import java.io.File
+import com.google.gson.FieldNamingPolicy
+import com.google.gson.GsonBuilder
+import com.google.gson.JsonObject
+import com.google.gson.JsonParseException
+import dev.propelmc.cli.util.Processes
 import java.io.IOException
-import java.util.concurrent.TimeUnit
+import java.nio.file.Path
 
 /**
- * Finds the daemon and makes sure that it runs. On macOS and Windows it lives in a VM that goes to
- * sleep when nobody uses it, and only Propel's own CLI knows how to start that VM. Any command that
- * needs the daemon does it, so this runs a harmless one, and then reads the token again, which the
- * CLI copies out of the VM.
+ * Finds the runtime and makes sure that it runs. **Mirrors `propel-engine connect --json` in
+ * `docs/api-v1.md` of `propelmc/engine`**, which is the one way to learn where it is: on macOS and
+ * Windows it lives in a VM that goes to sleep when nobody uses it, and `connect` wakes that,
+ * upgrades it and copies its token out.
+ *
+ * What `connect` said, the endpoint and the token's file, is kept for as long as this lives, which
+ * is a session. It is asked again only when that endpoint does not answer, is going down or refuses
+ * the token ([PropelApiException.callsForConnect]). The token is read from its file for every
+ * client, and is in no message.
+ *
+ * Every client it hands out comes from a runtime that answered, speaks this API and has the
+ * [required features][Features.REQUIRED]. `PROPEL_HOST` with `PROPEL_API_TOKEN` needs no runtime on
+ * this machine ([PropelEnvironment.direct]).
  */
 internal class PropelConnection(
     private val environment: PropelEnvironment = PropelEnvironment(),
-    private val runCommand: (List<String>, (String) -> Unit) -> CommandResult = ::run,
+    private val runCommand: (List<String>, (String) -> Unit) -> Processes.Result = ::run,
     private val connect: (PropelTarget, String?) -> PropelClient = ::PropelClient,
 ) {
-  /** What a command printed to standard error, and how it ended. */
-  class CommandResult(val exitCode: Int, val errorOutput: String)
+  /** Where `connect` said the runtime is. */
+  private class Endpoint(val target: PropelTarget, val tokenFile: Path?)
+
+  @Volatile private var known: Endpoint? = null
 
   /**
-   * A client for a daemon that has just answered. [onWaking] hears what Propel says while it starts
-   * its daemon, which can take many seconds.
+   * A client for a runtime that has just answered. [onWaking] hears what the runtime says while it
+   * starts, which can take many seconds.
    */
   fun open(onWaking: (String) -> Unit = {}): PropelClient {
-    val target = environment.target()
-    val failure =
-        try {
-          return healthy(target)
-        } catch (e: PropelUnreachableException) {
-          e
-        } catch (e: PropelApiException) {
-          // A daemon set up again has a new token, which the CLI copies as well.
-          if (e.code != PropelApiException.UNAUTHORIZED) throw e
-          e
-        }
-    wake(failure, onWaking)
-    return healthy(target)
+    environment.direct()?.let { (target, token) ->
+      return healthy(target, token)
+    }
+    known?.let { endpoint ->
+      try {
+        return healthy(endpoint)
+      } catch (_: PropelUnreachableException) {
+        // Gone, or somewhere else now: `connect` knows.
+      } catch (e: PropelApiException) {
+        if (!e.callsForConnect) throw e
+      }
+      known = null
+    }
+    val endpoint = ask(onWaking)
+    return healthy(endpoint).also { known = endpoint }
   }
 
-  private fun healthy(target: PropelTarget): PropelClient {
-    val client = connect(target, environment.token())
+  private fun healthy(endpoint: Endpoint): PropelClient =
+      healthy(
+          endpoint.target,
+          environment.explicitToken() ?: endpoint.tokenFile?.let(environment::readToken),
+      )
+
+  private fun healthy(target: PropelTarget, token: String?): PropelClient {
+    val client = connect(target, token)
     try {
-      client.health()
+      client.health().features().requireAll()
     } catch (@Suppress("TooGenericExceptionCaught") e: Exception) { // Rethrown: only to close.
       client.close()
       throw e
@@ -49,74 +72,90 @@ internal class PropelConnection(
     return client
   }
 
-  private fun wake(failure: PropelException, onWaking: (String) -> Unit) {
-    val host = environment.explicitHost?.let { listOf("--host", it) }.orEmpty()
-    val command = listOf(environment.propelBin, "snapshots", "ls", "--json") + host
+  /** Runs `connect`, which starts the runtime if it sleeps. */
+  private fun ask(onWaking: (String) -> Unit): Endpoint {
+    val engine =
+        environment.engine()
+            ?: throw PropelUnreachableException(
+                if (environment.explicitHost == null) NOT_INSTALLED
+                else "PROPEL_HOST names a runtime elsewhere: PROPEL_API_TOKEN must hold its token"
+            )
+    val info = infoOf(connect(engine.toString(), onWaking))
+    if (info.running) info.features().requireAll()
+    return endpointOf(info)
+  }
+
+  /** What `connect --json` printed, once it succeeded. */
+  private fun connect(engine: String, onWaking: (String) -> Unit): String {
     val result =
         try {
-          runCommand(command, onWaking)
+          runCommand(listOf(engine, "connect", "--json")) {
+            // The error at the end is for Propel Dev, the rest for the user.
+            if (!it.trimStart().startsWith("{")) onWaking(it)
+          }
         } catch (e: IOException) {
-          e.addSuppressed(failure)
-          throw PropelUnreachableException(
-              "${failure.message}. Propel itself could not be run either: ${e.message}",
-              e,
-          )
+          throw PropelUnreachableException("Propel's runtime could not be run: ${e.message}", e)
         }
-    if (result.exitCode != 0) {
-      val reason = result.errorOutput.trim().ifEmpty { "it exited with ${result.exitCode}" }
-      throw PropelUnreachableException("Propel could not start its daemon: $reason", failure)
+    if (result.exitCode != 0) throw failureOf(result)
+    return result.output
+  }
+
+  private fun infoOf(output: String): ConnectInfo =
+      try {
+        gson.fromJson(output, ConnectInfo::class.java)
+      } catch (e: JsonParseException) {
+        throw PropelProtocolException("Propel's runtime said something unreadable: ${e.message}", e)
+      } ?: throw PropelProtocolException("Propel's runtime did not say where it is")
+
+  private fun endpointOf(info: ConnectInfo): Endpoint {
+    if (info.api.toString() != PropelClient.API_VERSION) {
+      throw PropelProtocolException(
+          "Propel's runtime speaks version ${info.api} of its API, " +
+              "Propel Dev speaks ${PropelClient.API_VERSION}"
+      )
     }
+    val target =
+        try {
+          PropelTarget.parse(info.endpoint)
+        } catch (e: InvalidPropelHostException) {
+          throw PropelProtocolException("Propel's runtime named no endpoint: ${info.endpoint}", e)
+        }
+    return Endpoint(target, info.tokenFile?.let { Path.of(it) })
+  }
+
+  /** The error the runtime printed last, as the API would have answered it. */
+  private fun failureOf(result: Processes.Result): PropelException {
+    val error =
+        result.errorOutput
+            .lines()
+            .asReversed()
+            .firstNotNullOfOrNull { line ->
+              try {
+                gson.fromJson(line.trim(), JsonObject::class.java)?.get("error")
+              } catch (_: JsonParseException) {
+                null
+              }
+            }
+            ?.takeIf { it.isJsonObject }
+            ?.asJsonObject
+    if (error?.get("code")?.isJsonPrimitive != true) {
+      return PropelUnreachableException(
+          if (result.exitCode == Processes.TIMED_OUT)
+              "Propel's runtime did not start: ${result.errorOutput}"
+          else "Propel's runtime did not start (it exited with ${result.exitCode})"
+      )
+    }
+    return PropelClient.apiError(null, error, "Propel's runtime did not start")
   }
 
   companion object {
-    private const val WAKE_TIMEOUT_MS = 600_000L
+    const val NOT_INSTALLED = "Propel's runtime is not installed"
 
-    private fun run(command: List<String>, onLine: (String) -> Unit): CommandResult =
-        run(command, onLine, WAKE_TIMEOUT_MS)
+    private const val CONNECT_TIMEOUT_MS = 600_000L
+    private val gson =
+        GsonBuilder().setFieldNamingPolicy(FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES).create()
 
-    /** Runs [command] and passes on what it says on standard error. Its output is not needed. */
-    internal fun run(
-        command: List<String>,
-        onLine: (String) -> Unit,
-        timeoutMs: Long,
-    ): CommandResult {
-      val process =
-          ProcessBuilder(command)
-              .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-              .redirectInput(ProcessBuilder.Redirect.from(NULL_DEVICE))
-              .start()
-      val lines = StringBuffer()
-      val reader =
-          Thread(
-              {
-                try {
-                  process.errorStream.bufferedReader().forEachLine {
-                    lines.append(it).append('\n')
-                    onLine(it)
-                  }
-                } catch (_: IOException) {
-                  // The process was killed below.
-                }
-              },
-              "propel-wake-output",
-          )
-      reader.isDaemon = true
-      reader.start()
-      try {
-        if (!process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
-          return CommandResult(TIMED_OUT, "it did not finish within ${timeoutMs / MS_PER_S} s")
-        }
-        reader.join(OUTPUT_GRACE_MS)
-        return CommandResult(process.exitValue(), lines.toString())
-      } finally {
-        process.destroyForcibly()
-      }
-    }
-
-    private const val TIMED_OUT = -1
-    private const val MS_PER_S = 1_000
-    private const val OUTPUT_GRACE_MS = 1_000L
-    private val NULL_DEVICE =
-        File(if (System.getProperty("os.name").startsWith("Windows")) "NUL" else "/dev/null")
+    private fun run(command: List<String>, onLine: (String) -> Unit): Processes.Result =
+        Processes.run(command, onLine, CONNECT_TIMEOUT_MS)
   }
 }
