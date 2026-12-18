@@ -392,7 +392,7 @@ introspection, Gson's SQL adapters), and with `jdk.charsets` and `jdk.crypto.ec`
 see as they are service providers. Never `jdk.compiler`: its absence is how `BuildJdk` tells that
 the runtime is no JDK. `--doctor` checks the list too. `.github/workflows/release.yml` builds the four targets on a `v*` tag,
 writes `module.json` and `SHA256SUMS` (`scripts/module-manifest.sh`), signs both with minisign and
-drafts the GitHub release; `.github/README.md` has the secrets.
+drafts the GitHub release; `.github/WORKFLOWS.md` has the secrets.
 
 ## Conventions
 
