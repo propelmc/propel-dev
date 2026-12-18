@@ -24,7 +24,7 @@ targets=(aarch64-apple-darwin aarch64-unknown-linux-gnu x86_64-pc-windows-msvc x
 # to), and the oldest engine with every feature it requires (`Features.REQUIRED`): the first release
 # of the engine with `features` at all.
 engine_api=1
-engine_min=0.2.0
+engine_min=0.1.0
 
 sha256_of() {
   if command -v sha256sum > /dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
