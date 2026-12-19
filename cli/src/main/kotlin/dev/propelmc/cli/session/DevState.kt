@@ -10,7 +10,6 @@ import dev.propelmc.cli.sync.SyncPaths
 import dev.propelmc.cli.world.DevWorldStore
 import dev.propelmc.cli.world.SeedWorldTracker
 import dev.propelmc.cli.world.SyncScope
-import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.invariantSeparatorsPathString
 
@@ -35,7 +34,7 @@ internal class DevState(
       }
 
   val store = DevWorldStore(directory, isWholeLevel = mode == ReloadMode.NATIVE)
-  private val tracker = SeedWorldTracker(projectDir, directory, store)
+  private val tracker = SeedWorldTracker(projectDir, store)
 
   /** Throws a [dev.propelmc.cli.world.WorldException] when the seed cannot be used. */
   fun requireSeed() = tracker.requireSeed(world)
@@ -79,7 +78,7 @@ internal class DevState(
             .filterKeys { it !in declared }
             .map { (path, file) -> FileCopy(relative(file), path) }
     return recipe.copy(
-        world = if (Files.isDirectory(level)) relative(level) else recipe.world,
+        world = if (store.hasWorld(world.name)) relative(level) else recipe.world,
         files = recipe.files + files,
     )
   }

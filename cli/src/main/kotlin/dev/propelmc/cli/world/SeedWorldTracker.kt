@@ -19,8 +19,7 @@ import kotlin.io.path.deleteRecursively
  */
 internal class SeedWorldTracker(
     private val projectDir: Path,
-    private val stateDir: Path = projectDir.resolve(CleanCommand.STATE_DIR),
-    private val store: DevWorldStore = DevWorldStore(stateDir),
+    private val store: DevWorldStore = DevWorldStore(projectDir.resolve(CleanCommand.STATE_DIR)),
 ) {
   enum class State {
     /** A new dev world was copied from the seed. */
@@ -36,7 +35,7 @@ internal class SeedWorldTracker(
     DRIFTED,
   }
 
-  private val digests = stateDir.resolve(DIGEST_FILE)
+  private val digests = store.stateDir.resolve(DIGEST_FILE)
 
   /** Throws a [WorldException] when the seed of [world] cannot be used, and changes nothing. */
   fun requireSeed(world: DevWorld) {
@@ -48,8 +47,8 @@ internal class SeedWorldTracker(
     val seed = world.seedPath?.let { WorldTar(seedDirectory(it), IGNORED) }
     val digest = seed?.let { Blob.of(it.body()).sha256 }
     val recorded = readDigests()
-    if (Files.isDirectory(store.worldDir(world.name))) {
-      store.complete(world.name)
+    store.complete(world.name)
+    if (store.hasWorld(world.name)) {
       return if (recorded[world.name] == digest) State.KEPT else State.DRIFTED
     }
     if (digest == null) {
@@ -73,7 +72,8 @@ internal class SeedWorldTracker(
   fun reset(world: DevWorld): State {
     requireSeed(world)
     if (Files.exists(store.root)) {
-      val trash = stateDir.resolve(".${DevWorldStore.DIRECTORY}-deleting-${System.nanoTime()}")
+      val trash =
+          store.stateDir.resolve(".${DevWorldStore.DIRECTORY}-deleting-${System.nanoTime()}")
       Files.move(store.root, trash, ATOMIC_MOVE)
       trash.deleteRecursively()
     }

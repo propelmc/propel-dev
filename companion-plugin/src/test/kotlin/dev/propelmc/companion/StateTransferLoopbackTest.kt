@@ -193,7 +193,7 @@ class StateTransferLoopbackTest {
     local("dev-world/dev/level.dat", "level")
     local("dev-world/dev/region/r.0.0.mca", region)
     local("dev-world/dev/region/r.1.0.mca", "gone soon")
-    local("dev-world/@players/data/$alice.dat", "here")
+    local("dev-world/dev/playerdata/$alice.dat", "here")
     local("dev-world/@plugins/Sample/config.yml", "a: 1")
     local("ops.json", """[{"uuid":"$alice","name":"Alice"}]""")
   }
@@ -237,7 +237,7 @@ class StateTransferLoopbackTest {
     // ops.json comes as the server writes it, which is not how it was written here.
     assertEquals(3 to 1, pulled.changes.changed to pulled.changes.deleted)
     assertEquals("explored", File(state, "dev-world/dev/region/r.2.0.mca").readText())
-    assertEquals("there", File(state, "dev-world/@players/data/$alice.dat").readText())
+    assertEquals("there", File(state, "dev-world/dev/playerdata/$alice.dat").readText())
     assertFalse(File(state, "dev-world/dev/region/r.1.0.mca").exists())
     assertEquals(1_000, untouched.lastModified(), "an unchanged file is neither sent nor written")
     assertTrue(File(state, "ops.json").readText().contains("Alice"))

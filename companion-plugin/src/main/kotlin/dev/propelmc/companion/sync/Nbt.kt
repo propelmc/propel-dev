@@ -34,6 +34,9 @@ internal object Nbt {
   /** As Minecraft limits it, so that a damaged file cannot exhaust the stack. */
   private const val MAX_DEPTH = 512
 
+  /** Far more than any `level.dat` has, and little enough to make room for before it is read. */
+  private const val MAX_LENGTH = 1 shl 20
+
   /** The compound in [file]. Throws an [IOException] for one that is damaged. */
   fun read(file: File): Map<String, Any> =
       DataInputStream(GZIPInputStream(file.inputStream()).buffered()).use { input ->
@@ -77,8 +80,8 @@ internal object Nbt {
         STRING -> readUTF()
         LIST -> list(depth + 1)
         COMPOUND -> compound(depth + 1)
-        INTS -> List(length()) { readInt() }.toIntArray()
-        LONGS -> List(length()) { readLong() }.toLongArray()
+        INTS -> IntArray(length()) { readInt() }
+        LONGS -> LongArray(length()) { readLong() }
         else -> throw IOException("unknown type of tag: $type")
       }
 
@@ -91,7 +94,7 @@ internal object Nbt {
   }
 
   private fun DataInputStream.length(): Int =
-      readInt().also { if (it < 0) throw IOException("an array of $it entries") }
+      readInt().also { if (it !in 0..MAX_LENGTH) throw IOException("an array of $it entries") }
 
   private fun DataOutputStream.payload(tag: Any) {
     when (tag) {

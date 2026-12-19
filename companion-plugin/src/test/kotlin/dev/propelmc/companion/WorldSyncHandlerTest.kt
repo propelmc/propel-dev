@@ -4,7 +4,6 @@ import dev.propelmc.companion.sync.FileStamp
 import dev.propelmc.companion.sync.Nbt
 import dev.propelmc.companion.sync.stampOf
 import dev.propelmc.companion.testing.WorldsServerMock
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
 import org.bukkit.World
@@ -375,14 +374,11 @@ internal class WorldSyncHandlerTest : WorldSyncTestBase() {
 
   // ── The level.dat ───────────────────────────────────────────────────
 
-  private fun levelDat(data: Map<String, Any>): String {
-    val out = ByteArrayOutputStream()
-    Nbt.write(mapOf("Data" to data), out)
-    return out.toString(Charsets.ISO_8859_1)
-  }
-
   private fun writeLevelDat(path: String, vararg data: Pair<String, Any>) {
-    file(path).apply { parentFile.mkdirs() }.writeText(levelDat(mapOf(*data)), Charsets.ISO_8859_1)
+    file(path)
+        .apply { parentFile.mkdirs() }
+        .outputStream()
+        .use { Nbt.write(mapOf("Data" to mapOf(*data)), it) }
   }
 
   @Test
@@ -390,11 +386,23 @@ internal class WorldSyncHandlerTest : WorldSyncTestBase() {
     start(modern = true)
     writeLevelDat("${WorldsServerMock.VOID}/level.dat", "LevelName" to WorldsServerMock.VOID)
     loadDevWorld()
-    writeLevelDat(".propel-dev/level.dat", "LevelName" to "My map")
+    for (damaged in listOf(false, true)) {
+      if (damaged) write(".propel-dev/level.dat", "damaged")
+      pull()
+      assertTrue("level.dat" in ipc.files, "${ipc.files.keys}")
+    }
+  }
+
+  @Test
+  fun `nor when the plugin takes its world along`() {
+    start(modern = true)
+    writeLevelDat("${WorldsServerMock.VOID}/level.dat", "LevelName" to WorldsServerMock.VOID)
+    loadDevWorld()
+    file("${WorldsServerMock.VOID}/dimensions/minecraft/dev").deleteRecursively()
 
     pull()
 
-    assertTrue("level.dat" in ipc.files, "${ipc.files.keys}")
+    assertEquals(setOf("ops.json"), ipc.files.keys)
   }
 
   @Test

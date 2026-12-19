@@ -247,7 +247,9 @@ the nether and the end are worlds beside it, its players are with the first one,
 `level.dat`. So what the two sides send has logical paths (`SyncPaths`), and each side has its own
 table of where those are, `WorldLayout` in the companion and `StoreLayout` in the CLI. The
 `level.dat` is made up at each pull, from the server's own, what the last one had and the world's
-settings. A dev world takes its settings from it only when it has no files of Paper's for them.
+settings. Paper has more of a world in files of each dimension than Minecraft itself, which has them for
+the whole level. A level from elsewhere gets those before it is used: `StoreLayout.shareLevelData` copies
+the seed and the game rules, and the companion's `LevelDat` writes the spawn, the difficulty and the age.
 
 What the level itself keeps in `data/` (scoreboards, command storage, maps, raids) starts over with a
 swap in dynamic mode. The server reads those files once, as it starts, and writes them from memory

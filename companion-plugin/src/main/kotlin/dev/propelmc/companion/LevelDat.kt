@@ -5,8 +5,7 @@ import dev.propelmc.companion.sync.SyncPaths
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
-import org.bukkit.Difficulty
-import org.bukkit.Location
+import java.nio.file.Files
 import org.bukkit.World
 
 /**
@@ -25,12 +24,13 @@ internal class LevelDat private constructor(private val data: Map<String, Any>) 
    * file that the level had before, stays: its name, its data packs and what else a server leaves
    * alone.
    */
-  fun of(world: World, kept: LevelDat?): LevelDat {
+  fun forLevelOf(world: World, kept: LevelDat?): LevelDat {
     val spawn = world.spawnLocation
+    val settings = data.compound(SETTINGS) + kept?.data.orEmpty().compound(SETTINGS)
     val changes =
         mapOf(
-            "LevelName" to (kept?.data?.get("LevelName") ?: world.name),
-            "Time" to world.gameTime,
+            NAME to (kept?.data?.get(NAME) ?: world.name),
+            TIME to world.gameTime,
             PAPER_DIMENSION to OVERWORLD,
             SPAWN to
                 mapOf(
@@ -40,34 +40,47 @@ internal class LevelDat private constructor(private val data: Map<String, Any>) 
                     PITCH to spawn.pitch,
                 ),
             SETTINGS to
-                (data[SETTINGS] as? Map<*, *>).orEmpty() +
+                settings +
                     mapOf(
                         DIFFICULTY to world.difficulty.name.lowercase(),
                         HARDCORE to (if (world.isHardcore) 1 else 0).toByte(),
                     ),
         )
-    return LevelDat(data + kept?.data.orEmpty() + data.filterKeys { it in THE_SERVERS } + changes)
+    return LevelDat(data + kept?.data.orEmpty() + data.filterKeys { it in FORMAT } + changes)
   }
 
-  /** Has [world] start as the overworld of this level would. What is not in here stays. */
-  fun applyTo(world: World) {
-    val spawn = data[SPAWN] as? Map<*, *>
-    val position = spawn?.get(POSITION) as? IntArray
-    if (position?.size == AXES) {
-      val (x, y, z) = position.map(Int::toDouble)
-      val yaw = spawn[YAW] as? Float ?: 0f
-      val pitch = spawn[PITCH] as? Float ?: 0f
-      world.setSpawnLocation(Location(world, x, y, z, yaw, pitch))
-    }
-    val settings = data[SETTINGS] as? Map<*, *> ?: return
-    Difficulty.entries
-        .find { it.name.equals(settings[DIFFICULTY] as? String, ignoreCase = true) }
-        ?.let { world.difficulty = it }
-    (settings[HARDCORE] as? Byte)?.let { world.isHardcore = it != 0.toByte() }
+  /**
+   * Writes [file], which is where Paper has this of each of its worlds, as it does itself when it
+   * starts with such a level. Without it the world gets the server's own spawn, difficulty and age.
+   */
+  fun writeSettingsTo(file: File) {
+    val spawn = data.compound(SPAWN)
+    val position = spawn[POSITION] as? IntArray
+    // The spawn of a level can be in another dimension. Then Paper looks for one here.
+    val isHere = spawn[DIMENSION] in setOf(null, OVERWORLD) && position?.size == AXES
+    val settings =
+        mapOf(
+            SPAWN to
+                mapOf(
+                    POSITION to (position?.takeIf { isHere } ?: IntArray(AXES)),
+                    YAW to (spawn[YAW] as? Float ?: 0f),
+                    PITCH to (spawn[PITCH] as? Float ?: 0f),
+                ),
+            "initialized" to (if (isHere) 1 else 0).toByte(),
+            "game_time" to (data[TIME] as? Long ?: 0L),
+            "game_type" to (data["GameType"] as? Int ?: 0),
+            SETTINGS to DEFAULTS + data.compound(SETTINGS),
+        )
+    val root = data.filterKeys { it == VERSION } + (SETTINGS_DATA to settings)
+    Files.createDirectories(file.toPath().parent)
+    file.outputStream().use { Nbt.write(root, it) }
   }
 
   companion object {
     private const val DATA = "Data"
+    private const val VERSION = "DataVersion"
+    private const val NAME = "LevelName"
+    private const val TIME = "Time"
     private const val OVERWORLD = "minecraft:overworld"
     private const val PAPER_DIMENSION = "paperSpawnDimension"
     private const val SPAWN = "spawn"
@@ -78,12 +91,15 @@ internal class LevelDat private constructor(private val data: Map<String, Any>) 
     private const val SETTINGS = "difficulty_settings"
     private const val DIFFICULTY = "difficulty"
     private const val HARDCORE = "hardcore"
+    private const val SETTINGS_DATA = "data"
     private const val AXES = 3
+    private val DEFAULTS =
+        mapOf(DIFFICULTY to "normal", HARDCORE to 0.toByte(), "locked" to 0.toByte())
 
     /** What says in which form the rest is, and so has to be from the server that writes it. */
-    private val THE_SERVERS =
+    private val FORMAT =
         setOf(
-            "DataVersion",
+            VERSION,
             "Version",
             "version",
             "version_history",
@@ -94,11 +110,18 @@ internal class LevelDat private constructor(private val data: Map<String, Any>) 
             "LastPlayed",
         )
 
+    private fun Map<String, Any>.compound(name: String): Map<String, Any> {
+      @Suppress("UNCHECKED_CAST") // As Nbt has read it.
+      return (get(name) as? Map<String, Any>).orEmpty()
+    }
+
     /** Where a push leaves the one that came with the dev world. */
     fun keptIn(serverRoot: File): File =
         File(serverRoot, "${PropelDevCompanionPlugin.STATE_DIR}/${SyncPaths.LEVEL_DAT}")
 
-    /** The one in [file], or null without one. Throws an [IOException] for what is none. */
+    /**
+     * The one in [file], or null without one. Throws an [IOException] when it is no `level.dat`.
+     */
     fun read(file: File): LevelDat? {
       if (!file.isFile) return null
       val data = Nbt.read(file)[DATA] as? Map<*, *> ?: throw IOException("$file has no data")

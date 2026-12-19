@@ -114,13 +114,12 @@ class WorldRefresher(
     }
 
     val isNew = !layout.hasWorld(worldName)
-    val isSettled = isNew || layout.hasSettings(worldName)
+    if (!isNew) takeSettings(worldName)
     resolveUidCollision(worldName)
     val world = createWorld(creator) ?: if (forgetUuid(worldName)) createWorld(creator) else null
     return if (world == null) failed("the server refused to load world '$worldName'")
     else {
       if (isNew && defaultWorld != null) takeRules(from = defaultWorld, to = world)
-      if (!isSettled) takeSettings(world)
       makeRespawnWorld(world)
       plugin.logger.info("Refreshed world '$worldName'")
       Outcome.Ok(worldName, System.currentTimeMillis() - start, reloaded = previous != null)
@@ -149,14 +148,16 @@ class WorldRefresher(
   }
 
   /**
-   * Where a world has its spawn and its difficulty from Minecraft 26 on, only Paper looks. One that
-   * has never been in a Paper server has them in its `level.dat` alone.
+   * From Minecraft 26 on, Paper has a world's spawn, difficulty and age in a file of its own. A
+   * world that has never been in a Paper server lacks it, and has them in its `level.dat` alone.
    */
-  private fun takeSettings(world: World) {
+  private fun takeSettings(worldName: String) {
+    val settings = layout.settingsOf(worldName) ?: return
+    if (settings.isFile) return
     try {
-      LevelDat.read(LevelDat.keptIn(worldContainer))?.applyTo(world)
+      LevelDat.read(LevelDat.keptIn(worldContainer))?.writeSettingsTo(settings)
     } catch (e: IOException) {
-      plugin.logger.log(Level.WARNING, "Could not read the level.dat of '${world.name}'", e)
+      plugin.logger.log(Level.WARNING, "Could not read the level.dat of '$worldName'", e)
     }
   }
 
@@ -197,8 +198,7 @@ class WorldRefresher(
    * known once the server has refused the world. Without the file it gets a new one. Returns
    * whether there was one to remove.
    */
-  private fun forgetUuid(worldName: String): Boolean =
-      layout.candidates(worldName).any { File(it, "data/paper/metadata.dat").delete() }
+  private fun forgetUuid(worldName: String): Boolean = layout.uuidsOf(worldName).any(File::delete)
 
   /** The reason [worldName] can't be refreshed at all, or null when the request is well-formed. */
   private fun refreshGuardFailure(

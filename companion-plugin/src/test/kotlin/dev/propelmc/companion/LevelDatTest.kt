@@ -13,7 +13,6 @@ import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -58,7 +57,7 @@ class LevelDatTest {
     world.difficulty = Difficulty.HARD
     world.isHardcore = true
 
-    val data = written(levelDat("server.dat", *theServers).of(world, kept = null))
+    val data = written(levelDat("server.dat", *theServers).forLevelOf(world, kept = null))
 
     assertEquals(5023, data["DataVersion"])
     assertEquals("dev", data["LevelName"])
@@ -85,7 +84,7 @@ class LevelDatTest {
             "DataPacks" to mapOf("Enabled" to listOf("file/mine")),
         )
 
-    val data = written(levelDat("server.dat", *theServers).of(world, kept))
+    val data = written(levelDat("server.dat", *theServers).forLevelOf(world, kept))
 
     assertEquals("My map", data["LevelName"])
     assertEquals(mapOf("Enabled" to listOf("file/mine")), data["DataPacks"])
@@ -93,28 +92,60 @@ class LevelDatTest {
   }
 
   @Test
-  fun `a world takes its spawn and its difficulty from it`() {
-    levelDat(
-            "level.dat",
-            "spawn" to mapOf("pos" to intArrayOf(1, 70, 2)),
-            "difficulty_settings" to mapOf("difficulty" to "peaceful", "hardcore" to 1.toByte()),
-        )
-        .applyTo(world)
+  fun `a difficulty that is locked stays so`() {
+    val kept = levelDat("kept.dat", "difficulty_settings" to mapOf("locked" to 0.toByte()))
 
-    assertEquals(Location(world, 1.0, 70.0, 2.0), world.spawnLocation)
-    assertEquals(Difficulty.PEACEFUL, world.difficulty)
-    assertTrue(world.isHardcore)
+    val data = written(levelDat("server.dat", *theServers).forLevelOf(world, kept))
+
+    assertEquals(0.toByte(), (data["difficulty_settings"] as Map<*, *>)["locked"])
+  }
+
+  private fun settings(vararg data: Pair<String, Any>): Map<String, Any> {
+    val file = File(root, "dev/data/paper/level_overrides.dat")
+    levelDat("level.dat", *data).writeSettingsTo(file)
+    return Nbt.read(file)
   }
 
   @Test
-  fun `what is not in it changes nothing`() {
-    val spawn = world.spawnLocation
-    val difficulty = world.difficulty
+  fun `a world gets the settings of its level as Paper has them`() {
+    val difficulty = mapOf("difficulty" to "hard", "hardcore" to 1.toByte(), "locked" to 1.toByte())
+    val spawn = mapOf("pos" to intArrayOf(1, 70, 2), "yaw" to 90f, "pitch" to 5f)
 
-    levelDat("level.dat", "spawn" to mapOf("pos" to intArrayOf(1))).applyTo(world)
-    levelDat("level.dat", "difficulty_settings" to mapOf("difficulty" to "odd")).applyTo(world)
+    val written =
+        settings(
+            "DataVersion" to 5023,
+            "Time" to 1_000_000L,
+            "GameType" to 1,
+            "spawn" to spawn + ("dimension" to "minecraft:overworld"),
+            "difficulty_settings" to difficulty,
+        )
 
-    assertEquals(spawn to difficulty, world.spawnLocation to world.difficulty)
+    assertEquals(5023, written["DataVersion"])
+    val data = written["data"] as Map<*, *>
+    val its = data["spawn"] as Map<*, *>
+    assertArrayEquals(intArrayOf(1, 70, 2), its["pos"] as IntArray)
+    assertEquals(90f to 5f, its["yaw"] to its["pitch"])
+    assertEquals(
+        mapOf(
+            "initialized" to 1.toByte(),
+            "game_time" to 1_000_000L,
+            "game_type" to 1,
+            "difficulty_settings" to difficulty,
+        ),
+        data - "spawn",
+    )
+  }
+
+  @Test
+  fun `a spawn that is in no place of this world is looked for again`() {
+    val nether = mapOf("dimension" to "minecraft:the_nether", "pos" to intArrayOf(1, 70, 2))
+    val cut = mapOf("pos" to intArrayOf(1))
+    for (level in listOf(arrayOf("spawn" to nether), arrayOf("spawn" to cut), emptyArray())) {
+      val data = settings(*level)["data"] as Map<*, *>
+
+      assertEquals(0.toByte(), data["initialized"])
+      assertArrayEquals(IntArray(3), (data["spawn"] as Map<*, *>)["pos"] as IntArray)
+    }
   }
 
   @Test

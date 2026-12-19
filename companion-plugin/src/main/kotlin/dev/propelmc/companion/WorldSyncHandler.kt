@@ -48,7 +48,7 @@ class WorldSyncHandler(
     get() = WorldLayout.of(server, serverRoot)
 
   /** The `level.dat` that came with the dev world, where that is a file of its own. */
-  private val levelDat = LevelDat.keptIn(serverRoot)
+  private val keptLevelDat = LevelDat.keptIn(serverRoot)
 
   /**
    * The roots whose files here go on from the CLI's: a push has filled them, or a pull has already
@@ -125,7 +125,8 @@ class WorldSyncHandler(
           SyncPaths.NETHER,
           SyncPaths.THE_END,
           SyncPaths.BUILD -> '/' in path
-          SyncPaths.PLAYERS -> path.split('/').let { it.size > 2 && it[1] in PLAYER_FILES }
+          SyncPaths.PLAYERS ->
+              path.split('/').let { it.size > 2 && it[1] in WorldLayout.PLAYER_FILES }
           SyncPaths.PLUGINS ->
               path.startsWith("$root/") &&
                   root.substringAfter('/').let { it == pluginName || it in dependencies.names }
@@ -151,7 +152,7 @@ class WorldSyncHandler(
       layout.candidates(request.worldName).forEach(::delete)
       dimensions.forEach { completeDimension(unpacked.directory, it) }
       move(File(unpacked.directory, SyncPaths.WORLD), world)
-      move(File(unpacked.directory, SyncPaths.LEVEL_DAT), levelDat)
+      move(File(unpacked.directory, SyncPaths.LEVEL_DAT), keptLevelDat)
     }
     dimensions.forEach { placeDimension(it, File(unpacked.directory, it)) }
     for ((name, place) in players) {
@@ -287,12 +288,17 @@ class WorldSyncHandler(
     SyncPaths.requireSafe(request.pluginName)
     val native = server.worlds.first().name == request.worldName
     // Found out first, as the plugin may unload its world when it is disabled.
-    val devWorld = server.getWorld(request.worldName)?.takeIf { layout.isModern && !native }
-    val directories = if (native) saveLevel(request) else saveDevWorld(request)
+    val devWorld = server.getWorld(request.worldName)
+    val directories =
+        if (native) saveLevel(request) else saveDevWorld(request, devWorld?.worldFolder)
+    val levelDat =
+        devWorld
+            ?.takeIf { layout.isModern && !native && SyncPaths.WORLD in directories }
+            ?.let(::levelDatOf)
     Files.createDirectories(state.toPath())
     return spool.outputStream().buffered().use { out ->
       val delta = Delta(request.manifest, BundleWriter(out))
-      val single = listOfNotNull(SyncPaths.OPS, SyncPaths.LEVEL_DAT.takeIf { devWorld != null })
+      val single = listOfNotNull(SyncPaths.OPS, SyncPaths.LEVEL_DAT.takeIf { levelDat != null })
       val roots = (directories.keys.map(SyncPaths::rootOf) + single).toSet()
       val covered = roots.filter { native || isOurs(it, request.manifest) }
       for ((path, directory) in directories) {
@@ -301,10 +307,8 @@ class WorldSyncHandler(
       if (SyncPaths.OPS in covered) {
         delta.add(SyncPaths.OPS, operators.export().toByteArray())
       }
-      if (SyncPaths.LEVEL_DAT in covered) {
-        val file = levelDatOf(checkNotNull(devWorld))
-        if (file != null) delta.add(SyncPaths.LEVEL_DAT, file)
-        else delta.seen += SyncPaths.LEVEL_DAT
+      if (levelDat != null && SyncPaths.LEVEL_DAT in covered) {
+        delta.add(SyncPaths.LEVEL_DAT, levelDat)
       }
       val deleted = request.manifest.keys.filter { SyncPaths.rootOf(it) in covered } - delta.seen
       deleted.forEach(delta.bundle::deleted)
@@ -321,10 +325,11 @@ class WorldSyncHandler(
     }
   }
 
-  /** Saves the one world that the session is played in, and says where everything is. */
-  private fun saveDevWorld(request: HostPullDeltaRequest): Map<String, File> {
-    // Found out first, as the plugin may unload its world when it is disabled.
-    val directory = server.getWorld(request.worldName)?.worldFolder
+  /**
+   * Saves the one world that the session is played in, which is in [directory] if it is loaded, and
+   * says where everything is.
+   */
+  private fun saveDevWorld(request: HostPullDeltaRequest, directory: File?): Map<String, File> {
     stopPlugins(request.pluginName)
     server.savePlayers()
     val visited = others.visited()
@@ -453,21 +458,22 @@ class WorldSyncHandler(
     changed++
   }
 
-  /** Null when it cannot be made. The dev world is worth saving without it. */
-  private fun levelDatOf(world: World): ByteArray? =
+  /** Null when there is none to make it from. The dev world is worth saving without it. */
+  private fun levelDatOf(world: World): ByteArray? {
+    val own = readLevelDat(File(layout.level, WorldLayout.LEVEL_DAT)) ?: return null
+    val file = own.forLevelOf(world, kept = readLevelDat(keptLevelDat))
+    return ByteArrayOutputStream().also(file::writeTo).toByteArray()
+  }
+
+  private fun readLevelDat(file: File): LevelDat? =
       try {
-        val own = LevelDat.read(File(layout.level, WorldLayout.LEVEL_DAT))
-        own?.of(world, LevelDat.read(levelDat))?.let { file ->
-          ByteArrayOutputStream().also(file::writeTo).toByteArray()
-        }
+        LevelDat.read(file)
       } catch (e: IOException) {
-        logger.log(Level.WARNING, "Could not write the level.dat of '${world.name}'", e)
+        logger.log(Level.WARNING, "Could not read $file", e)
         null
       }
 
   private companion object {
-    val PLAYER_FILES = setOf("data", "stats", "advancements")
-
     /** Says which process has the world open, and nothing about the world. */
     val IGNORED = setOf("session.lock")
 

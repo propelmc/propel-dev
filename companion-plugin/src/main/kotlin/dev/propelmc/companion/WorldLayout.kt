@@ -1,5 +1,6 @@
 package dev.propelmc.companion
 
+import dev.propelmc.companion.sync.SyncPaths
 import java.io.File
 import org.bukkit.Server
 import org.bukkit.WorldCreator
@@ -16,6 +17,8 @@ import org.bukkit.WorldCreator
  *
  * `<level>` is the default world's directory. Which layout it is, the directory of the loaded
  * default world says ([defaultWorld]), so no version number is compared.
+ *
+ * The CLI has the same two tables of how Minecraft itself has a level (its `StoreLayout`).
  *
  * A Paper of the new layout still takes a world of the old one: it finds `dev/` in the server's
  * directory when the world is created, and moves it to its new place.
@@ -59,19 +62,27 @@ class WorldLayout(
   fun hasWorld(name: String): Boolean =
       File(legacy(name), LEVEL_DAT).isFile || modern(name)?.list()?.isNotEmpty() ?: false
 
-  /** Whether the world [name] on disk says itself where its spawn is and how difficult it is. */
-  fun hasSettings(name: String): Boolean =
-      File(legacy(name), LEVEL_DAT).isFile || modern(name)?.resolve(SETTINGS)?.isFile ?: false
+  /**
+   * Where Paper has the spawn, the difficulty and the like of the world [name]. Null for one with a
+   * `level.dat` of its own, which has them in there.
+   */
+  fun settingsOf(name: String): File? =
+      modern(name)?.resolve("$PAPERS/level_overrides.dat")?.takeUnless {
+        File(legacy(name), LEVEL_DAT).isFile
+      }
+
+  /** Every place that the UUID of the world [name] can be in from Minecraft 26 on. */
+  fun uuidsOf(name: String): List<File> = candidates(name).map { File(it, "$PAPERS/metadata.dat") }
 
   private fun legacy(name: String) = File(serverRoot, name)
 
   private fun modern(name: String): File? = dimensions?.let { File(it, keyOf(name)) }
 
   companion object {
-    const val LEVEL_DAT = "level.dat"
-    private const val SETTINGS = "data/paper/level_overrides.dat"
+    const val LEVEL_DAT = SyncPaths.LEVEL_DAT
+    private const val PAPERS = "data/paper"
     private const val OVERWORLD = "dimensions/minecraft/overworld"
-    private val PLAYER_FILES = listOf("data", "stats", "advancements")
+    val PLAYER_FILES = listOf("data", "stats", "advancements")
 
     /** The layout of [server], which has to have loaded its default world. */
     fun of(server: Server, serverRoot: File) =

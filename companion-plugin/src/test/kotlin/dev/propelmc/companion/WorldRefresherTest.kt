@@ -397,39 +397,32 @@ class WorldRefresherTest {
 
   // ── The settings of a level from elsewhere ──────────────────────────
 
-  private fun keepLevelDat(write: (File) -> Unit) {
-    val file = LevelDat.keptIn(container)
-    file.parentFile.mkdirs()
-    write(file)
-  }
-
-  private fun isPeaceful(name: String, hasSettings: Boolean, write: (File) -> Unit): Boolean {
-    MockBukkit.unmock()
-    server = MockBukkit.mock(WorldsServerMock(container, modern = true))
-    server.addDefaultWorld()
-    plugin = MockBukkit.createMockPlugin("PropelDev")
-    val world = File(container, "${WorldsServerMock.VOID}/dimensions/minecraft/$name")
-    File(world, "region").mkdirs()
-    if (hasSettings) {
-      File(world, "data/paper/level_overrides.dat").apply { parentFile.mkdirs() }.writeText("x")
-    }
-    keepLevelDat(write)
-    val outcome = WorldRefresher(plugin, container).refresh(name)
-    assertInstanceOf(WorldRefresher.Outcome.Ok::class.java, outcome)
-    return server.getWorld(name)!!.difficulty == Difficulty.PEACEFUL
+  /** What Paper finds about the world [name], once it is loaded with [levelDat] beside it. */
+  private fun settingsWith(name: String, levelDat: (File) -> Unit): File {
+    val refresher = modernServer()
+    if (!File(container, name).exists()) File(dimension(name), "region").mkdirs()
+    levelDat(LevelDat.keptIn(container).apply { parentFile.mkdirs() })
+    assertInstanceOf(WorldRefresher.Outcome.Ok::class.java, refresher.refresh(name))
+    return File(dimension(name), "data/paper/level_overrides.dat")
   }
 
   @Test
-  fun `a world that Paper has never had takes its settings from its level_dat`() {
-    val peaceful = { file: File ->
-      val settings = mapOf("difficulty" to "peaceful")
-      file.outputStream().use { out ->
-        Nbt.write(mapOf("Data" to mapOf("difficulty_settings" to settings)), out)
-      }
+  fun `a world that Paper has never had takes its settings from its level dat`() {
+    val level = { file: File ->
+      file.outputStream().use { Nbt.write(mapOf("Data" to mapOf("Time" to 42L)), it) }
     }
-    assertTrue(isPeaceful("vanilla", hasSettings = false, peaceful))
-    assertFalse(isPeaceful("papers", hasSettings = true, peaceful), "its own are newer")
-    assertFalse(isPeaceful("damaged", hasSettings = false) { it.writeText("no such file") })
+
+    val taken = Nbt.read(settingsWith("vanilla", level))["data"] as Map<*, *>
+    assertEquals(42L, taken["game_time"])
+
+    val its = File(dimension("papers"), "data/paper/level_overrides.dat")
+    its.apply { parentFile.mkdirs() }.writeText("its own")
+    assertEquals("its own", settingsWith("papers", level).readText())
+
+    assertFalse(settingsWith("damaged") { it.writeText("damaged") }.exists())
+    File(container, "older").mkdirs()
+    File(container, "older/level.dat").writeText("up to 1.21")
+    assertFalse(settingsWith("older", level).exists(), "the server converts it")
   }
 
   // ── Deletion retry chain ────────────────────────────────────────────

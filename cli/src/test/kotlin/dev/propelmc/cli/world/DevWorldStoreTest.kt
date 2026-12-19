@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeFalse
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
@@ -229,7 +230,7 @@ class DevWorldStoreTest {
 
   private val legacyTree =
       mapOf(
-          "dev-world/@nether/level.dat" to "Bukkit's",
+          "dev-world/@bukkit/dev/nether/level.dat" to "Bukkit's",
           "dev-world/dev/DIM-1/region/r.0.0.mca" to "a portal",
           "dev-world/dev/DIM1/region/r.0.0.mca" to "a city",
           "dev-world/dev/advancements/a.json" to "{}",
@@ -252,6 +253,10 @@ class DevWorldStoreTest {
     }
   }
 
+  private fun writeTree(tree: Map<String, String>) = tree.forEach { (path, text) ->
+    write(path, text)
+  }
+
   private fun deleteAll() {
     state.resolve("dev-world").toFile().deleteRecursively()
   }
@@ -261,9 +266,10 @@ class DevWorldStoreTest {
     val rest =
         mapOf(
             "dev-world/dev/data/minecraft/scoreboard.dat" to "points",
+            "dev-world/dev/players/backup/a.dat" to "from last week",
             "dev-world/dev/dimensions/arena/main/region/r.0.0.mca" to "another world",
         )
-    for ((path, text) in modernTree + rest) write(path, text)
+    writeTree(modernTree + rest)
 
     assertEquals(modern, content())
     apply(mapOf("world/region/r.0.0.mca" to "a hut"), deleted = listOf("nether/region/r.0.0.mca"))
@@ -274,7 +280,7 @@ class DevWorldStoreTest {
 
   @Test
   fun `a world that moves on to 26 becomes a level of 26`() {
-    for ((path, text) in legacyTree) write(path, text)
+    writeTree(legacyTree)
 
     // Paper has converted it. The player has not been there since, and their file is as it was.
     apply(modern - "players/data/a.dat", deleted = legacy.keys.filter { !it.startsWith("players") })
@@ -289,27 +295,40 @@ class DevWorldStoreTest {
     )
   }
 
-  private fun theOlderOne(legacy: Boolean) {
-    if (legacy) write("dev-world/dev/level.dat", "level")
-    write("dev-world/dev/region/r.0.0.mca", "a house")
-    val nether = if (legacy) "@nether/DIM-1" else "@nether"
-    write("dev-world/$nether/region/r.0.0.mca", "a portal")
-    if (legacy) write("dev-world/@nether/level.dat", "Bukkit's")
-    write("dev-world/${if (legacy) "@the_end/DIM1" else "@the_end"}/region/r.0.0.mca", "a city")
-    write("dev-world/@players/data/a.dat", "here")
-    if (legacy) write("dev-world/@players/stats/a.json", "{}")
-    if (legacy) write("dev-world/@players/advancements/a.json", "{}")
-  }
+  /** The same worlds as an older Propel Dev has kept them. */
+  private val splitModernTree =
+      mapOf(
+          "dev-world/@nether/region/r.0.0.mca" to "a portal",
+          "dev-world/@players/data/a.dat" to "here",
+          "dev-world/@the_end/region/r.0.0.mca" to "a city",
+          "dev-world/dev/region/r.0.0.mca" to "a house",
+      )
+
+  private val splitLegacyTree =
+      mapOf(
+          "dev-world/@nether/DIM-1/region/r.0.0.mca" to "a portal",
+          "dev-world/@nether/level.dat" to "Bukkit's",
+          "dev-world/@players/advancements/a.json" to "{}",
+          "dev-world/@players/data/a.dat" to "here",
+          "dev-world/@players/stats/a.json" to "{}",
+          "dev-world/@the_end/DIM1/region/r.0.0.mca" to "a city",
+          "dev-world/dev/level.dat" to "level",
+          "dev-world/dev/region/r.0.0.mca" to "a house",
+      )
 
   @Test
   fun `one that an older Propel Dev has kept becomes a level, and nothing of it is lost`() {
-    for ((isLegacy, files, kept) in
+    for ((split, files, kept) in
         listOf(
-            Triple(false, modern - "level.dat", modernTree - "dev-world/dev/level.dat"),
-            Triple(true, legacy, legacyTree),
+            Triple(
+                splitModernTree,
+                modern - "level.dat",
+                modernTree - "dev-world/dev/level.dat",
+            ),
+            Triple(splitLegacyTree, legacy, legacyTree),
         )) {
       deleteAll()
-      theOlderOne(isLegacy)
+      writeTree(split)
       assertEquals(files, content(), "it can be read as it is")
 
       store().complete("dev")
@@ -334,7 +353,7 @@ class DevWorldStoreTest {
 
   @Test
   fun `a conversion that was cut off is finished by whoever comes next`() {
-    theOlderOne(legacy = false)
+    writeTree(splitModernTree)
     // The nether has moved, and the overworld only in part. The level.dat is still to come.
     val dimensions = state.resolve("dev-world/dev/dimensions/minecraft")
     Files.createDirectories(dimensions)
@@ -347,6 +366,134 @@ class DevWorldStoreTest {
 
     val moved = "dev-world/dev/dimensions/minecraft/overworld/data/raids.dat" to "moved"
     assertEquals(modernTree + moved, tree())
+  }
+
+  @Test
+  fun `what is not the server's stays where it is`() {
+    for (split in listOf(splitModernTree, splitLegacyTree)) {
+      deleteAll()
+      writeTree(split)
+      write("dev-world/@players/.DS_Store", "a desktop's")
+
+      store().complete("dev")
+
+      assertEquals("here", content()["players/data/a.dat"])
+      assertEquals(
+          listOf("dev-world/@players/.DS_Store"),
+          tree().keys.filter { it.startsWith("dev-world/@players") },
+      )
+    }
+  }
+
+  @Test
+  fun `the players of the level that the world came from stay with it`() {
+    writeTree(splitLegacyTree)
+    write("dev-world/dev/playerdata/a.dat", "in the seed")
+    write("dev-world/dev/playerdata/friend.dat", "in the seed")
+
+    store().complete("dev")
+
+    assertEquals("here", content()["players/data/a.dat"])
+    assertEquals("in the seed", content()["players/data/friend.dat"])
+  }
+
+  @Test
+  fun `a new world gets nothing of the one before it`() {
+    writeTree(splitLegacyTree)
+
+    store().complete("arena")
+    assertEquals(legacyTree, tree(), "it goes with the world that it is from")
+
+    val arena = scope.copy(world = "arena")
+    store().apply(arena, bundle(legacy.mapValues { "arena's" }).inputStream())
+    assertEquals(legacy, content())
+    assertEquals(legacy.mapValues { "arena's" }, content(arena))
+  }
+
+  @Test
+  fun `what Bukkit had of a world goes with it`() {
+    writeTree(legacyTree)
+    state.resolve("dev-world/dev").toFile().deleteRecursively()
+
+    store().complete("dev")
+
+    assertEquals(emptyMap<String, String>(), tree())
+  }
+
+  @Test
+  fun `a world that arrives without its level dat is still one of 26`() {
+    writeTree(legacyTree)
+    val left = legacy.keys.filter { !it.startsWith("players") }
+
+    // The server could not make one, which it only says in its log.
+    apply(modern - "level.dat", deleted = left)
+
+    val modernFiles = modern - "level.dat"
+    assertEquals(modernFiles, content().filterKeys { it in modernFiles })
+    deleteAll()
+    apply(modernFiles)
+    assertEquals(modernTree - "dev-world/dev/level.dat", tree())
+  }
+
+  @Test
+  fun `a level of Minecraft's own shares its seed and game rules with its dimensions`() {
+    val shared = "dev-world/dev/data/minecraft"
+    val dimensions = "dev-world/dev/dimensions/minecraft"
+    val names = listOf("world_gen_settings", "game_rules", "weather", "scheduled_events")
+    writeTree(
+        names.associate { "$shared/$it.dat" to "the level's" } +
+            mapOf(
+                "dev-world/dev/level.dat" to "level",
+                "$dimensions/overworld/region/r.0.0.mca" to "a house",
+                "$dimensions/overworld/data/minecraft/weather.dat" to "its own",
+                "$dimensions/the_nether/data/minecraft/raids.dat" to "none",
+            )
+    )
+
+    store().complete("dev")
+
+    val data = tree().filterKeys { it.startsWith(dimensions) && it.endsWith(".dat") }
+    assertEquals(
+        mapOf(
+            "overworld/data/minecraft/game_rules.dat" to "the level's",
+            "overworld/data/minecraft/scheduled_events.dat" to "the level's",
+            "overworld/data/minecraft/weather.dat" to "its own",
+            "overworld/data/minecraft/world_gen_settings.dat" to "the level's",
+            "the_nether/data/minecraft/game_rules.dat" to "the level's",
+            "the_nether/data/minecraft/raids.dat" to "none",
+            "the_nether/data/minecraft/weather.dat" to "the level's",
+            "the_nether/data/minecraft/world_gen_settings.dat" to "the level's",
+        ),
+        data.mapKeys { it.key.removePrefix("$dimensions/") },
+    )
+  }
+
+  @Test
+  fun `a linked world stays linked, also one on another disk`() {
+    val memory = Path.of("/dev/shm")
+    val isOther =
+        Files.isWritable(memory) && Files.getFileStore(memory) != Files.getFileStore(state)
+    assumeTrue(isOther, "there is no other disk here")
+    val disk = Files.createTempDirectory(memory, "propel-dev-test")
+    try {
+      Files.createDirectories(state.resolve("dev-world"))
+      Files.createSymbolicLink(state.resolve("dev-world/dev"), disk)
+      writeTree(splitLegacyTree)
+      // Left by a move that was cut off while the source went, which is whole in its new place.
+      write("dev-world/@nether/DIM-1@moving/region/r.0.0.mca", "a portal")
+
+      store().complete("dev")
+      assertEquals(legacy, content())
+      assertFalse(Files.exists(state.resolve("dev-world/@nether")))
+
+      val left = legacy.keys.filter { !it.startsWith("players") }
+      apply(modern - "players/data/a.dat", deleted = left)
+      assertEquals(modern, content().filterKeys { it in modern })
+      assertTrue(Files.isSymbolicLink(state.resolve("dev-world/dev")))
+      assertEquals("here", Files.readString(disk.resolve("players/data/a.dat")))
+    } finally {
+      disk.toFile().deleteRecursively()
+    }
   }
 
   @Test
@@ -500,9 +647,7 @@ class DevWorldStoreTest {
   @Test
   fun `a delta that was complete is finished by whoever comes next`() {
     aState()
-    write("dev-world/dev/data/raids.dat", "x")
     // One of two files has already been moved, and the deletion done, when the process died.
-    Files.delete(state.resolve("dev-world/dev/data/raids.dat"))
     write("dev-world/dev/region/r.0.0.mca", "moved")
     write("dev-world/@incoming/files/players/data/a.dat", "there")
     write("dev-world/@incoming/COMMIT", marker(listOf("world/data/raids.dat")))
