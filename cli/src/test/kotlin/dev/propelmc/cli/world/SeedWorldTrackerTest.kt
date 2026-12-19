@@ -113,6 +113,32 @@ class SeedWorldTrackerTest {
   }
 
   @Test
+  fun `a dev world that somebody has emptied starts from the seed again`() {
+    prepare()
+    Files.delete(state.resolve("dev-world/dev/level.dat"))
+    Files.delete(state.resolve("dev-world/dev/region/r.0.0.mca"))
+    write(".propel/dev-world/dev/.DS_Store", "x")
+
+    assertEquals(State.SEEDED, prepare())
+
+    assertEquals("blocks", read(".propel/dev-world/dev/region/r.0.0.mca"))
+    assertFalse(Files.exists(state.resolve("dev-world/dev/.DS_Store")))
+  }
+
+  @Test
+  fun `a link to an empty directory is not replaced by the seed`() {
+    assumeFalse(System.getProperty("os.name").startsWith("Windows"))
+    val elsewhere = Files.createDirectories(temp.resolve("elsewhere"))
+    Files.createDirectories(state.resolve("dev-world"))
+    Files.createSymbolicLink(state.resolve("dev-world/dev"), elsewhere)
+
+    val e = assertThrows(WorldException::class.java) { prepare() }
+
+    assertTrue("link to an empty directory" in e.message!!, e.message)
+    assertEquals(State.NEW, prepare(unseeded), "what a server generates can go there")
+  }
+
+  @Test
   fun `each dev world has a seed of its own`() {
     prepare()
     write("fixtures/other/level.dat", "other")

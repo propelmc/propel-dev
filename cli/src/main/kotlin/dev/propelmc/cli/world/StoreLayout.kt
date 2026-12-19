@@ -72,7 +72,7 @@ internal enum class StoreLayout {
 
   /** Whether a [world] in this layout has its overworld, and not only what goes with it. */
   fun hasOverworld(world: Path): Boolean =
-      hasEntries(if (this == MODERN) world.resolve(OVERWORLD) else world)
+      hasFiles(if (this == MODERN) world.resolve(OVERWORLD) else world)
 
   companion object {
     private const val DIMENSIONS = "dimensions"
@@ -89,8 +89,12 @@ internal enum class StoreLayout {
     /** What a level of [MODERN] has in its own directory. No world has that of its own. */
     private val LEVELS_OWN = setOf(DIMENSIONS, PLAYERS)
 
-    /** What no level from before has. */
-    private val MODERNS_OWN = listOf(OVERWORLD, THE_NETHER, THE_END, PLAYERS)
+    /** What no level from before has. Very old ones have a `players/` too, with other files. */
+    private val MODERNS_OWN =
+        listOf(OVERWORLD, THE_NETHER, THE_END) + PLAYER_FILES.map { "$PLAYERS/$it" }
+
+    /** The chunks of a world that has them in its own directory, as a level of [MODERN] has not. */
+    private const val REGION = "region"
 
     private const val UNFINISHED = "@moving"
 
@@ -111,10 +115,11 @@ internal enum class StoreLayout {
     fun of(store: Path, world: Path): StoreLayout =
         when {
           // Also without its overworld, which somebody may have deleted to have a new one.
-          MODERNS_OWN.any { Files.isDirectory(world.resolve(it)) } -> MODERN
-          beside(store).values.any(::hasEntries) -> SPLIT
+          !hasFiles(world.resolve(REGION)) && MODERNS_OWN.any { hasFiles(world.resolve(it)) } ->
+              MODERN
+          beside(store).values.any(::hasFiles) -> SPLIT
           hasLevelDat(world) -> LEGACY
-          hasEntries(world) -> SPLIT
+          hasFiles(world) -> SPLIT
           else -> MODERN
         }
 
@@ -140,13 +145,21 @@ internal enum class StoreLayout {
 
     /** Whether [directory] is a world, and not something else that somebody has put there. */
     fun isWorld(directory: Path): Boolean =
-        hasLevelDat(directory) ||
-            (MODERNS_OWN + "region").any { Files.isDirectory(directory.resolve(it)) }
+        hasLevelDat(directory) || (MODERNS_OWN + REGION).any { hasFiles(directory.resolve(it)) }
 
     private fun hasLevelDat(world: Path) = Files.isRegularFile(world.resolve(SyncPaths.LEVEL_DAT))
 
-    private fun hasEntries(directory: Path): Boolean =
-        Files.isDirectory(directory) && Files.list(directory).use { it.findAny().isPresent }
+    /** Whether [directory] or one below it has a file that belongs to a world. */
+    fun hasFiles(directory: Path): Boolean {
+      if (!Files.isDirectory(directory)) return false
+      // A world may be a link, which only its real path leads through.
+      return Files.walk(directory.toRealPath()).use { paths ->
+        paths.anyMatch {
+          !Files.isDirectory(it, NOFOLLOW_LINKS) &&
+              it.fileName.toString() !in SeedWorldTracker.IGNORED
+        }
+      }
+    }
 
     /** Deletes what an older Propel Dev has kept for no world in particular. */
     @OptIn(ExperimentalPathApi::class)
@@ -216,7 +229,8 @@ internal enum class StoreLayout {
     /**
      * Gives the dimensions of a [world] that is [MODERN] what Minecraft has for the whole level.
      * Paper has it for each of them, and only looks there when the world is not its first one. So a
-     * world from Minecraft itself would go on with another seed and other game rules.
+     * world from Minecraft itself would go on with another seed and other game rules. An overworld
+     * that is missing gets them too, and is then generated from the level's seed, not the recipe's.
      */
     fun shareLevelData(world: Path) {
       for ((dimension, names) in
@@ -225,7 +239,8 @@ internal enum class StoreLayout {
               THE_NETHER to LEVEL_DATA,
               THE_END to LEVEL_DATA,
           )) {
-        if (!Files.isDirectory(world.resolve(dimension))) continue
+        val isGenerated = dimension == OVERWORLD && Files.isRegularFile(world.resolve(LEVEL_SEED))
+        if (!isGenerated && !Files.isDirectory(world.resolve(dimension))) continue
         for (name in names) {
           val shared = world.resolve("data/minecraft/$name.dat")
           val its = world.resolve("$dimension/data/minecraft/$name.dat")
@@ -239,6 +254,7 @@ internal enum class StoreLayout {
     /** As Paper copies them when it starts with such a level (`VanillaWorldMigration`). */
     private val LEVEL_DATA = listOf("world_gen_settings", "game_rules", "weather", "world_clocks")
     private val OVERWORLD_DATA = listOf("scheduled_events", "wandering_trader")
+    private const val LEVEL_SEED = "data/minecraft/world_gen_settings.dat"
 
     /** Deletes [directory] if it is empty, and then those above it, but never [upTo]. */
     fun deleteEmpty(directory: Path, upTo: Path) {

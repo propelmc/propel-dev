@@ -148,10 +148,9 @@ class WorldSyncHandler(
     if (SyncPaths.OPS in roots) {
       operators.replaceWith(File(unpacked.directory, SyncPaths.OPS).readText())
     }
-    if (world != null) {
-      layout.candidates(request.worldName).forEach(::delete)
-      dimensions.forEach { completeDimension(unpacked.directory, it) }
-      move(File(unpacked.directory, SyncPaths.WORLD), world)
+    if (world != null) placeWorld(request.worldName, unpacked.directory, world, dimensions)
+    // Also without the world: the nether and the end go by it, and so does the next pull.
+    if (SyncPaths.LEVEL_DAT in roots) {
       move(File(unpacked.directory, SyncPaths.LEVEL_DAT), keptLevelDat)
     }
     dimensions.forEach { placeDimension(it, File(unpacked.directory, it)) }
@@ -163,6 +162,14 @@ class WorldSyncHandler(
       move(File(unpacked.directory, SyncPaths.BUILD), File(state, SyncPaths.BUILD))
     }
     shared += roots
+  }
+
+  private fun placeWorld(name: String, files: File, place: File, dimensions: List<String>) {
+    layout.candidates(name).forEach(::delete)
+    // It was another world's.
+    delete(keptLevelDat)
+    dimensions.forEach { completeDimension(files, it) }
+    move(File(files, SyncPaths.WORLD), place)
   }
 
   private fun placeForWorld(name: String, unpacked: Unpacked): File {

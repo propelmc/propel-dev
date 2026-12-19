@@ -473,24 +473,28 @@ internal class WorldSyncHandlerTest : WorldSyncTestBase() {
 
   @Test
   fun `the nether of a level that Paper has never had is as difficult as the level`() {
-    start(modern = true)
-    server.addOtherDimensions()
     val settings = mapOf("difficulty" to "hard")
     val level = ByteArrayOutputStream()
     Nbt.write(mapOf("Data" to mapOf("difficulty_settings" to settings)), level)
 
-    pushBundle(
-        bundle {
-          file("world/region/r.0.0.mca", "a house".byteInputStream())
-          file("level.dat", level.toByteArray().inputStream())
-          file("nether/region/r.0.0.mca", "a portal".byteInputStream())
-        }
-    )
+    // The overworld may be missing, when somebody has deleted it to have a new one.
+    for (hasOverworld in listOf(true, false)) {
+      start(modern = true)
+      server.addOtherDimensions()
+      pushBundle(
+          bundle {
+            if (hasOverworld) file("world/region/r.0.0.mca", "a house".byteInputStream())
+            file("level.dat", level.toByteArray().inputStream())
+            file("nether/region/r.0.0.mca", "a portal".byteInputStream())
+          }
+      )
 
-    val its = File(server.getWorld(nether)!!.worldFolder, "data/paper/level_overrides.dat")
-    val data = Nbt.read(its)["data"] as Map<*, *>
-    assertEquals("hard", (data["difficulty_settings"] as Map<*, *>)["difficulty"])
-    assertEquals(0.toByte(), data["initialized"], "the spawn is in the overworld")
+      assertTrue(file(".propel-dev/level.dat").exists(), "the next pull goes by it")
+      val its = File(server.getWorld(nether)!!.worldFolder, "data/paper/level_overrides.dat")
+      val data = Nbt.read(its)["data"] as Map<*, *>
+      assertEquals("hard", (data["difficulty_settings"] as Map<*, *>)["difficulty"])
+      assertEquals(0.toByte(), data["initialized"], "the spawn is in the overworld")
+    }
   }
 
   private val nether = "${WorldsServerMock.VOID}_nether"

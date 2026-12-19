@@ -15,6 +15,7 @@ import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import java.nio.file.attribute.FileTime
 import java.util.TreeMap
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.deleteRecursively
@@ -70,7 +71,8 @@ internal class DevWorldStore(
 
   fun worldDir(world: String): Path = root.resolve(world)
 
-  fun hasWorld(world: String): Boolean = Files.isDirectory(worldDir(world))
+  /** Whether there is anything of [world]. A directory that somebody has emptied is none. */
+  fun hasWorld(world: String): Boolean = StoreLayout.hasFiles(worldDir(world))
 
   /** Whether the overworld of [world] is there. Without it the server is to generate one. */
   fun hasOverworld(world: String): Boolean = layoutOf(world).hasOverworld(worldDir(world))
@@ -103,17 +105,32 @@ internal class DevWorldStore(
       children
           .filter { !it.fileName.toString().startsWith("@") && StoreLayout.isWorld(it) }
           .toList()
-          .maxByOrNull { Files.getLastModifiedTime(it) }
+          .maxByOrNull(::lastSaved)
           ?.fileName
           ?.toString()
     }
   }
 
+  /** When a file in [world] was last written. That of the directory says little about those. */
+  private fun lastSaved(world: Path): FileTime =
+      Files.walk(world.toRealPath()).use { paths ->
+        paths.filter(Files::isRegularFile).map { Files.getLastModifiedTime(it) }.toList().max()
+      }
+
   /** Puts the world in [directory] here as [world], which is not there yet. */
+  @OptIn(ExperimentalPathApi::class)
   fun start(world: String, directory: Path) {
+    val target = worldDir(world)
+    if (Files.isSymbolicLink(target)) {
+      throw WorldException(
+          "$target is a link to an empty directory; copy the world there yourself, or delete the link"
+      )
+    }
     // Players and a nether that are left are from a world that somebody has deleted.
     StoreLayout.deleteBeside(root)
-    Files.move(directory, worldDir(world), ATOMIC_MOVE)
+    // Empty, or with what a desktop leaves in it.
+    target.deleteRecursively()
+    Files.move(directory, target, ATOMIC_MOVE)
     complete(world)
   }
 
