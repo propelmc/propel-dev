@@ -15,7 +15,6 @@ import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
-import java.nio.file.attribute.FileTime
 import java.util.TreeMap
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.deleteRecursively
@@ -105,17 +104,11 @@ internal class DevWorldStore(
       children
           .filter { !it.fileName.toString().startsWith("@") && StoreLayout.isWorld(it) }
           .toList()
-          .maxByOrNull(::lastSaved)
+          .maxByOrNull(StoreLayout::lastSaved)
           ?.fileName
           ?.toString()
     }
   }
-
-  /** When a file in [world] was last written. That of the directory says little about those. */
-  private fun lastSaved(world: Path): FileTime =
-      Files.walk(world.toRealPath()).use { paths ->
-        paths.filter(Files::isRegularFile).map { Files.getLastModifiedTime(it) }.toList().max()
-      }
 
   /** Puts the world in [directory] here as [world], which is not there yet. */
   @OptIn(ExperimentalPathApi::class)

@@ -1,11 +1,13 @@
 package dev.propelmc.cli.world
 
+import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.time.Instant
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
@@ -384,6 +386,18 @@ class StoreLayoutTest : DevWorldStoreTestBase() {
 
     assertEquals("here", content()["players/data/a.dat"])
     assertFalse("players/data/a.dat" in content(scope.copy(world = "zoo")))
+  }
+
+  @Test
+  fun `a directory that nobody may read is a problem that the session can tell`() {
+    val locked = Files.createDirectories(state.resolve("dev-world/dev/lost+found"))
+    val isLocked = locked.toFile().setReadable(false) && !Files.isReadable(locked)
+    assumeTrue(isLocked, "this user may read everything")
+
+    val e = assertThrows(AccessDeniedException::class.java) { store().hasWorld("dev") }
+
+    assertEquals(locked.toRealPath().toString(), e.file)
+    locked.toFile().setReadable(true)
   }
 
   @Test

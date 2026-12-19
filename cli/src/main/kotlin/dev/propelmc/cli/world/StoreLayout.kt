@@ -2,6 +2,7 @@ package dev.propelmc.cli.world
 
 import dev.propelmc.cli.sync.SyncPaths
 import dev.propelmc.cli.util.replaceFile
+import java.io.UncheckedIOException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.DirectoryNotEmptyException
 import java.nio.file.Files
@@ -9,6 +10,8 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import java.nio.file.attribute.FileTime
+import java.util.stream.Stream
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.copyToRecursively
 import kotlin.io.path.deleteRecursively
@@ -150,16 +153,28 @@ internal enum class StoreLayout {
     private fun hasLevelDat(world: Path) = Files.isRegularFile(world.resolve(SyncPaths.LEVEL_DAT))
 
     /** Whether [directory] or one below it has a file that belongs to a world. */
-    fun hasFiles(directory: Path): Boolean {
-      if (!Files.isDirectory(directory)) return false
-      // A world may be a link, which only its real path leads through.
-      return Files.walk(directory.toRealPath()).use { paths ->
-        paths.anyMatch {
-          !Files.isDirectory(it, NOFOLLOW_LINKS) &&
-              it.fileName.toString() !in SeedWorldTracker.IGNORED
+    fun hasFiles(directory: Path): Boolean =
+        Files.isDirectory(directory) &&
+            walk(directory) { paths ->
+              paths.anyMatch {
+                !Files.isDirectory(it, NOFOLLOW_LINKS) &&
+                    it.fileName.toString() !in SeedWorldTracker.IGNORED
+              }
+            }
+
+    /** When a file in [world] was last written. That of the directory says little about those. */
+    fun lastSaved(world: Path): FileTime =
+        walk(world) { paths ->
+          paths.filter(Files::isRegularFile).map { Files.getLastModifiedTime(it) }.toList().max()
         }
-      }
-    }
+
+    /** Has [look] see all that is in [directory], which may be a link. */
+    private fun <T> walk(directory: Path, look: (Stream<Path>) -> T): T =
+        try {
+          Files.walk(directory.toRealPath()).use(look)
+        } catch (e: UncheckedIOException) {
+          throw e.cause ?: e // Such as a directory that the user may not read.
+        }
 
     /** Deletes what an older Propel Dev has kept for no world in particular. */
     @OptIn(ExperimentalPathApi::class)
