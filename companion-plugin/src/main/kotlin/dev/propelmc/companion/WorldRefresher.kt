@@ -5,6 +5,7 @@ import java.io.DataInputStream
 import java.io.File
 import java.io.IOException
 import java.util.UUID
+import org.bukkit.Location
 import org.bukkit.World
 import org.bukkit.WorldCreator
 import org.bukkit.WorldType
@@ -107,20 +108,16 @@ class WorldRefresher(
         }
 
     val previous = plugin.server.getWorld(worldName)
-    if (previous != null) {
-      // Unload refuses while players stand in the world; parking them at the default spawn is the
-      // mechanical minimum. Where players should actually end up is presentation-time policy that
-      // lives with the transfer machinery, not here.
-      val parkAt = defaultWorld?.spawnLocation
-      if (parkAt != null) {
-        for (player in previous.players) player.teleport(parkAt)
-      }
-      if (!unloadWorld(previous, false)) {
-        return failed("could not unload the previous incarnation of '$worldName'")
-      }
+    if (previous != null && !unload(previous, parkAt = defaultWorld?.spawnLocation)) {
+      return failed("could not unload the previous incarnation of '$worldName'")
     }
 
     val isNew = !layout.hasWorld(worldName)
+    if (!isNew) {
+      layout.settingsOf(worldName)?.let { settings ->
+        LevelDat.giveSettings(LevelDat.keptIn(worldContainer), settings, plugin.logger)
+      }
+    }
     resolveUidCollision(worldName)
     val world = createWorld(creator) ?: if (forgetUuid(worldName)) createWorld(creator) else null
     return if (world == null) failed("the server refused to load world '$worldName'")
@@ -130,6 +127,18 @@ class WorldRefresher(
       plugin.logger.info("Refreshed world '$worldName'")
       Outcome.Ok(worldName, System.currentTimeMillis() - start, reloaded = previous != null)
     }
+  }
+
+  /**
+   * Unload refuses while players stand in the world; parking them at the default spawn is the
+   * mechanical minimum. Where players should actually end up is presentation-time policy that lives
+   * with the transfer machinery, not here.
+   */
+  private fun unload(world: World, parkAt: Location?): Boolean {
+    if (parkAt != null) {
+      for (player in world.players) player.teleport(parkAt)
+    }
+    return unloadWorld(world, false)
   }
 
   /**
@@ -178,8 +187,7 @@ class WorldRefresher(
    * known once the server has refused the world. Without the file it gets a new one. Returns
    * whether there was one to remove.
    */
-  private fun forgetUuid(worldName: String): Boolean =
-      layout.candidates(worldName).any { File(it, "data/paper/metadata.dat").delete() }
+  private fun forgetUuid(worldName: String): Boolean = layout.uuidsOf(worldName).any(File::delete)
 
   /** The reason [worldName] can't be refreshed at all, or null when the request is well-formed. */
   private fun refreshGuardFailure(

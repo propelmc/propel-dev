@@ -113,6 +113,32 @@ class SeedWorldTrackerTest {
   }
 
   @Test
+  fun `a dev world that somebody has emptied starts from the seed again`() {
+    prepare()
+    Files.delete(state.resolve("dev-world/dev/level.dat"))
+    Files.delete(state.resolve("dev-world/dev/region/r.0.0.mca"))
+    write(".propel/dev-world/dev/.DS_Store", "x")
+
+    assertEquals(State.SEEDED, prepare())
+
+    assertEquals("blocks", read(".propel/dev-world/dev/region/r.0.0.mca"))
+    assertFalse(Files.exists(state.resolve("dev-world/dev/.DS_Store")))
+  }
+
+  @Test
+  fun `a link to an empty directory is not replaced by the seed`() {
+    assumeFalse(System.getProperty("os.name").startsWith("Windows"))
+    val elsewhere = Files.createDirectories(temp.resolve("elsewhere"))
+    Files.createDirectories(state.resolve("dev-world"))
+    Files.createSymbolicLink(state.resolve("dev-world/dev"), elsewhere)
+
+    val e = assertThrows(WorldException::class.java) { prepare() }
+
+    assertTrue("link to an empty directory" in e.message!!, e.message)
+    assertEquals(State.NEW, prepare(unseeded), "what a server generates can go there")
+  }
+
+  @Test
   fun `each dev world has a seed of its own`() {
     prepare()
     write("fixtures/other/level.dat", "other")
@@ -139,11 +165,34 @@ class SeedWorldTrackerTest {
   }
 
   @Test
+  fun `a seed is copied as it is, whatever a deleted world has left`() {
+    write("fixtures/world/playerdata/x.dat", "in the seed")
+    write(".propel/dev-world/@players/data/x.dat", "here")
+
+    assertEquals(State.SEEDED, prepare())
+
+    assertEquals("in the seed", read(".propel/dev-world/dev/playerdata/x.dat"))
+    assertFalse(Files.exists(state.resolve("dev-world/@players/data")))
+  }
+
+  @Test
   fun `a digest file nobody can read counts as none`() {
     prepare()
     Files.writeString(digests, "garbage\n")
 
     assertEquals(State.DRIFTED, prepare())
+  }
+
+  @Test
+  fun `one that an older Propel Dev has kept becomes a level of its own`() {
+    prepare()
+    write(".propel/dev-world/@players/data/x.dat", "here")
+    write(".propel/dev-world/@nether/DIM-1/region/r.0.0.mca", "a portal")
+
+    assertEquals(State.KEPT, prepare())
+
+    assertEquals("here", read(".propel/dev-world/dev/playerdata/x.dat"))
+    assertEquals("a portal", read(".propel/dev-world/dev/DIM-1/region/r.0.0.mca"))
   }
 
   // ── Reset ───────────────────────────────────────────────────────────

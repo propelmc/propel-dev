@@ -1,5 +1,6 @@
 package dev.propelmc.companion
 
+import dev.propelmc.companion.sync.SyncPaths
 import java.io.File
 import org.bukkit.Server
 import org.bukkit.WorldCreator
@@ -16,6 +17,8 @@ import org.bukkit.WorldCreator
  *
  * `<level>` is the default world's directory. Which layout it is, the directory of the loaded
  * default world says ([defaultWorld]), so no version number is compared.
+ *
+ * The CLI has the same two tables of how Minecraft itself has a level (its `StoreLayout`).
  *
  * A Paper of the new layout still takes a world of the old one: it finds `dev/` in the server's
  * directory when the world is created, and moves it to its new place.
@@ -59,14 +62,28 @@ class WorldLayout(
   fun hasWorld(name: String): Boolean =
       File(legacy(name), LEVEL_DAT).isFile || modern(name)?.list()?.isNotEmpty() ?: false
 
+  /**
+   * Where Paper has the spawn, the difficulty and the like of the world [name]. Null for one with a
+   * `level.dat` of its own, which has them in there.
+   */
+  fun settingsOf(name: String): File? =
+      modern(name)?.let(::settingsIn)?.takeUnless { File(legacy(name), LEVEL_DAT).isFile }
+
+  /** Every place that the UUID of the world [name] can be in from Minecraft 26 on. */
+  fun uuidsOf(name: String): List<File> = candidates(name).map { File(it, "$PAPERS/metadata.dat") }
+
   private fun legacy(name: String) = File(serverRoot, name)
 
   private fun modern(name: String): File? = dimensions?.let { File(it, keyOf(name)) }
 
   companion object {
-    const val LEVEL_DAT = "level.dat"
+    const val LEVEL_DAT = SyncPaths.LEVEL_DAT
+    private const val PAPERS = "data/paper"
     private const val OVERWORLD = "dimensions/minecraft/overworld"
-    private val PLAYER_FILES = listOf("data", "stats", "advancements")
+    val PLAYER_FILES = listOf("data", "stats", "advancements")
+
+    /** The same for the world in [directory], from Minecraft 26 on. */
+    fun settingsIn(directory: File) = File(directory, "$PAPERS/level_overrides.dat")
 
     /** The layout of [server], which has to have loaded its default world. */
     fun of(server: Server, serverRoot: File) =

@@ -1,5 +1,6 @@
 package dev.propelmc.companion
 
+import dev.propelmc.companion.sync.Nbt
 import dev.propelmc.companion.testing.WorldsServerMock
 import java.io.File
 import org.bukkit.Difficulty
@@ -392,6 +393,36 @@ class WorldRefresherTest {
 
     val failed = assertInstanceOf(WorldRefresher.Outcome.Failed::class.java, outcome)
     assertTrue(failed.message.contains("could not unload the warmup world"), failed.message)
+  }
+
+  // ── The settings of a level from elsewhere ──────────────────────────
+
+  /** What Paper finds about the world [name], once it is loaded with [levelDat] beside it. */
+  private fun settingsWith(name: String, levelDat: (File) -> Unit): File {
+    val refresher = modernServer()
+    if (!File(container, name).exists()) File(dimension(name), "region").mkdirs()
+    levelDat(LevelDat.keptIn(container).apply { parentFile.mkdirs() })
+    assertInstanceOf(WorldRefresher.Outcome.Ok::class.java, refresher.refresh(name))
+    return File(dimension(name), "data/paper/level_overrides.dat")
+  }
+
+  @Test
+  fun `a world that Paper has never had takes its settings from its level dat`() {
+    val level = { file: File ->
+      file.outputStream().use { Nbt.write(mapOf("Data" to mapOf("Time" to 42L)), it) }
+    }
+
+    val taken = Nbt.read(settingsWith("vanilla", level))["data"] as Map<*, *>
+    assertEquals(42L, taken["game_time"])
+
+    val its = File(dimension("papers"), "data/paper/level_overrides.dat")
+    its.apply { parentFile.mkdirs() }.writeText("its own")
+    assertEquals("its own", settingsWith("papers", level).readText())
+
+    assertFalse(settingsWith("damaged") { it.writeText("damaged") }.exists())
+    File(container, "older").mkdirs()
+    File(container, "older/level.dat").writeText("up to 1.21")
+    assertFalse(settingsWith("older", level).exists(), "the server converts it")
   }
 
   // ── Deletion retry chain ────────────────────────────────────────────

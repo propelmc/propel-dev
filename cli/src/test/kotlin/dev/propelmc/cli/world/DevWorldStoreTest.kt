@@ -1,61 +1,23 @@
 package dev.propelmc.cli.world
 
 import com.google.gson.Gson
-import dev.propelmc.cli.sync.BundleWriter
 import dev.propelmc.cli.sync.UnsafePathException
 import dev.propelmc.cli.sync.stampOf
-import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.file.Files
-import java.nio.file.Path
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.io.TempDir
 
-class DevWorldStoreTest {
-
-  @TempDir lateinit var state: Path
-  private val scope = SyncScope("dev", "Shop")
-  private val windows = System.getProperty("os.name").startsWith("Windows")
-
-  private fun store() = DevWorldStore(state)
-
-  private fun write(path: String, text: String) {
-    val file = state.resolve(path)
-    Files.createDirectories(file.parent)
-    Files.writeString(file, text)
-  }
-
-  /** Every file of the state directory, with its content. */
-  private fun tree(): Map<String, String> =
-      Files.walk(state).use { paths ->
-        paths
-            .filter(Files::isRegularFile)
-            .toList()
-            .associate { state.relativize(it).joinToString("/") to Files.readString(it) }
-            .toSortedMap()
-      }
-
-  private fun bundle(files: Map<String, String>, deleted: List<String> = emptyList()): ByteArray {
-    val out = ByteArrayOutputStream()
-    val writer = BundleWriter(out)
-    files.forEach { (path, text) -> writer.file(path, text.byteInputStream()) }
-    deleted.forEach(writer::deleted)
-    writer.finish()
-    return out.toByteArray()
-  }
-
-  private fun apply(files: Map<String, String>, deleted: List<String> = emptyList()) =
-      store().apply(scope, bundle(files, deleted).inputStream())
+class DevWorldStoreTest : DevWorldStoreTestBase() {
 
   private fun aState() {
     write("dev-world/dev/level.dat", "level")
     write("dev-world/dev/region/r.0.0.mca", "blocks")
-    write("dev-world/@players/data/a.dat", "here")
+    write("dev-world/dev/playerdata/a.dat", "here")
     write("dev-world/@plugins/Shop/config.yml", "a: 1")
     write("ops.json", "[]")
   }
@@ -83,23 +45,6 @@ class DevWorldStoreTest {
         files.keys.toList(),
     )
     assertEquals("blocks", Files.readString(files["world/region/r.0.0.mca"]))
-  }
-
-  @Test
-  fun `the nether and the end go with the world`() {
-    apply(mapOf("nether/region/r.0.0.mca" to "a portal", "the_end/region/r.0.0.mca" to "a city"))
-
-    assertEquals(
-        mapOf(
-            "dev-world/@nether/region/r.0.0.mca" to "a portal",
-            "dev-world/@the_end/region/r.0.0.mca" to "a city",
-        ),
-        tree(),
-    )
-    assertEquals(
-        setOf("nether/region/r.0.0.mca", "the_end/region/r.0.0.mca"),
-        store().files(scope).keys,
-    )
   }
 
   @Test
@@ -148,28 +93,28 @@ class DevWorldStoreTest {
     val applied =
         apply(
             mapOf(
-                "world/region/r.0.0.mca" to "built",
+                "world/level.dat" to "new level",
                 "world/region/r.1.0.mca" to "new",
                 "players/stats/a.json" to "{}",
                 "plugins/Shop/data/shop.db" to "rows",
                 "ops.json" to "[1]",
             ),
-            deleted = listOf("world/level.dat", "players/data/a.dat"),
+            deleted = listOf("world/region/r.0.0.mca", "players/data/a.dat"),
         )
 
-    assertEquals(AppliedDelta(changed = 5, deleted = 2, bytes = 17), applied)
+    assertEquals(AppliedDelta(changed = 5, deleted = 2, bytes = 21), applied)
     assertEquals(
         mapOf(
-            "dev-world/@players/stats/a.json" to "{}",
             "dev-world/@plugins/Shop/config.yml" to "a: 1",
             "dev-world/@plugins/Shop/data/shop.db" to "rows",
-            "dev-world/dev/region/r.0.0.mca" to "built",
+            "dev-world/dev/level.dat" to "new level",
             "dev-world/dev/region/r.1.0.mca" to "new",
+            "dev-world/dev/stats/a.json" to "{}",
             "ops.json" to "[1]",
         ),
         tree(),
     )
-    assertFalse(Files.exists(state.resolve("dev-world/@players/data")), "it is empty now")
+    assertFalse(Files.exists(state.resolve("dev-world/dev/playerdata")), "it is empty now")
   }
 
   @Test
@@ -273,7 +218,16 @@ class DevWorldStoreTest {
     aState()
     val before = tree()
 
-    for (path in listOf("build/a.jar", "plugins/Else/x", "seed-world.sha256", "ops.json/x")) {
+    for (path in
+        listOf(
+            "build/a.jar",
+            "plugins/Else/x",
+            "plugins/Shop",
+            "seed-world.sha256",
+            "ops.json/x",
+            "level.dat/x",
+            "world",
+        )) {
       for ((files, deleted) in
           listOf(
               mapOf("world/new" to "x", path to "x") to emptyList(),
@@ -320,24 +274,21 @@ class DevWorldStoreTest {
 
   // ── Killed in between ───────────────────────────────────────────────
 
-  private fun marker(deleted: List<String>) =
-      Gson().toJson(mapOf("world" to "dev", "plugin" to "Shop", "deleted" to deleted))
-
   @Test
   fun `a delta that was complete is finished by whoever comes next`() {
     aState()
     // One of two files has already been moved, and the deletion done, when the process died.
-    Files.delete(state.resolve("dev-world/dev/level.dat"))
     write("dev-world/dev/region/r.0.0.mca", "moved")
     write("dev-world/@incoming/files/players/data/a.dat", "there")
-    write("dev-world/@incoming/COMMIT", marker(listOf("world/level.dat")))
+    write("dev-world/@incoming/COMMIT", marker(listOf("world/data/raids.dat")))
 
     store()
 
     assertEquals(
         mapOf(
-            "dev-world/@players/data/a.dat" to "there",
             "dev-world/@plugins/Shop/config.yml" to "a: 1",
+            "dev-world/dev/level.dat" to "level",
+            "dev-world/dev/playerdata/a.dat" to "there",
             "dev-world/dev/region/r.0.0.mca" to "moved",
             "ops.json" to "[]",
         ),
@@ -377,7 +328,7 @@ class DevWorldStoreTest {
     write("dev-world/@incoming/files/players/data/a.dat", "saved-player")
     write("dev-world/@incoming/COMMIT", marker(emptyList()))
     openStore.apply(scope, bundle(mapOf("ops.json" to "[2]")).inputStream())
-    assertEquals("saved-player", Files.readString(state.resolve("dev-world/@players/data/a.dat")))
+    assertEquals("saved-player", Files.readString(state.resolve("dev-world/dev/playerdata/a.dat")))
     assertEquals("[2]", Files.readString(state.resolve("ops.json")))
   }
 }

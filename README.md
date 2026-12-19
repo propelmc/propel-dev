@@ -57,6 +57,27 @@ The world is kept in `.propel/`, which belongs in `.gitignore`. Without a `prope
 once about the Minecraft EULA; `propel dev init` writes a recipe instead. `propel dev clean` deletes the
 world and all data, and refuses while a session runs, where `r` + Enter does the same.
 
+### The dev world elsewhere
+
+`.propel/dev-world/<name>` is a complete Minecraft world, with the nether, the end and the players in it.
+End the session, and it can go to a box or to any other server of the same Minecraft version:
+
+```bash
+propel box run --world .propel/dev-world/world
+```
+
+In native mode it is `.propel/native/dev-world/<name>`. The other way round, put a world into the project
+and name it in `propel.toml`. The dev world starts from a copy of it, the first time and after a reset
+(`r` + Enter):
+
+```toml
+[world]
+path = "worlds/arena"
+```
+
+A world of an older Propel Dev becomes a complete one with the next session. It gets its `level.dat`
+once that session has saved it.
+
 ### Console commands from a script
 
 `propel dev exec` runs a console command on the server of the session that runs in this project, from

@@ -15,6 +15,12 @@ internal object SyncPaths {
   /** The dev world's directory. */
   const val WORLD = "world"
 
+  /**
+   * What makes the dev world a level of its own, with the nether, the end and the players. Only
+   * from Minecraft 26 on: before that it is in the world's own directory.
+   */
+  const val LEVEL_DAT = "level.dat"
+
   /** The server's nether and end, which its portals lead to. Only once somebody has been there. */
   const val NETHER = "nether"
   const val THE_END = "the_end"

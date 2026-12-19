@@ -70,7 +70,7 @@ internal class StateSync(
 
   /** Loads the world that was pushed, or generates it when the project has none yet. */
   fun refreshRequest(world: DevWorld): WorldRefreshRequest {
-    val exists = Files.isDirectory(store.worldDir(world.name))
+    val exists = store.hasOverworld(world.name)
     return WorldRefreshRequest(
         newRequestId(),
         world.name,
