@@ -67,9 +67,7 @@ class WorldLayout(
    * `level.dat` of its own, which has them in there.
    */
   fun settingsOf(name: String): File? =
-      modern(name)?.resolve("$PAPERS/level_overrides.dat")?.takeUnless {
-        File(legacy(name), LEVEL_DAT).isFile
-      }
+      modern(name)?.let(::settingsIn)?.takeUnless { File(legacy(name), LEVEL_DAT).isFile }
 
   /** Every place that the UUID of the world [name] can be in from Minecraft 26 on. */
   fun uuidsOf(name: String): List<File> = candidates(name).map { File(it, "$PAPERS/metadata.dat") }
@@ -83,6 +81,9 @@ class WorldLayout(
     private const val PAPERS = "data/paper"
     private const val OVERWORLD = "dimensions/minecraft/overworld"
     val PLAYER_FILES = listOf("data", "stats", "advancements")
+
+    /** The same for the world in [directory], from Minecraft 26 on. */
+    fun settingsIn(directory: File) = File(directory, "$PAPERS/level_overrides.dat")
 
     /** The layout of [server], which has to have loaded its default world. */
     fun of(server: Server, serverRoot: File) =

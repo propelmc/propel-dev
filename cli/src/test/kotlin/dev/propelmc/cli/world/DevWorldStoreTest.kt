@@ -411,6 +411,41 @@ class DevWorldStoreTest {
   }
 
   @Test
+  fun `without any world of its own, a new one gets nothing of another either way`() {
+    // A folder of somebody's is no world, whatever its name.
+    write("dev-world/backup/notes.txt", "mine")
+    writeTree(splitLegacyTree)
+    val arena = scope.copy(world = "arena")
+    store().complete("arena")
+    assertEquals(legacyTree + ("dev-world/backup/notes.txt" to "mine"), tree())
+
+    // Its plugin has unloaded the world, so only the players come.
+    val player = mapOf("players/data/a.dat" to "arena's")
+    store().apply(arena, bundle(player).inputStream())
+    assertFalse(store().hasOverworld("arena"))
+    store().complete("dev")
+
+    assertEquals(legacy, content())
+    assertEquals(player, content(arena))
+    store().apply(arena, bundle(legacy).inputStream())
+    assertEquals(legacy, content(arena), "also for a server up to 1.21")
+  }
+
+  @Test
+  fun `a level whose overworld was deleted keeps the rest`() {
+    writeTree(modernTree)
+    state.resolve("dev-world/dev/dimensions/minecraft/overworld").toFile().deleteRecursively()
+
+    store().complete("dev")
+
+    assertFalse(store().hasOverworld("dev"))
+    assertEquals(modern - "world/region/r.0.0.mca", content())
+    apply(modern)
+    assertTrue(store().hasOverworld("dev"))
+    assertEquals(modernTree, tree())
+  }
+
+  @Test
   fun `what Bukkit had of a world goes with it`() {
     writeTree(legacyTree)
     state.resolve("dev-world/dev").toFile().deleteRecursively()

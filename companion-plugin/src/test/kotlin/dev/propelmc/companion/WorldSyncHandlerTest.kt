@@ -4,6 +4,7 @@ import dev.propelmc.companion.sync.FileStamp
 import dev.propelmc.companion.sync.Nbt
 import dev.propelmc.companion.sync.stampOf
 import dev.propelmc.companion.testing.WorldsServerMock
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
 import org.bukkit.World
@@ -468,6 +469,28 @@ internal class WorldSyncHandlerTest : WorldSyncTestBase() {
       // The mock does with it what a server from 26 on does: it goes into the new layout.
       if (!modern) assertEquals("level", File(directory, "level.dat").readText())
     }
+  }
+
+  @Test
+  fun `the nether of a level that Paper has never had is as difficult as the level`() {
+    start(modern = true)
+    server.addOtherDimensions()
+    val settings = mapOf("difficulty" to "hard")
+    val level = ByteArrayOutputStream()
+    Nbt.write(mapOf("Data" to mapOf("difficulty_settings" to settings)), level)
+
+    pushBundle(
+        bundle {
+          file("world/region/r.0.0.mca", "a house".byteInputStream())
+          file("level.dat", level.toByteArray().inputStream())
+          file("nether/region/r.0.0.mca", "a portal".byteInputStream())
+        }
+    )
+
+    val its = File(server.getWorld(nether)!!.worldFolder, "data/paper/level_overrides.dat")
+    val data = Nbt.read(its)["data"] as Map<*, *>
+    assertEquals("hard", (data["difficulty_settings"] as Map<*, *>)["difficulty"])
+    assertEquals(0.toByte(), data["initialized"], "the spawn is in the overworld")
   }
 
   private val nether = "${WorldsServerMock.VOID}_nether"

@@ -70,8 +70,10 @@ internal class DevWorldStore(
 
   fun worldDir(world: String): Path = root.resolve(world)
 
-  /** Whether there is a world [world], and not only players and data for one to come. */
   fun hasWorld(world: String): Boolean = Files.isDirectory(worldDir(world))
+
+  /** Whether the overworld of [world] is there. Without it the server is to generate one. */
+  fun hasOverworld(world: String): Boolean = layoutOf(world).hasOverworld(worldDir(world))
 
   private fun layoutOf(world: String): StoreLayout =
       if (isWholeLevel) StoreLayout.WHOLE else StoreLayout.of(root, worldDir(world))
@@ -87,23 +89,32 @@ internal class DevWorldStore(
     recover()
     if (isWholeLevel) return
     if (!hasWorld(world)) StoreLayout.bukkits(root, worldDir(world)).deleteRecursively()
-    val owner = if (hasWorld(world)) world else worlds().firstOrNull() ?: return
+    val owner = if (hasWorld(world)) world else lastWorld() ?: return
     if (layoutOf(owner) == StoreLayout.SPLIT) {
       commit(Commit(owner, to = StoreLayout.completed(worldDir(owner))))
     }
     if (layoutOf(owner) == StoreLayout.MODERN) StoreLayout.shareLevelData(worldDir(owner))
   }
 
-  private fun worlds(): List<String> {
-    if (!Files.isDirectory(root)) return emptyList()
+  /** The world that was played in last. */
+  private fun lastWorld(): String? {
+    if (!Files.isDirectory(root)) return null
     return Files.list(root).use { children ->
       children
-          .filter { Files.isDirectory(it) }
-          .map { it.fileName.toString() }
-          .filter { !it.startsWith("@") }
-          .sorted()
+          .filter { !it.fileName.toString().startsWith("@") && StoreLayout.isWorld(it) }
           .toList()
+          .maxByOrNull { Files.getLastModifiedTime(it) }
+          ?.fileName
+          ?.toString()
     }
+  }
+
+  /** Puts the world in [directory] here as [world], which is not there yet. */
+  fun start(world: String, directory: Path) {
+    // Players and a nether that are left are from a world that somebody has deleted.
+    StoreLayout.deleteBeside(root)
+    Files.move(directory, worldDir(world), ATOMIC_MOVE)
+    complete(world)
   }
 
   /** A path for something to prepare out of sight. Nothing is there, whatever was left before. */
@@ -226,7 +237,7 @@ internal class DevWorldStore(
           }
         }
     val changed = BundleReader(input).read(target)
-    val to = StoreLayout.after(from, changed.keys, deleted)
+    val to = StoreLayout.after(from, worldDir(scope.world), changed.keys, deleted)
     // From the marker on there is no way back.
     changed.keys.forEach { requirePlace(scope, to, it) }
     commit(Commit(scope.world, scope.plugin, scope.dependencies.toList(), deleted, from, to))

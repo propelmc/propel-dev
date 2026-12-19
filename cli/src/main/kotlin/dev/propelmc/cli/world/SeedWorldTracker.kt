@@ -59,8 +59,7 @@ internal class SeedWorldTracker(
     val staged = store.scratch("seed")
     copyTree(seedDirectory(world.seedPath), staged)
     writeDigests(recorded + (world.name to digest))
-    Files.move(staged, store.worldDir(world.name), ATOMIC_MOVE)
-    store.complete(world.name)
+    store.start(world.name, staged)
     return State.SEEDED
   }
 

@@ -139,6 +139,17 @@ class SeedWorldTrackerTest {
   }
 
   @Test
+  fun `a seed is copied as it is, whatever a deleted world has left`() {
+    write("fixtures/world/playerdata/x.dat", "in the seed")
+    write(".propel/dev-world/@players/data/x.dat", "here")
+
+    assertEquals(State.SEEDED, prepare())
+
+    assertEquals("in the seed", read(".propel/dev-world/dev/playerdata/x.dat"))
+    assertFalse(Files.exists(state.resolve("dev-world/@players/data")))
+  }
+
+  @Test
   fun `a digest file nobody can read counts as none`() {
     prepare()
     Files.writeString(digests, "garbage\n")

@@ -53,8 +53,7 @@ internal enum class StoreLayout {
 
   /**
    * As up to Propel Dev 0.1, whatever the version: the directory of the dev world has the overworld
-   * alone, and the rest is beside it, for all dev worlds together. It is also the layout while
-   * there is no world yet to keep the rest in.
+   * alone, and the rest is beside it, for all dev worlds together. Nothing is kept so any more.
    */
   SPLIT {
     override fun places(store: Path, world: Path) = mapOf(SyncPaths.WORLD to world) + beside(store)
@@ -71,6 +70,10 @@ internal enum class StoreLayout {
    */
   abstract fun places(store: Path, world: Path): Map<String, Path>
 
+  /** Whether a [world] in this layout has its overworld, and not only what goes with it. */
+  fun hasOverworld(world: Path): Boolean =
+      hasEntries(if (this == MODERN) world.resolve(OVERWORLD) else world)
+
   companion object {
     private const val DIMENSIONS = "dimensions"
     private const val OVERWORLD = "$DIMENSIONS/minecraft/overworld"
@@ -85,6 +88,9 @@ internal enum class StoreLayout {
 
     /** What a level of [MODERN] has in its own directory. No world has that of its own. */
     private val LEVELS_OWN = setOf(DIMENSIONS, PLAYERS)
+
+    /** What no level from before has. */
+    private val MODERNS_OWN = listOf(OVERWORLD, THE_NETHER, THE_END, PLAYERS)
 
     private const val UNFINISHED = "@moving"
 
@@ -101,31 +107,50 @@ internal enum class StoreLayout {
     fun bukkits(store: Path, world: Path): Path =
         store.resolve("@bukkit").resolve(world.fileName.toString())
 
+    /** The layout of [world], or the one to begin with when there is nothing of it. */
     fun of(store: Path, world: Path): StoreLayout =
         when {
-          Files.isDirectory(world.resolve(OVERWORLD)) -> MODERN
-          !Files.isRegularFile(world.resolve(SyncPaths.LEVEL_DAT)) -> SPLIT
-          beside(store).values.any(Files::isDirectory) -> SPLIT
-          else -> LEGACY
+          // Also without its overworld, which somebody may have deleted to have a new one.
+          MODERNS_OWN.any { Files.isDirectory(world.resolve(it)) } -> MODERN
+          beside(store).values.any(::hasEntries) -> SPLIT
+          hasLevelDat(world) -> LEGACY
+          hasEntries(world) -> SPLIT
+          else -> MODERN
         }
 
-    /** What a world in [current] becomes as a delta with these logical paths arrives. */
-    fun after(current: StoreLayout, changed: Set<String>, deleted: List<String>): StoreLayout {
+    /** What a [world] in [current] becomes as a delta with these logical paths arrives. */
+    fun after(
+        current: StoreLayout,
+        world: Path,
+        changed: Set<String>,
+        deleted: List<String>,
+    ): StoreLayout {
       val itsLevelDat = "${SyncPaths.WORLD}/${SyncPaths.LEVEL_DAT}"
       return when {
-        // Once completed, a world is SPLIT only as long as there is none.
-        // No server from before would have taken one that is modern already.
-        current == WHOLE || current == MODERN -> current
+        current == WHOLE -> WHOLE
         itsLevelDat in changed -> LEGACY
         itsLevelDat in deleted || SyncPaths.LEVEL_DAT in changed -> MODERN
-        current == SPLIT && changed.any { it.startsWith("${SyncPaths.WORLD}/") } -> MODERN
+        current == SPLIT -> completed(world)
         else -> current
       }
     }
 
     /** What a [world] that is [SPLIT] is to become. */
-    fun completed(world: Path): StoreLayout =
-        if (Files.isRegularFile(world.resolve(SyncPaths.LEVEL_DAT))) LEGACY else MODERN
+    fun completed(world: Path): StoreLayout = if (hasLevelDat(world)) LEGACY else MODERN
+
+    /** Whether [directory] is a world, and not something else that somebody has put there. */
+    fun isWorld(directory: Path): Boolean =
+        hasLevelDat(directory) ||
+            (MODERNS_OWN + "region").any { Files.isDirectory(directory.resolve(it)) }
+
+    private fun hasLevelDat(world: Path) = Files.isRegularFile(world.resolve(SyncPaths.LEVEL_DAT))
+
+    private fun hasEntries(directory: Path): Boolean =
+        Files.isDirectory(directory) && Files.list(directory).use { it.findAny().isPresent }
+
+    /** Deletes what an older Propel Dev has kept for no world in particular. */
+    @OptIn(ExperimentalPathApi::class)
+    fun deleteBeside(store: Path) = beside(store).values.forEach { it.deleteRecursively() }
 
     /**
      * Moves what there is of [world] from the places it has in [from] to those in [to]. Whatever

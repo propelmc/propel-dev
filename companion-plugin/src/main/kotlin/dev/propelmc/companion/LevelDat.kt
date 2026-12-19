@@ -6,6 +6,8 @@ import java.io.File
 import java.io.IOException
 import java.io.OutputStream
 import java.nio.file.Files
+import java.util.logging.Level
+import java.util.logging.Logger
 import org.bukkit.World
 
 /**
@@ -53,11 +55,11 @@ internal class LevelDat private constructor(private val data: Map<String, Any>) 
    * Writes [file], which is where Paper has this of each of its worlds, as it does itself when it
    * starts with such a level. Without it the world gets the server's own spawn, difficulty and age.
    */
-  fun writeSettingsTo(file: File) {
+  private fun writeSettingsTo(file: File, dimension: String) {
     val spawn = data.compound(SPAWN)
     val position = spawn[POSITION] as? IntArray
-    // The spawn of a level can be in another dimension. Then Paper looks for one here.
-    val isHere = spawn[DIMENSION] in setOf(null, OVERWORLD) && position?.size == AXES
+    // A level has one spawn, in one of its dimensions. In the others Paper looks for one.
+    val isHere = (spawn[DIMENSION] ?: OVERWORLD) == dimension && position?.size == AXES
     val settings =
         mapOf(
             SPAWN to
@@ -113,6 +115,20 @@ internal class LevelDat private constructor(private val data: Map<String, Any>) 
     private fun Map<String, Any>.compound(name: String): Map<String, Any> {
       @Suppress("UNCHECKED_CAST") // As Nbt has read it.
       return (get(name) as? Map<String, Any>).orEmpty()
+    }
+
+    /**
+     * Gives a world the settings of the level that it came with, whose file is [kept], unless it
+     * has its own in [settings]. From Minecraft 26 on, Paper has a world's spawn, difficulty and
+     * age there. A world that has never been in a Paper server has them in the `level.dat` alone.
+     */
+    fun giveSettings(kept: File, settings: File, logger: Logger, dimension: String = OVERWORLD) {
+      if (settings.isFile) return
+      try {
+        read(kept)?.writeSettingsTo(settings, dimension)
+      } catch (e: IOException) {
+        logger.log(Level.WARNING, "Could not take the settings of a world from its level.dat", e)
+      }
     }
 
     /** Where a push leaves the one that came with the dev world. */

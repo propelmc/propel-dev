@@ -227,7 +227,14 @@ class WorldSyncHandler(
         layout.candidates(others.nameOf(root)).forEach(::delete)
         move(files, File(serverRoot, others.nameOf(root)))
       }
-    } else others.replace(root) { move(files, it) }
+    } else
+        others.replace(root) { place ->
+          move(files, place)
+          if (layout.isModern) {
+            val settings = WorldLayout.settingsIn(place)
+            LevelDat.giveSettings(keptLevelDat, settings, logger, "minecraft:${place.name}")
+          }
+        }
   }
 
   /** [from] takes the place of [to]; without it, [to] is gone. */

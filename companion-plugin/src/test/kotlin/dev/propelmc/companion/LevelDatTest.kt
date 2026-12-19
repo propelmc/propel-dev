@@ -4,6 +4,7 @@ import dev.propelmc.companion.sync.Nbt
 import dev.propelmc.companion.testing.WorldsServerMock
 import java.io.File
 import java.io.IOException
+import java.util.logging.Logger
 import org.bukkit.Difficulty
 import org.bukkit.Location
 import org.bukkit.World
@@ -101,8 +102,9 @@ class LevelDatTest {
   }
 
   private fun settings(vararg data: Pair<String, Any>): Map<String, Any> {
-    val file = File(root, "dev/data/paper/level_overrides.dat")
-    levelDat("level.dat", *data).writeSettingsTo(file)
+    val file = File(root, "dev/data/paper/level_overrides.dat").apply { delete() }
+    levelDat("level.dat", *data)
+    LevelDat.giveSettings(File(root, "level.dat"), file, Logger.getAnonymousLogger())
     return Nbt.read(file)
   }
 

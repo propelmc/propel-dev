@@ -5,7 +5,6 @@ import java.io.DataInputStream
 import java.io.File
 import java.io.IOException
 import java.util.UUID
-import java.util.logging.Level
 import org.bukkit.Location
 import org.bukkit.World
 import org.bukkit.WorldCreator
@@ -114,7 +113,11 @@ class WorldRefresher(
     }
 
     val isNew = !layout.hasWorld(worldName)
-    if (!isNew) takeSettings(worldName)
+    if (!isNew) {
+      layout.settingsOf(worldName)?.let { settings ->
+        LevelDat.giveSettings(LevelDat.keptIn(worldContainer), settings, plugin.logger)
+      }
+    }
     resolveUidCollision(worldName)
     val world = createWorld(creator) ?: if (forgetUuid(worldName)) createWorld(creator) else null
     return if (world == null) failed("the server refused to load world '$worldName'")
@@ -145,20 +148,6 @@ class WorldRefresher(
   private fun takeRules(from: World, to: World) {
     to.difficulty = from.difficulty
     to.isHardcore = from.isHardcore
-  }
-
-  /**
-   * From Minecraft 26 on, Paper has a world's spawn, difficulty and age in a file of its own. A
-   * world that has never been in a Paper server lacks it, and has them in its `level.dat` alone.
-   */
-  private fun takeSettings(worldName: String) {
-    val settings = layout.settingsOf(worldName) ?: return
-    if (settings.isFile) return
-    try {
-      LevelDat.read(LevelDat.keptIn(worldContainer))?.writeSettingsTo(settings)
-    } catch (e: IOException) {
-      plugin.logger.log(Level.WARNING, "Could not read the level.dat of '$worldName'", e)
-    }
   }
 
   /**
