@@ -34,8 +34,8 @@ internal class DevState(
         if (mode == ReloadMode.NATIVE) it.resolve(NATIVE_DIR) else it
       }
 
-  val store = DevWorldStore(directory)
-  private val tracker = SeedWorldTracker(projectDir, directory)
+  val store = DevWorldStore(directory, isWholeLevel = mode == ReloadMode.NATIVE)
+  private val tracker = SeedWorldTracker(projectDir, directory, store)
 
   /** Throws a [dev.propelmc.cli.world.WorldException] when the seed cannot be used. */
   fun requireSeed() = tracker.requireSeed(world)

@@ -42,19 +42,23 @@ internal data class AppliedDelta(val changed: Int, val deleted: Int, val bytes: 
  * ```
  * .propel/ops.json
  * .propel/dev-world/<world>/
- * .propel/dev-world/@nether/
- * .propel/dev-world/@the_end/
- * .propel/dev-world/@players/{data,stats,advancements}/
  * .propel/dev-world/@plugins/<plugin>/
  * ```
  *
- * No world can be called `@players` or the like: Minecraft allows no `@` in a world's key.
+ * The world is a level like any other server's, with the nether, the end and the players in it.
+ * What is where in it says its [StoreLayout].
+ *
+ * No world can be called `@plugins` or the like: Minecraft allows no `@` in a world's key.
  *
  * A delta is applied as a whole or not at all. It is unpacked and checked beside the state, and a
  * marker written last says that it is complete. Whoever opens the store next finishes one that has
  * its marker and drops one that has not, so being killed at any point loses no world.
  */
-internal class DevWorldStore(private val stateDir: Path) {
+internal class DevWorldStore(
+    private val stateDir: Path,
+    /** Whether the server's whole level is kept, as it is in native mode. */
+    private val isWholeLevel: Boolean = false,
+) {
   val root: Path = stateDir.resolve(DIRECTORY)
   private val plugins = root.resolve("@plugins")
   private val incoming = root.resolve("@incoming")
@@ -65,6 +69,21 @@ internal class DevWorldStore(private val stateDir: Path) {
   }
 
   fun worldDir(world: String): Path = root.resolve(world)
+
+  private fun layoutOf(world: String): StoreLayout =
+      if (isWholeLevel) StoreLayout.WHOLE else StoreLayout.of(root, worldDir(world))
+
+  /**
+   * Makes a level of [world] when an older Propel Dev has saved it, which kept the nether, the end
+   * and the players beside it. From 26 on it has its `level.dat` once a server has saved it again.
+   */
+  fun complete(world: String) {
+    recover()
+    val from = layoutOf(world).takeIf { it == StoreLayout.SPLIT } ?: return
+    val to = StoreLayout.completed(worldDir(world)) ?: return
+    Files.createDirectories(incoming)
+    commit(Commit(world, from = from, to = to))
+  }
 
   /** A path for something to prepare out of sight. Nothing is there, whatever was left before. */
   @OptIn(ExperimentalPathApi::class)
@@ -81,21 +100,27 @@ internal class DevWorldStore(private val stateDir: Path) {
   fun files(scope: SyncScope): Map<String, Path> {
     recover()
     val files = TreeMap<String, Path>()
-    for ((prefix, directory) in directories(scope)) {
-      if (Files.isDirectory(directory)) files.addTree(prefix, directory)
+    val places = places(scope, layoutOf(scope.world))
+    val taken = places.values.toSet()
+    for ((prefix, place) in places) {
+      if (Files.isDirectory(place)) files.addTree(prefix, place, taken)
+      else if (Files.isRegularFile(place)) files[prefix] = place
     }
-    val ops = stateDir.resolve(SyncPaths.OPS)
-    if (Files.isRegularFile(ops)) files[SyncPaths.OPS] = ops
     return files
   }
 
-  private fun MutableMap<String, Path>.addTree(prefix: String, directory: Path) {
+  /** [taken] are the places of their own, which are in no other's tree. */
+  private fun MutableMap<String, Path>.addTree(
+      prefix: String,
+      directory: Path,
+      taken: Set<Path> = emptySet(),
+  ) {
     Files.list(directory).use { children ->
       for (child in children) {
         val name = child.fileName.toString()
         val path = "$prefix/$name"
         when {
-          name in SeedWorldTracker.IGNORED -> {}
+          name in SeedWorldTracker.IGNORED || child in taken -> {}
           Files.isDirectory(child, NOFOLLOW_LINKS) -> addTree(path, child)
           !Files.isRegularFile(child, NOFOLLOW_LINKS) ->
               throw WorldException("$child is neither a file nor a directory; copy its target in")
@@ -110,13 +135,11 @@ internal class DevWorldStore(private val stateDir: Path) {
   fun manifest(scope: SyncScope): Map<String, FileStamp> =
       files(scope).mapValues { (_, file) -> Files.newInputStream(file).use(::stampOf) }
 
-  private fun directories(scope: SyncScope): Map<String, Path> =
-      mapOf(
-          SyncPaths.WORLD to worldDir(scope.world),
-          SyncPaths.NETHER to root.resolve("@nether"),
-          SyncPaths.THE_END to root.resolve("@the_end"),
-          SyncPaths.PLAYERS to root.resolve("@players"),
-      ) + scope.plugins.associate { "${SyncPaths.PLUGINS}/$it" to plugins.resolve(it) }
+  /** Where what is, by the prefix of its logical path. */
+  private fun places(scope: SyncScope, layout: StoreLayout): Map<String, Path> =
+      layout.places(root, worldDir(scope.world)) +
+          scope.plugins.associate { "${SyncPaths.PLUGINS}/$it" to plugins.resolve(it) } +
+          (SyncPaths.OPS to stateDir.resolve(SyncPaths.OPS))
 
   /** Every plugin that there is data of, whoever it was kept for. */
   fun pluginsWithData(): Set<String> {
@@ -144,12 +167,18 @@ internal class DevWorldStore(private val stateDir: Path) {
   // ── Applying ────────────────────────────────────────────────────────
 
   /** What the marker of a complete delta says. */
-  private class Commit(
+  private data class Commit(
       val world: String = "",
       val plugin: String = "",
       val dependencies: List<String> = emptyList(),
       val deleted: List<String> = emptyList(),
-  )
+      /** The layout that the world has before the delta, and with it. */
+      val from: StoreLayout = StoreLayout.SPLIT,
+      val to: StoreLayout = StoreLayout.SPLIT,
+  ) {
+    val scope
+      get() = SyncScope(world, plugin, dependencies)
+  }
 
   /**
    * Unpacks the bundle [input] and puts its files in place. A file outside of [scope], or one that
@@ -157,33 +186,40 @@ internal class DevWorldStore(private val stateDir: Path) {
    */
   fun apply(scope: SyncScope, input: InputStream): AppliedDelta {
     recover()
-    val staging = scratch("incoming")
-    val staged = staging.resolve(FILES).toFile()
+    val from = layoutOf(scope.world)
+    val staged = scratch("incoming").resolve(FILES).toFile()
     val deleted = mutableListOf<String>()
     val target =
         object : BundleReader.Target {
           override fun open(path: String): OutputStream {
-            place(scope, path)
+            place(scope, StoreLayout.after(from, setOf(path)), path)
             val file = SyncPaths.resolve(staged, path)
             Files.createDirectories(file.toPath().parent)
             return file.outputStream().buffered()
           }
 
           override fun deleted(path: String) {
-            place(scope, path)
+            place(scope, from, path)
             deleted += path
           }
         }
     val changed = BundleReader(input).read(target)
-    Files.createDirectories(staging)
-    val marker = staging.resolve("$COMMIT.tmp")
-    Files.writeString(
-        marker,
-        gson.toJson(Commit(scope.world, scope.plugin, scope.dependencies.toList(), deleted)),
-    )
-    Files.move(marker, staging.resolve(COMMIT), ATOMIC_MOVE)
-    recover()
+    Files.createDirectories(incoming)
+    val to = StoreLayout.after(from, changed.keys)
+    commit(Commit(scope.world, scope.plugin, scope.dependencies.toList(), deleted, from, to))
     return AppliedDelta(changed.size, deleted.size, changed.values.sumOf { it.size })
+  }
+
+  /** From here on the delta in [incoming] is complete, and takes its place. */
+  private fun commit(commit: Commit) {
+    mark(commit)
+    recover()
+  }
+
+  private fun mark(commit: Commit) {
+    val marker = incoming.resolve("$COMMIT.tmp")
+    Files.writeString(marker, gson.toJson(commit))
+    Files.move(marker, incoming.resolve(COMMIT), ATOMIC_MOVE, REPLACE_EXISTING)
   }
 
   /** Finishes a delta that is complete, and clears away one that is not. */
@@ -191,13 +227,17 @@ internal class DevWorldStore(private val stateDir: Path) {
   private fun recover() {
     val commit = readCommit()
     if (commit != null) {
-      val scope = SyncScope(commit.world, commit.plugin, commit.dependencies)
       // Files first leave, then arrive: a directory may be where a file was.
       for (path in commit.deleted) {
-        val file = place(scope, path)
+        val file = place(commit.scope, commit.from, path)
         if (Files.isRegularFile(file, NOFOLLOW_LINKS)) deleteWithParents(file)
       }
-      moveInto(scope, incoming.resolve(FILES), "")
+      if (commit.from != commit.to) {
+        StoreLayout.convert(root, worldDir(commit.world), commit.from, commit.to)
+        // What arrives may be where in the old layout a file was to leave from.
+        mark(commit.copy(deleted = emptyList(), from = commit.to))
+      }
+      moveInto(commit, incoming.resolve(FILES), "")
     }
     if (Files.exists(incoming)) incoming.deleteRecursively()
   }
@@ -212,14 +252,14 @@ internal class DevWorldStore(private val stateDir: Path) {
       }
 
   @OptIn(ExperimentalPathApi::class)
-  private fun moveInto(scope: SyncScope, directory: Path, prefix: String) {
+  private fun moveInto(commit: Commit, directory: Path, prefix: String) {
     if (!Files.isDirectory(directory)) return
     val children = Files.list(directory).use { it.toList() }
     for (child in children) {
       val path = prefix + child.fileName
-      if (Files.isDirectory(child)) moveInto(scope, child, "$path/")
+      if (Files.isDirectory(child)) moveInto(commit, child, "$path/")
       else {
-        val target = place(scope, path)
+        val target = place(commit.scope, commit.to, path)
         // Whatever is in a directory here, the server has a file in its place.
         if (Files.isDirectory(target, NOFOLLOW_LINKS)) target.deleteRecursively()
         Files.createDirectories(target.parent)
@@ -229,13 +269,17 @@ internal class DevWorldStore(private val stateDir: Path) {
     }
   }
 
-  /** Where the logical [path] lives. Refuses one that is not part of [scope]. */
-  private fun place(scope: SyncScope, path: String): Path {
-    if (path == SyncPaths.OPS) return stateDir.resolve(SyncPaths.OPS)
-    val (prefix, directory) =
-        directories(scope).entries.firstOrNull { path.startsWith("${it.key}/") }
+  /** Where in [layout] the logical [path] lives. Refuses one that is not part of [scope]. */
+  private fun place(scope: SyncScope, layout: StoreLayout, path: String): Path {
+    val places = places(scope, layout)
+    if (path in SINGLE_FILES)
+        places[path]?.let {
+          return it
+        }
+    val (prefix, place) =
+        places.entries.firstOrNull { it.key !in SINGLE_FILES && path.startsWith("${it.key}/") }
             ?: throw WorldException("the server sent \"$path\", which is not part of the dev world")
-    return SyncPaths.resolve(directory.toFile(), path.removePrefix("$prefix/")).toPath()
+    return SyncPaths.resolve(place.toFile(), path.removePrefix("$prefix/")).toPath()
   }
 
   /** Deletes [file] and the directories that it leaves empty, so that none is sent on forever. */
@@ -256,5 +300,8 @@ internal class DevWorldStore(private val stateDir: Path) {
     const val DIRECTORY = "dev-world"
     private const val FILES = "files"
     private const val COMMIT = "COMMIT"
+
+    /** The logical paths that are a file each. Any other is a directory's, or below one. */
+    private val SINGLE_FILES = setOf(SyncPaths.OPS, SyncPaths.LEVEL_DAT)
   }
 }

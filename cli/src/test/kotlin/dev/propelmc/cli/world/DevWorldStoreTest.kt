@@ -55,7 +55,7 @@ class DevWorldStoreTest {
   private fun aState() {
     write("dev-world/dev/level.dat", "level")
     write("dev-world/dev/region/r.0.0.mca", "blocks")
-    write("dev-world/@players/data/a.dat", "here")
+    write("dev-world/dev/playerdata/a.dat", "here")
     write("dev-world/@plugins/Shop/config.yml", "a: 1")
     write("ops.json", "[]")
   }
@@ -83,23 +83,6 @@ class DevWorldStoreTest {
         files.keys.toList(),
     )
     assertEquals("blocks", Files.readString(files["world/region/r.0.0.mca"]))
-  }
-
-  @Test
-  fun `the nether and the end go with the world`() {
-    apply(mapOf("nether/region/r.0.0.mca" to "a portal", "the_end/region/r.0.0.mca" to "a city"))
-
-    assertEquals(
-        mapOf(
-            "dev-world/@nether/region/r.0.0.mca" to "a portal",
-            "dev-world/@the_end/region/r.0.0.mca" to "a city",
-        ),
-        tree(),
-    )
-    assertEquals(
-        setOf("nether/region/r.0.0.mca", "the_end/region/r.0.0.mca"),
-        store().files(scope).keys,
-    )
   }
 
   @Test
@@ -148,28 +131,28 @@ class DevWorldStoreTest {
     val applied =
         apply(
             mapOf(
-                "world/region/r.0.0.mca" to "built",
+                "world/level.dat" to "new level",
                 "world/region/r.1.0.mca" to "new",
                 "players/stats/a.json" to "{}",
                 "plugins/Shop/data/shop.db" to "rows",
                 "ops.json" to "[1]",
             ),
-            deleted = listOf("world/level.dat", "players/data/a.dat"),
+            deleted = listOf("world/region/r.0.0.mca", "players/data/a.dat"),
         )
 
-    assertEquals(AppliedDelta(changed = 5, deleted = 2, bytes = 17), applied)
+    assertEquals(AppliedDelta(changed = 5, deleted = 2, bytes = 21), applied)
     assertEquals(
         mapOf(
-            "dev-world/@players/stats/a.json" to "{}",
             "dev-world/@plugins/Shop/config.yml" to "a: 1",
             "dev-world/@plugins/Shop/data/shop.db" to "rows",
-            "dev-world/dev/region/r.0.0.mca" to "built",
+            "dev-world/dev/level.dat" to "new level",
             "dev-world/dev/region/r.1.0.mca" to "new",
+            "dev-world/dev/stats/a.json" to "{}",
             "ops.json" to "[1]",
         ),
         tree(),
     )
-    assertFalse(Files.exists(state.resolve("dev-world/@players/data")), "it is empty now")
+    assertFalse(Files.exists(state.resolve("dev-world/dev/playerdata")), "it is empty now")
   }
 
   @Test
@@ -208,6 +191,179 @@ class DevWorldStoreTest {
     apply(mapOf("plugins/Shop/cache" to "a file"))
 
     assertEquals(mapOf("dev-world/@plugins/Shop/cache" to "a file"), tree())
+  }
+
+  // ── The level ───────────────────────────────────────────────────────
+
+  /** What a server from 26 on sends of a world that somebody has played in. */
+  private val modern =
+      mapOf(
+          "level.dat" to "level",
+          "world/region/r.0.0.mca" to "a house",
+          "nether/region/r.0.0.mca" to "a portal",
+          "the_end/region/r.0.0.mca" to "a city",
+          "players/data/a.dat" to "here",
+      )
+
+  private val modernTree =
+      mapOf(
+          "dev-world/dev/dimensions/minecraft/overworld/region/r.0.0.mca" to "a house",
+          "dev-world/dev/dimensions/minecraft/the_end/region/r.0.0.mca" to "a city",
+          "dev-world/dev/dimensions/minecraft/the_nether/region/r.0.0.mca" to "a portal",
+          "dev-world/dev/level.dat" to "level",
+          "dev-world/dev/players/data/a.dat" to "here",
+      )
+
+  /** The same from a server up to 1.21. */
+  private val legacy =
+      mapOf(
+          "world/level.dat" to "level",
+          "world/region/r.0.0.mca" to "a house",
+          "nether/level.dat" to "Bukkit's",
+          "nether/DIM-1/region/r.0.0.mca" to "a portal",
+          "the_end/DIM1/region/r.0.0.mca" to "a city",
+          "players/data/a.dat" to "here",
+          "players/stats/a.json" to "{}",
+          "players/advancements/a.json" to "{}",
+      )
+
+  private val legacyTree =
+      mapOf(
+          "dev-world/@nether/level.dat" to "Bukkit's",
+          "dev-world/dev/DIM-1/region/r.0.0.mca" to "a portal",
+          "dev-world/dev/DIM1/region/r.0.0.mca" to "a city",
+          "dev-world/dev/advancements/a.json" to "{}",
+          "dev-world/dev/level.dat" to "level",
+          "dev-world/dev/playerdata/a.dat" to "here",
+          "dev-world/dev/region/r.0.0.mca" to "a house",
+          "dev-world/dev/stats/a.json" to "{}",
+      )
+
+  private fun content(scope: SyncScope = this.scope) =
+      store().files(scope).mapValues { Files.readString(it.value) }
+
+  @Test
+  fun `what a server sends makes up a level as Minecraft has it`() {
+    for ((sent, kept) in listOf(modern to modernTree, legacy to legacyTree)) {
+      deleteAll()
+      apply(sent)
+      assertEquals(kept, tree())
+      assertEquals(sent, content(), "and the next server gets the same")
+    }
+  }
+
+  private fun deleteAll() {
+    state.resolve("dev-world").toFile().deleteRecursively()
+  }
+
+  @Test
+  fun `what else a level has is left alone`() {
+    val rest =
+        mapOf(
+            "dev-world/dev/data/minecraft/scoreboard.dat" to "points",
+            "dev-world/dev/dimensions/arena/main/region/r.0.0.mca" to "another world",
+        )
+    for ((path, text) in modernTree + rest) write(path, text)
+
+    assertEquals(modern, content())
+    apply(mapOf("world/region/r.0.0.mca" to "a hut"), deleted = listOf("nether/region/r.0.0.mca"))
+
+    assertEquals("a hut", content()["world/region/r.0.0.mca"])
+    assertEquals(rest, tree().filterKeys { it in rest })
+  }
+
+  @Test
+  fun `a world that moves on to 26 becomes a level of 26`() {
+    for ((path, text) in legacyTree) write(path, text)
+
+    // Paper has converted it. The player has not been there since, and their file is as it was.
+    apply(modern - "players/data/a.dat", deleted = legacy.keys.filter { !it.startsWith("players") })
+
+    assertEquals(
+        modernTree +
+            mapOf(
+                "dev-world/dev/players/advancements/a.json" to "{}",
+                "dev-world/dev/players/stats/a.json" to "{}",
+            ),
+        tree(),
+    )
+  }
+
+  private fun theOlderOne(legacy: Boolean) {
+    if (legacy) write("dev-world/dev/level.dat", "level")
+    write("dev-world/dev/region/r.0.0.mca", "a house")
+    val nether = if (legacy) "@nether/DIM-1" else "@nether"
+    write("dev-world/$nether/region/r.0.0.mca", "a portal")
+    if (legacy) write("dev-world/@nether/level.dat", "Bukkit's")
+    write("dev-world/${if (legacy) "@the_end/DIM1" else "@the_end"}/region/r.0.0.mca", "a city")
+    write("dev-world/@players/data/a.dat", "here")
+    if (legacy) write("dev-world/@players/stats/a.json", "{}")
+    if (legacy) write("dev-world/@players/advancements/a.json", "{}")
+  }
+
+  @Test
+  fun `one that an older Propel Dev has kept becomes a level, and nothing of it is lost`() {
+    for ((isLegacy, files, kept) in
+        listOf(
+            Triple(false, modern - "level.dat", modernTree - "dev-world/dev/level.dat"),
+            Triple(true, legacy, legacyTree),
+        )) {
+      deleteAll()
+      theOlderOne(isLegacy)
+      assertEquals(files, content(), "it can be read as it is")
+
+      store().complete("dev")
+
+      assertEquals(kept, tree())
+      assertEquals(files, content())
+      store().complete("dev")
+      assertEquals(kept, tree(), "once is enough")
+    }
+  }
+
+  @Test
+  fun `without a world there is nothing to complete`() {
+    write("dev-world/@players/data/a.dat", "here")
+
+    store().complete("dev")
+    assertEquals(setOf("dev-world/@players/data/a.dat"), tree().keys)
+
+    apply(modern - "players/data/a.dat")
+    assertEquals(modernTree, tree(), "they come into the world as soon as there is one")
+  }
+
+  @Test
+  fun `a conversion that was cut off is finished by whoever comes next`() {
+    theOlderOne(legacy = false)
+    // The nether has moved, and the overworld only in part. The level.dat is still to come.
+    val dimensions = state.resolve("dev-world/dev/dimensions/minecraft")
+    Files.createDirectories(dimensions)
+    Files.move(state.resolve("dev-world/@nether"), dimensions.resolve("the_nether"))
+    write("dev-world/dev/dimensions/minecraft/overworld/data/raids.dat", "moved")
+    write("dev-world/@incoming/files/level.dat", "level")
+    write("dev-world/@incoming/COMMIT", marker(emptyList(), from = "SPLIT", to = "MODERN"))
+
+    store()
+
+    val moved = "dev-world/dev/dimensions/minecraft/overworld/data/raids.dat" to "moved"
+    assertEquals(modernTree + moved, tree())
+  }
+
+  @Test
+  fun `natively the level is the server's, and is kept as it comes`() {
+    val files =
+        mapOf(
+            "world/level.dat" to "level",
+            "world/playerdata/a.dat" to "here",
+            "world/DIM-1/region/r.0.0.mca" to "a portal",
+        )
+    val store = DevWorldStore(state, isWholeLevel = true)
+
+    store.apply(scope, bundle(files).inputStream())
+    store.complete("dev")
+
+    assertEquals(files, store.files(scope).mapValues { Files.readString(it.value) })
+    assertEquals(files.mapKeys { it.key.replace("world/", "dev-world/dev/") }, tree())
   }
 
   // ── The plugins it builds on ────────────────────────────────────────
@@ -273,7 +429,16 @@ class DevWorldStoreTest {
     aState()
     val before = tree()
 
-    for (path in listOf("build/a.jar", "plugins/Else/x", "seed-world.sha256", "ops.json/x")) {
+    for (path in
+        listOf(
+            "build/a.jar",
+            "plugins/Else/x",
+            "plugins/Shop",
+            "seed-world.sha256",
+            "ops.json/x",
+            "level.dat/x",
+            "world",
+        )) {
       for ((files, deleted) in
           listOf(
               mapOf("world/new" to "x", path to "x") to emptyList(),
@@ -320,24 +485,35 @@ class DevWorldStoreTest {
 
   // ── Killed in between ───────────────────────────────────────────────
 
-  private fun marker(deleted: List<String>) =
-      Gson().toJson(mapOf("world" to "dev", "plugin" to "Shop", "deleted" to deleted))
+  private fun marker(deleted: List<String>, from: String = "LEGACY", to: String = from) =
+      Gson()
+          .toJson(
+              mapOf(
+                  "world" to "dev",
+                  "plugin" to "Shop",
+                  "deleted" to deleted,
+                  "from" to from,
+                  "to" to to,
+              )
+          )
 
   @Test
   fun `a delta that was complete is finished by whoever comes next`() {
     aState()
+    write("dev-world/dev/data/raids.dat", "x")
     // One of two files has already been moved, and the deletion done, when the process died.
-    Files.delete(state.resolve("dev-world/dev/level.dat"))
+    Files.delete(state.resolve("dev-world/dev/data/raids.dat"))
     write("dev-world/dev/region/r.0.0.mca", "moved")
     write("dev-world/@incoming/files/players/data/a.dat", "there")
-    write("dev-world/@incoming/COMMIT", marker(listOf("world/level.dat")))
+    write("dev-world/@incoming/COMMIT", marker(listOf("world/data/raids.dat")))
 
     store()
 
     assertEquals(
         mapOf(
-            "dev-world/@players/data/a.dat" to "there",
             "dev-world/@plugins/Shop/config.yml" to "a: 1",
+            "dev-world/dev/level.dat" to "level",
+            "dev-world/dev/playerdata/a.dat" to "there",
             "dev-world/dev/region/r.0.0.mca" to "moved",
             "ops.json" to "[]",
         ),
@@ -377,7 +553,7 @@ class DevWorldStoreTest {
     write("dev-world/@incoming/files/players/data/a.dat", "saved-player")
     write("dev-world/@incoming/COMMIT", marker(emptyList()))
     openStore.apply(scope, bundle(mapOf("ops.json" to "[2]")).inputStream())
-    assertEquals("saved-player", Files.readString(state.resolve("dev-world/@players/data/a.dat")))
+    assertEquals("saved-player", Files.readString(state.resolve("dev-world/dev/playerdata/a.dat")))
     assertEquals("[2]", Files.readString(state.resolve("ops.json")))
   }
 }

@@ -1,5 +1,6 @@
 package dev.propelmc.companion
 
+import dev.propelmc.companion.sync.Nbt
 import dev.propelmc.companion.testing.WorldsServerMock
 import java.io.File
 import org.bukkit.Difficulty
@@ -392,6 +393,43 @@ class WorldRefresherTest {
 
     val failed = assertInstanceOf(WorldRefresher.Outcome.Failed::class.java, outcome)
     assertTrue(failed.message.contains("could not unload the warmup world"), failed.message)
+  }
+
+  // ── The settings of a level from elsewhere ──────────────────────────
+
+  private fun keepLevelDat(write: (File) -> Unit) {
+    val file = LevelDat.keptIn(container)
+    file.parentFile.mkdirs()
+    write(file)
+  }
+
+  private fun isPeaceful(name: String, hasSettings: Boolean, write: (File) -> Unit): Boolean {
+    MockBukkit.unmock()
+    server = MockBukkit.mock(WorldsServerMock(container, modern = true))
+    server.addDefaultWorld()
+    plugin = MockBukkit.createMockPlugin("PropelDev")
+    val world = File(container, "${WorldsServerMock.VOID}/dimensions/minecraft/$name")
+    File(world, "region").mkdirs()
+    if (hasSettings) {
+      File(world, "data/paper/level_overrides.dat").apply { parentFile.mkdirs() }.writeText("x")
+    }
+    keepLevelDat(write)
+    val outcome = WorldRefresher(plugin, container).refresh(name)
+    assertInstanceOf(WorldRefresher.Outcome.Ok::class.java, outcome)
+    return server.getWorld(name)!!.difficulty == Difficulty.PEACEFUL
+  }
+
+  @Test
+  fun `a world that Paper has never had takes its settings from its level_dat`() {
+    val peaceful = { file: File ->
+      val settings = mapOf("difficulty" to "peaceful")
+      file.outputStream().use { out ->
+        Nbt.write(mapOf("Data" to mapOf("difficulty_settings" to settings)), out)
+      }
+    }
+    assertTrue(isPeaceful("vanilla", hasSettings = false, peaceful))
+    assertFalse(isPeaceful("papers", hasSettings = true, peaceful), "its own are newer")
+    assertFalse(isPeaceful("damaged", hasSettings = false) { it.writeText("no such file") })
   }
 
   // ── Deletion retry chain ────────────────────────────────────────────

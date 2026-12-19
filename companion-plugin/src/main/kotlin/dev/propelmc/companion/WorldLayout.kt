@@ -59,12 +59,17 @@ class WorldLayout(
   fun hasWorld(name: String): Boolean =
       File(legacy(name), LEVEL_DAT).isFile || modern(name)?.list()?.isNotEmpty() ?: false
 
+  /** Whether the world [name] on disk says itself where its spawn is and how difficult it is. */
+  fun hasSettings(name: String): Boolean =
+      File(legacy(name), LEVEL_DAT).isFile || modern(name)?.resolve(SETTINGS)?.isFile ?: false
+
   private fun legacy(name: String) = File(serverRoot, name)
 
   private fun modern(name: String): File? = dimensions?.let { File(it, keyOf(name)) }
 
   companion object {
     const val LEVEL_DAT = "level.dat"
+    private const val SETTINGS = "data/paper/level_overrides.dat"
     private const val OVERWORLD = "dimensions/minecraft/overworld"
     private val PLAYER_FILES = listOf("data", "stats", "advancements")
 

@@ -1,8 +1,10 @@
 package dev.propelmc.companion
 
 import dev.propelmc.companion.sync.FileStamp
+import dev.propelmc.companion.sync.Nbt
 import dev.propelmc.companion.sync.stampOf
 import dev.propelmc.companion.testing.WorldsServerMock
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
 import org.bukkit.World
@@ -371,7 +373,94 @@ internal class WorldSyncHandlerTest : WorldSyncTestBase() {
     assertTrue(report.message!!.contains("loaded"), report.message)
   }
 
+  // ── The level.dat ───────────────────────────────────────────────────
+
+  private fun levelDat(data: Map<String, Any>): String {
+    val out = ByteArrayOutputStream()
+    Nbt.write(mapOf("Data" to data), out)
+    return out.toString(Charsets.ISO_8859_1)
+  }
+
+  private fun writeLevelDat(path: String, vararg data: Pair<String, Any>) {
+    file(path).apply { parentFile.mkdirs() }.writeText(levelDat(mapOf(*data)), Charsets.ISO_8859_1)
+  }
+
+  @Test
+  fun `from 26 on the dev world comes with what makes it a level of its own`() {
+    start(modern = true)
+    writeLevelDat("${WorldsServerMock.VOID}/level.dat", "LevelName" to WorldsServerMock.VOID)
+    loadDevWorld()
+    writeLevelDat(".propel-dev/level.dat", "LevelName" to "My map")
+
+    pull()
+
+    assertTrue("level.dat" in ipc.files, "${ipc.files.keys}")
+  }
+
+  @Test
+  fun `without a dev world there is nothing to make a level of`() {
+    start(modern = true)
+    writeLevelDat("${WorldsServerMock.VOID}/level.dat", "LevelName" to WorldsServerMock.VOID)
+
+    pull("level.dat" to "known")
+
+    assertFalse("level.dat" in ipc.files)
+    assertTrue(ipc.deleted.isEmpty(), "${ipc.deleted}")
+  }
+
+  @Test
+  fun `one that cannot be made costs nothing else`() {
+    start(modern = true)
+    write("${WorldsServerMock.VOID}/level.dat", "damaged")
+    loadDevWorld()
+    write("${WorldsServerMock.VOID}/dimensions/minecraft/dev/region/r.0.0.mca", "a house")
+
+    val header = pull("level.dat" to "known")
+
+    assertEquals(HostTransferStatus.OK, header.status, header.message)
+    assertEquals(setOf("world/region/r.0.0.mca", "ops.json"), ipc.files.keys)
+    assertTrue(ipc.deleted.isEmpty(), "the one it had is better than none: ${ipc.deleted}")
+  }
+
+  @Test
+  fun `the one that comes with the world is kept for the refresh`() {
+    start(modern = true)
+
+    push("world/region/r.0.0.mca" to "blocks", "level.dat" to "level")
+    assertEquals("level", file(".propel-dev/level.dat").readText())
+
+    push("world/region/r.0.0.mca" to "blocks")
+    assertFalse(file(".propel-dev/level.dat").exists(), "it was another world's")
+  }
+
+  @Test
+  fun `up to 1_21 the world has it in its own directory`() {
+    writeLevelDat("${WorldsServerMock.VOID}/level.dat", "LevelName" to WorldsServerMock.VOID)
+    loadDevWorld()
+    write("dev/level.dat", "its own")
+
+    pull()
+
+    assertEquals(setOf("world/level.dat", "ops.json"), ipc.files.keys)
+  }
+
   // ── The nether and the end ──────────────────────────────────────────
+
+  @Test
+  fun `the nether of a level that no Bukkit server has had takes the level's data`() {
+    for (modern in listOf(false, true)) {
+      start(modern)
+      server.addOtherDimensions()
+
+      val report = push("world/level.dat" to "level", "nether/DIM-1/region/r.0.0.mca" to "a portal")
+
+      assertEquals(HostTransferStatus.OK, report.status, report.message)
+      val directory = server.getWorld(nether)!!.worldFolder
+      assertEquals("a portal", File(directory, "DIM-1/region/r.0.0.mca").readText())
+      // The mock does with it what a server from 26 on does: it goes into the new layout.
+      if (!modern) assertEquals("level", File(directory, "level.dat").readText())
+    }
+  }
 
   private val nether = "${WorldsServerMock.VOID}_nether"
 

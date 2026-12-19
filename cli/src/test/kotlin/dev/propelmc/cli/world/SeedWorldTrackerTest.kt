@@ -146,6 +146,18 @@ class SeedWorldTrackerTest {
     assertEquals(State.DRIFTED, prepare())
   }
 
+  @Test
+  fun `one that an older Propel Dev has kept becomes a level of its own`() {
+    prepare()
+    write(".propel/dev-world/@players/data/x.dat", "here")
+    write(".propel/dev-world/@nether/DIM-1/region/r.0.0.mca", "a portal")
+
+    assertEquals(State.KEPT, prepare())
+
+    assertEquals("here", read(".propel/dev-world/dev/playerdata/x.dat"))
+    assertEquals("a portal", read(".propel/dev-world/dev/DIM-1/region/r.0.0.mca"))
+  }
+
   // ── Reset ───────────────────────────────────────────────────────────
 
   @Test

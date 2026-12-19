@@ -20,6 +20,7 @@ import kotlin.io.path.deleteRecursively
 internal class SeedWorldTracker(
     private val projectDir: Path,
     private val stateDir: Path = projectDir.resolve(CleanCommand.STATE_DIR),
+    private val store: DevWorldStore = DevWorldStore(stateDir),
 ) {
   enum class State {
     /** A new dev world was copied from the seed. */
@@ -35,7 +36,6 @@ internal class SeedWorldTracker(
     DRIFTED,
   }
 
-  private val store = DevWorldStore(stateDir)
   private val digests = stateDir.resolve(DIGEST_FILE)
 
   /** Throws a [WorldException] when the seed of [world] cannot be used, and changes nothing. */
@@ -49,6 +49,7 @@ internal class SeedWorldTracker(
     val digest = seed?.let { Blob.of(it.body()).sha256 }
     val recorded = readDigests()
     if (Files.isDirectory(store.worldDir(world.name))) {
+      store.complete(world.name)
       return if (recorded[world.name] == digest) State.KEPT else State.DRIFTED
     }
     if (digest == null) {
@@ -60,6 +61,7 @@ internal class SeedWorldTracker(
     copyTree(seedDirectory(world.seedPath), staged)
     writeDigests(recorded + (world.name to digest))
     Files.move(staged, store.worldDir(world.name), ATOMIC_MOVE)
+    store.complete(world.name)
     return State.SEEDED
   }
 

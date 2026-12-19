@@ -5,6 +5,8 @@ import java.io.DataInputStream
 import java.io.File
 import java.io.IOException
 import java.util.UUID
+import java.util.logging.Level
+import org.bukkit.Location
 import org.bukkit.World
 import org.bukkit.WorldCreator
 import org.bukkit.WorldType
@@ -107,29 +109,34 @@ class WorldRefresher(
         }
 
     val previous = plugin.server.getWorld(worldName)
-    if (previous != null) {
-      // Unload refuses while players stand in the world; parking them at the default spawn is the
-      // mechanical minimum. Where players should actually end up is presentation-time policy that
-      // lives with the transfer machinery, not here.
-      val parkAt = defaultWorld?.spawnLocation
-      if (parkAt != null) {
-        for (player in previous.players) player.teleport(parkAt)
-      }
-      if (!unloadWorld(previous, false)) {
-        return failed("could not unload the previous incarnation of '$worldName'")
-      }
+    if (previous != null && !unload(previous, parkAt = defaultWorld?.spawnLocation)) {
+      return failed("could not unload the previous incarnation of '$worldName'")
     }
 
     val isNew = !layout.hasWorld(worldName)
+    val isSettled = isNew || layout.hasSettings(worldName)
     resolveUidCollision(worldName)
     val world = createWorld(creator) ?: if (forgetUuid(worldName)) createWorld(creator) else null
     return if (world == null) failed("the server refused to load world '$worldName'")
     else {
       if (isNew && defaultWorld != null) takeRules(from = defaultWorld, to = world)
+      if (!isSettled) takeSettings(world)
       makeRespawnWorld(world)
       plugin.logger.info("Refreshed world '$worldName'")
       Outcome.Ok(worldName, System.currentTimeMillis() - start, reloaded = previous != null)
     }
+  }
+
+  /**
+   * Unload refuses while players stand in the world; parking them at the default spawn is the
+   * mechanical minimum. Where players should actually end up is presentation-time policy that lives
+   * with the transfer machinery, not here.
+   */
+  private fun unload(world: World, parkAt: Location?): Boolean {
+    if (parkAt != null) {
+      for (player in world.players) player.teleport(parkAt)
+    }
+    return unloadWorld(world, false)
   }
 
   /**
@@ -139,6 +146,18 @@ class WorldRefresher(
   private fun takeRules(from: World, to: World) {
     to.difficulty = from.difficulty
     to.isHardcore = from.isHardcore
+  }
+
+  /**
+   * Where a world has its spawn and its difficulty from Minecraft 26 on, only Paper looks. One that
+   * has never been in a Paper server has them in its `level.dat` alone.
+   */
+  private fun takeSettings(world: World) {
+    try {
+      LevelDat.read(LevelDat.keptIn(worldContainer))?.applyTo(world)
+    } catch (e: IOException) {
+      plugin.logger.log(Level.WARNING, "Could not read the level.dat of '${world.name}'", e)
+    }
   }
 
   /**

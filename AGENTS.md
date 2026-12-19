@@ -82,7 +82,8 @@ logic in `buildSrc/`.
   - `sync/`: `StateSync` carries the dev world, its players, the operators and the data of the
     plugin and of those it builds on into a new server and back out of the old one. `SyncPaths` is
     the only way from a received name to a file.
-  - `world/`: the dev world on the developer's disk, and the seed it started from.
+  - `world/`: the dev world on the developer's disk, and the seed it started from. `StoreLayout`
+    knows what is where in it.
   - `watch/`, `ui/`, `commands/`: file watching, terminal output, the Clikt commands. `DevCommand`
     is the root (`propel dev`), with `new`, `init`, `clean`, `exec` and `warm` below it. `ExecCommand`
     **mirrors `propel box exec`**: its JSON and exit codes are the same. `failureOf` is how
@@ -95,6 +96,7 @@ logic in `buildSrc/`.
   started, and `LatePlugins` loads them. `MdsClient` reads the session's metadata,
   `DeployLoginLatch` holds logins until the deploy is complete, `WorldSyncHandler` is the server's
   end of `StateSync`, and `WorldLayout` knows where a Paper version keeps its worlds and players.
+  `LevelDat` writes the `level.dat` that Paper since 26 has for its first world alone.
   `DevWorldRouter` sends players to the dev world instead of the void one, and `OtherDimensions`
   swaps the nether and the end.
 - **`agent`** — a Java agent without dependencies that records the CRC32 of the bytes each class was
@@ -238,6 +240,14 @@ since Paper cannot load them late. Such a snapshot is removed with its server. I
 `.propel/native`, apart from dynamic mode's in `.propel/dev-world`: it is the server's whole level.
 The companion does not run on Folia or Fabric: such a server gets the plugin alone, and no state is
 kept.
+
+**In both modes the world that is kept is a level like any other server's**, which Propel Box or
+`[world] path` takes as it is. The server has the dev world as a second one, and so in other places:
+the nether and the end are worlds beside it, its players are with the first one, and since 26 it has no
+`level.dat`. So what the two sides send has logical paths (`SyncPaths`), and each side has its own
+table of where those are, `WorldLayout` in the companion and `StoreLayout` in the CLI. The
+`level.dat` is made up at each pull, from the server's own, what the last one had and the world's
+settings. A dev world takes its settings from it only when it has no files of Paper's for them.
 
 What the level itself keeps in `data/` (scoreboards, command storage, maps, raids) starts over with a
 swap in dynamic mode. The server reads those files once, as it starts, and writes them from memory
