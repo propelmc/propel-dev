@@ -134,6 +134,7 @@ class CompanionSocketServer(
     private const val TYPE_FILES_DELTA = "filesDelta"
 
     private const val HANDSHAKE_TIMEOUT_MS = 5_000
+    private const val CLOSE_WAIT_MS = 500L
 
     /** A world of a hundred thousand files has a manifest of some ten megabytes. */
     private const val MAX_LINE = 1 shl 26
@@ -147,6 +148,7 @@ class CompanionSocketServer(
   private val writeLock = Any()
 
   private var serverSocket: ServerSocket? = null
+  private var acceptThread: Thread? = null
 
   // The single authenticated connection, guarded by writeLock. Replaced when a new client
   // authenticates; cleared when its reader hits EOF.
@@ -162,10 +164,11 @@ class CompanionSocketServer(
     serverSocket = ss
     ss.reuseAddress = true
     ss.bind(InetSocketAddress(port))
-    Thread(::acceptLoop, "propel-dev-ipc-accept").apply {
-      isDaemon = true
-      start()
-    }
+    acceptThread =
+        Thread(::acceptLoop, "propel-dev-ipc-accept").apply {
+          isDaemon = true
+          start()
+        }
     return ss.localPort
   }
 
@@ -496,7 +499,7 @@ class CompanionSocketServer(
     }
   }
 
-  /** Stops accepting and drops the client. Idempotent. */
+  /** Stops accepting, drops the client and leaves the port free for the next one. Idempotent. */
   override fun close() {
     closed = true
     try {
@@ -509,5 +512,8 @@ class CompanionSocketServer(
       client = null
       clientWriter = null
     }
+    // The system keeps the port open until a thread that waits for a connection on it has noticed.
+    // One that is in a handshake instead has let go of it, and must not hold up the server.
+    acceptThread?.join(CLOSE_WAIT_MS)
   }
 }
