@@ -65,8 +65,8 @@ internal data class DevOptions(
  * The program: `propel dev` runs `propel-dev` with what follows `dev` (`propel dev new x` is
  * `propel-dev new x`), so this is `propel dev` itself. Without a subcommand it is the dev session:
  * reads and checks everything the session needs, then hands over to [startSession], which returns
- * when it is over. `new`, `init`, `clean` and `warm` are its subcommands, and `--doctor` is what
- * `propel doctor` asks of it ([Doctor]).
+ * when it is over. `new`, `init`, `clean`, `exec` and `warm` are its subcommands, and `--doctor` is
+ * what `propel doctor` asks of it ([Doctor]).
  */
 internal class DevCommand(
     private val ui: TerminalUI,
@@ -131,6 +131,7 @@ internal class DevCommand(
         NewCommand(ui, prompts, warmUp = warmUp),
         InitCommand(ui, prompts, warmUp),
         CleanCommand(ui, prompts),
+        ExecCommand(ui, environment),
         WarmCommand(ui, warmUp),
     )
   }

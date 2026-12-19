@@ -80,6 +80,9 @@ internal class FakePropelHost : AutoCloseable {
   /** Holds back the answer to a checkpoint, whose successor is there by then. */
   @Volatile var checkpointAnswerGate = CountDownLatch(0)
 
+  /** What a server logs for a console command. */
+  @Volatile var console: (server: Server, line: String) -> List<String> = { _, _ -> emptyList() }
+
   /** The ids and names of servers that do not end when they are told to. */
   val immortal = CopyOnWriteArrayList<String>()
 
@@ -211,6 +214,7 @@ internal class FakePropelHost : AutoCloseable {
             if (Features.CHECKPOINT in features) checkpoint(id, body(request))
             else json(Problem("env_unsupported", "checkpoints need firecracker").json, 501)
         path.endsWith("/metadata") -> tell(id, body(request))
+        path.endsWith("/exec") -> exec(id, body(request))
         path.endsWith("/logs") -> logs(id, from = request.path.substringAfter("from=", "0").toInt())
         request.method == "DELETE" -> kill(id)
         else -> find(id)?.let { json(describe(it)) } ?: notFound(id)
@@ -401,6 +405,31 @@ internal class FakePropelHost : AutoCloseable {
     return json("""{"version":2}""")
   }
 
+  /** Waits for what is expected as Propel does, until the server ends or the time is up. */
+  private fun exec(id: String, request: JsonObject): Reply {
+    val server = find(id) ?: return notFound(id)
+    val line = request.get("line").asString
+    events += "exec $line"
+    val lines = console(server, line)
+    val logged = JsonArray().apply { lines.forEach(::add) }
+    val expect = request.get("expect")?.takeUnless { it.isJsonNull }?.asString
+    val match = expect?.let { wanted -> lines.indexOfFirst { Regex(wanted) in it } }
+    if (match == null || match >= 0) {
+      val shown = if (match == null) lines else lines.take(match + 1)
+      val answer = JsonObject()
+      answer.addProperty("matched", match != null)
+      answer.add("lines", JsonArray().apply { shown.forEach(::add) })
+      return json(answer.toString())
+    }
+    val deadline = System.nanoTime() + request.get("timeout_ms").asLong * NANOS_PER_MS
+    while (server.isUp && System.nanoTime() < deadline) Thread.sleep(LOG_POLL_MS)
+    if (!server.isUp) {
+      return json(Problem("internal", "guest closed the control channel").json, INTERNAL)
+    }
+    val problem = Problem("expect_not_matched", "no match", """{"lines":$logged}""")
+    return json(problem.json, UNPROCESSABLE)
+  }
+
   private fun kill(id: String): Reply {
     killProblem?.let {
       return problem(it)
@@ -479,6 +508,8 @@ internal class FakePropelHost : AutoCloseable {
     private const val NOT_FOUND = 404
     private const val CONFLICT = 409
     private const val UNPROCESSABLE = 422
+    private const val INTERNAL = 500
     private const val UNAVAILABLE = 503
+    private const val NANOS_PER_MS = 1_000_000L
   }
 }

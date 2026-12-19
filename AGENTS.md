@@ -68,7 +68,9 @@ logic in `buildSrc/`.
     out the mode and the server a build needs, `ServerHost` is Propel's side (one server at a time,
     by a name that only this project uses), `StateKeeper` fetches the state from the old server and
     makes it ready for the next, `Deployer` brings state and plugin into that one.
-    `PortRelay` is `--port`, for which Propel has no field.
+    `PortRelay` is `--port`, for which Propel has no field. `SessionRecord` (`.propel/session.json`)
+    tells `propel dev exec`, another process, which server has the plugin and whether a round is under
+    way; `RunningServer` is that side of it.
   - `server/`: `BaseSnapshots` comes to the snapshot every server of a session starts from:
     `LayeredSnapshotPreparer` makes it in layers, `BaseSnapshotPreparer` as a whole.
     `LayerZero` is the one place that asks for layer 0, looks for it and remembers it, and
@@ -82,7 +84,8 @@ logic in `buildSrc/`.
     the only way from a received name to a file.
   - `world/`: the dev world on the developer's disk, and the seed it started from.
   - `watch/`, `ui/`, `commands/`: file watching, terminal output, the Clikt commands. `DevCommand`
-    is the root (`propel dev`), with `new`, `init`, `clean` and `warm` below it. `failureOf` is how
+    is the root (`propel dev`), with `new`, `init`, `clean`, `exec` and `warm` below it. `ExecCommand`
+    **mirrors `propel box exec`**: its JSON and exit codes are the same. `failureOf` is how
     an error of Propel's reaches the user, by its class and error code alone, never its words.
 - **`gradle-plugin`** — `id("dev.propelmc")` in a user's build. The `propel { }` block generates
   `plugin.yml`; `propelMetadata` and `propelMetadataFast` write `metadata.json`.

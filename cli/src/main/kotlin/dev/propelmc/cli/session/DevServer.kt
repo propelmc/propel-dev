@@ -37,6 +37,9 @@ internal class DevServer(
   /** What it was restored from. Null until it has been made the session's. */
   var base: BaseSnapshot? = null
 
+  /** Whether the plugin has come up on it. */
+  var hasPlugin = false
+
   /** Saving the state stops the plugin, so that it writes what it has in memory. */
   var isPluginStopped = false
 
