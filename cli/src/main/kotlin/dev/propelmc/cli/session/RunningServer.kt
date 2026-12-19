@@ -5,15 +5,25 @@ import dev.propelmc.cli.propel.ExecResult
 import dev.propelmc.cli.propel.PropelApiException
 import dev.propelmc.cli.propel.PropelClient
 import java.io.File
+import java.util.concurrent.TimeUnit
 
-/** There is no server that a command could go to. The message and [hint] are for the user. */
-internal class NoServerException(val reason: Reason, val hint: String) : Exception(reason.message) {
-  enum class Reason(val message: String) {
-    NO_SESSION("No 'propel dev' is running in this project"),
-    SESSION_ENDED("The 'propel dev' of this project has ended"),
+/** There is no server that a command could go to. What its [reason] says is for the user. */
+internal class NoServerException(val reason: Reason) : Exception(reason.message) {
+  enum class Reason(val message: String, val hint: String) {
+    NO_SESSION("No 'propel dev' is running in this project", "Start one there with 'propel dev'"),
+
+    /** It is from before there was a [SessionRecord], or could not write one. */
+    SILENT_SESSION(
+        "The 'propel dev' of this project does not say which server it has",
+        "Stop it and start it again",
+    ),
+    CRASHED("The server stopped unexpectedly", "The next save starts a new one"),
 
     /** The last round came to nothing, and the session waits for a change. */
-    NO_SERVER("The plugin is not running on any server"),
+    NO_SERVER(
+        "The plugin is not running on any server",
+        "'propel dev' says why, and starts one with the next save",
+    ),
   }
 }
 
@@ -25,8 +35,6 @@ internal class RunningServer(
     private val projectDir: File,
     private val connect: () -> PropelClient,
 ) {
-  private var hasSeenSession = false
-
   /**
    * Has the console run a line once the plugin runs: first the session gets to finish what it is
    * at, however long that takes. If the server is replaced before the command is done, the next one
@@ -34,15 +42,20 @@ internal class RunningServer(
    * over.
    */
   fun exec(request: ExecRequest): ExecResult {
-    var server = await()
+    await() // Nobody wakes Propel for a server that is not there.
     connect().use { client ->
+      var server = await() // That may have taken a while.
       while (true) {
+        val began = System.nanoTime()
         try {
           return client.exec(server, request)
         } catch (e: PropelApiException) {
           if (e.code == PropelApiException.INVALID_ARGUMENT) throw e
-          // One that answered in time is still there, and so there is nothing to wait for.
-          if (e.code != PropelApiException.EXPECT_NOT_MATCHED) awaitNews(server)
+          // Only a server that was waited for to the last is certain to be there still. Propel also
+          // says that nothing matched when the log ended without it.
+          val took = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began)
+          val isThere = e.code == PropelApiException.EXPECT_NOT_MATCHED && took >= request.timeoutMs
+          if (!isThere) awaitNews(server)
           val next = await()
           if (next == server) throw e
           server = next
@@ -55,16 +68,17 @@ internal class RunningServer(
   private fun await(): String {
     while (true) {
       val session = session()
-      if (!session.working) {
-        return session.server ?: throw NoServerException(NoServerException.Reason.NO_SERVER, FIX)
-      }
+      if (!session.working) return session.server ?: throw NoServerException(whyNone(session))
       Thread.sleep(LOOK_MS)
     }
   }
 
+  private fun whyNone(session: SessionRecord) =
+      if (session.crashed) NoServerException.Reason.CRASHED else NoServerException.Reason.NO_SERVER
+
   /** A session takes a moment to notice that its [server] is gone. */
   private fun awaitNews(server: String) {
-    val deadline = System.nanoTime() + NEWS_MS * NANOS_PER_MS
+    val deadline = deadline()
     while (System.nanoTime() < deadline) {
       val session = session()
       if (session.working || session.server != server) return
@@ -72,20 +86,27 @@ internal class RunningServer(
     }
   }
 
+  /** What the session says. It may have only just begun, or be about to say something else. */
   private fun session(): SessionRecord {
-    val session = SessionRecord.read(projectDir)
-    if (session != null) return session.also { hasSeenSession = true }
-    throw if (hasSeenSession) NoServerException(NoServerException.Reason.SESSION_ENDED, START)
-    else NoServerException(NoServerException.Reason.NO_SESSION, START)
+    val deadline = deadline()
+    while (SessionLock.isHeld(projectDir)) {
+      SessionRecord.read(projectDir)?.let {
+        return it
+      }
+      if (System.nanoTime() >= deadline) {
+        throw NoServerException(NoServerException.Reason.SILENT_SESSION)
+      }
+      Thread.sleep(LOOK_MS)
+    }
+    throw NoServerException(NoServerException.Reason.NO_SESSION)
   }
+
+  private fun deadline() = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(NEWS_MS)
 
   private companion object {
     const val LOOK_MS = 50L
-    const val NANOS_PER_MS = 1_000_000L
 
-    /** Longer than [SessionLimits.watchMs], with time to look at the server. */
-    const val NEWS_MS = 3_000L
-    const val START = "Start one there with 'propel dev'"
-    const val FIX = "The session says why, and starts one with the next change"
+    /** The session looks that often, and may have to ask Propel then. */
+    val NEWS_MS = SessionLimits().watchMs + 2_500L
   }
 }

@@ -2,11 +2,14 @@ package dev.propelmc.cli.commands
 
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
+import com.github.ajalt.clikt.core.MultiUsageError
 import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.core.context
+import com.github.ajalt.clikt.core.parse
 import com.github.ajalt.clikt.core.subcommands
 import com.github.ajalt.clikt.output.MordantHelpFormatter
+import com.github.ajalt.clikt.output.ParameterFormatter
 import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
@@ -134,6 +137,21 @@ internal class DevCommand(
         ExecCommand(ui, environment),
         WarmCommand(ui, warmUp),
     )
+  }
+
+  /**
+   * What `main` runs. Arguments that `exec` does not take end as everything else that is wrong with
+   * them does, for scripts to tell.
+   */
+  fun parseArguments(args: List<String>) {
+    try {
+      parse(args)
+    } catch (e: UsageError) {
+      // Several at once come in one that belongs to no command.
+      val all = listOf(e) + (e as? MultiUsageError)?.errors.orEmpty()
+      val exec = all.firstNotNullOfOrNull { it.context?.command as? ExecCommand } ?: throw e
+      exec.refuse(e.formatMessage(exec.currentContext.localization, ParameterFormatter.Plain), args)
+    }
   }
 
   override fun help(context: Context) =

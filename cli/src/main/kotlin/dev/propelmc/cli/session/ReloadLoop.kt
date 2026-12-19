@@ -115,7 +115,7 @@ internal class ReloadLoop(
 
   /** The id of the server, if the plugin runs on it. */
   val playable: String?
-    get() = server?.takeIf { it.hasPlugin && !it.isPluginStopped }?.id
+    get() = server?.takeIf { it.isPluginRunning }?.id
 
   /** Throws [what] of the state away, and has a fresh server begin without it. */
   fun startOver(what: StartOver, changes: Changes): PhaseEnd = round { began ->
@@ -416,7 +416,6 @@ internal class ReloadLoop(
       lane.confirmFullSwap(baseline, delivery.output, plan.metadata)
       fresh.companion?.sendDeployComplete()
     }
-    fresh.hasPlugin = true
     val total = since(delivery.began)
     fresh.link.sendStatus(CompanionWire.STATE_READY, duration = total)
     ui.totalTime(total)

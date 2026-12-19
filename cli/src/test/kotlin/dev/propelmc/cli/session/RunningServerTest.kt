@@ -59,19 +59,18 @@ internal class RunningServerTest : SessionTestBase() {
   @Test
   fun `without a session there is no server, whatever one that was killed has left`() {
     assertEquals(Reason.NO_SESSION, refused { exec("list") })
-    val self = ProcessHandle.current().pid()
-    for (left in
-        listOf(
-            """{"pid":${Int.MAX_VALUE},"server":"ins_1"}""",
-            // Another process has its number by now.
-            """{"pid":$self,"startedAt":1,"server":"ins_1"}""",
-            "not a record",
-            "",
-        )) {
-      write(".propel/${SessionRecord.FILE}", left)
-      assertEquals(Reason.NO_SESSION, refused { exec("list") }, left)
-    }
+    write(".propel/session.json", """{"server":"ins_1"}""")
+    assertEquals(Reason.NO_SESSION, refused { exec("list") })
+    write(".propel/session.lock", "")
+    assertEquals(Reason.NO_SESSION, refused { exec("list") })
     assertEquals(emptyList<String>(), host.calls, "Propel is not even woken")
+  }
+
+  @Test
+  fun `a session that says nothing of use is not waited for without end`() {
+    beginAndWatch()
+    write(".propel/session.json", "{half of a")
+    assertEquals(Reason.SILENT_SESSION, refused { exec("list") })
   }
 
   @Test
@@ -137,10 +136,26 @@ internal class RunningServerTest : SessionTestBase() {
   }
 
   @Test
-  fun `a server that is gone is none, also before the session has noticed`() {
+  fun `a server that crashed is said to have, also before the session has noticed`() {
     beginAndWatch()
     host.console = { server, _ -> emptyList<String>().also { server.end() } }
-    assertEquals(Reason.NO_SERVER, refused { exec("stop", expect = "bye") })
+    assertEquals(Reason.CRASHED, refused { exec("crash", expect = "bye") })
+    assertEquals(Reason.CRASHED, refused { exec("list") })
+    host.console = { _, _ -> listOf("back") }
+    round(WATCHING) { save(body = 2) }
+    assertEquals(listOf("back"), exec("list").lines)
+  }
+
+  @Test
+  fun `a save that comes while Propel wakes up is waited for too`() {
+    sayWhoAnswers()
+    beginAndWatch()
+    val slowly = {
+      round(WATCHING) { save(1, "added") }
+      host.client()
+    }
+    val answer = RunningServer(project, slowly).exec(ExecRequest("list", null, 5_000))
+    assertEquals(listOf("ins_2 ran list"), answer.lines)
   }
 
   @Test
@@ -150,7 +165,7 @@ internal class RunningServerTest : SessionTestBase() {
     awaiting("the command") { "exec shop list" in host.events }
     running().stop()
     val e = assertThrows(ExecutionException::class.java) { answer.soon() }.cause
-    assertEquals(Reason.SESSION_ENDED, (e as NoServerException).reason)
+    assertEquals(Reason.NO_SESSION, (e as NoServerException).reason)
     assertNull(record())
     assertFalse(file(".propel/${SessionRecord.FILE}").exists())
   }

@@ -40,13 +40,15 @@ internal class CleanCommand(
 
   override fun run() {
     try {
-      if (stateDir.isDirectory) withoutSession(::clean) else clean()
+      clean()
     } finally {
       ui.endView()
     }
   }
 
+  /** Never held while the user thinks: to others it would look as if a session ran. */
   private fun withoutSession(work: () -> Unit) {
+    if (!stateDir.isDirectory) return work()
     val lock =
         try {
           SessionLock.take(projectDir)
@@ -65,6 +67,7 @@ internal class CleanCommand(
   }
 
   private fun clean() {
+    withoutSession {} // Before the user is asked about what cannot be done.
     // The lock stays: whoever waits for it would have another file than whoever comes after. The
     // record is none of the user's, and a session that was killed may have left it.
     val present = stateDir.listFiles().orEmpty().filter { it.name !in SESSION_FILES }
@@ -91,10 +94,12 @@ internal class CleanCommand(
       return
     }
 
-    ui.block {
-      doomed.forEach { delete(it) }
-      blank()
-      success("Clean. The next 'propel dev' starts with a fresh world")
+    withoutSession {
+      ui.block {
+        doomed.forEach { delete(it) }
+        blank()
+        success("Clean. The next 'propel dev' starts with a fresh world")
+      }
     }
   }
 

@@ -88,6 +88,7 @@ internal class PropelApiException(
 
     /** A console line was run, and what was expected of it never came. */
     const val EXPECT_NOT_MATCHED = "expect_not_matched"
+    const val GUEST_CRASHED = "guest_crashed"
     const val INVALID_ARGUMENT = "invalid_argument"
     const val KVM_ENTRY_FAILED = "infra_kvm_entry_failed"
 

@@ -411,24 +411,28 @@ internal class FakePropelHost : AutoCloseable {
     val line = request.get("line").asString
     events += "exec $line"
     val lines = console(server, line)
-    val logged = JsonArray().apply { lines.forEach(::add) }
     val expect = request.get("expect")?.takeUnless { it.isJsonNull }?.asString
-    val match = expect?.let { wanted -> lines.indexOfFirst { Regex(wanted) in it } }
-    if (match == null || match >= 0) {
-      val shown = if (match == null) lines else lines.take(match + 1)
-      val answer = JsonObject()
-      answer.addProperty("matched", match != null)
-      answer.add("lines", JsonArray().apply { shown.forEach(::add) })
-      return json(answer.toString())
+    val shown =
+        if (expect == null) lines
+        else
+            lines
+                .indexOfFirst { Regex(expect) in it }
+                .takeIf { it >= 0 }
+                ?.let { lines.take(it + 1) }
+    if (shown != null) {
+      return json("""{"matched":${expect != null},"lines":${arrayOf(shown)}}""")
     }
-    val deadline = System.nanoTime() + request.get("timeout_ms").asLong * NANOS_PER_MS
+    val deadline =
+        System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(request.get("timeout_ms").asLong)
     while (server.isUp && System.nanoTime() < deadline) Thread.sleep(LOG_POLL_MS)
     if (!server.isUp) {
       return json(Problem("internal", "guest closed the control channel").json, INTERNAL)
     }
-    val problem = Problem("expect_not_matched", "no match", """{"lines":$logged}""")
+    val problem = Problem("expect_not_matched", "no match", """{"lines":${arrayOf(lines)}}""")
     return json(problem.json, UNPROCESSABLE)
   }
+
+  private fun arrayOf(lines: List<String>) = JsonArray().apply { lines.forEach(::add) }
 
   private fun kill(id: String): Reply {
     killProblem?.let {
@@ -510,6 +514,5 @@ internal class FakePropelHost : AutoCloseable {
     private const val UNPROCESSABLE = 422
     private const val INTERNAL = 500
     private const val UNAVAILABLE = 503
-    private const val NANOS_PER_MS = 1_000_000L
   }
 }
