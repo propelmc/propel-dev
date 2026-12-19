@@ -212,6 +212,17 @@ internal data class HostAddress(val host: String, val port: Int) {
   }
 }
 
+/** `POST /v1/instances/{id}/exec` for the console. */
+internal data class ExecRequest(
+    val line: String,
+    /** A regular expression in the syntax of Rust's `regex`, or null to take what comes. */
+    val expect: String?,
+    val timeoutMs: Long,
+)
+
+/** What the server logged since, without its colours. A match is the last of [lines]. */
+internal data class ExecResult(val matched: Boolean = false, val lines: List<String> = emptyList())
+
 /** A line of the server's log. */
 internal data class LogLine(
     val offset: Long = 0,

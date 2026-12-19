@@ -74,6 +74,24 @@ abstract class PropelClientContract : PropelClientTestBase() {
   }
 
   @Test
+  fun `a console command is sent with what is expected of it`() {
+    val answer = """{"matched":true,"lines":["a","b"],"offset_from":1,"offset_to":9}"""
+    withClient({ json(answer) }) { client, daemon ->
+      val result = client.exec("ins_1", ExecRequest("list", "b", timeoutMs = 500))
+
+      assertEquals(ExecResult(matched = true, lines = listOf("a", "b")), result)
+      val request = daemon.requests.single()
+      assertEquals("POST /v1/instances/ins_1/exec", request.toString())
+      assertEquals(
+          JsonParser.parseString("""{"line":"list","expect":"b","timeout_ms":500}"""),
+          JsonParser.parseString(request.text),
+      )
+      client.exec("ins_1", ExecRequest("list", null, timeoutMs = 500))
+      assertEquals("""{"line":"list","timeout_ms":500}""", daemon.requests.last().text)
+    }
+  }
+
+  @Test
   fun `an answer without Propel's header is not Propel`() {
     val other = Reply {
       it.write((head(200, "content-length: 2", api = null) + "{}").toByteArray())

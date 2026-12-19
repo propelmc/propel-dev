@@ -113,6 +113,10 @@ internal class ReloadLoop(
   val dependencies: List<String>
     get() = states.dependencies.orEmpty()
 
+  /** The id of the server, if the plugin runs on it. */
+  val playable: String?
+    get() = server?.takeIf { it.isPluginRunning }?.id
+
   /** Throws [what] of the state away, and has a fresh server begin without it. */
   fun startOver(what: StartOver, changes: Changes): PhaseEnd = round { began ->
     take(changes)

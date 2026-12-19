@@ -62,6 +62,10 @@ internal class PropelApiException(
   val isAboutPlugins: Boolean
     get() = code in setOf(NOT_FOUND, INVALID_ARGUMENT, RECIPE_INVALID, DOWNLOAD_FAILED)
 
+  /** What the server logged while `expect_not_matched` was waited for. */
+  val output: List<String>
+    get() = lines("lines")
+
   private fun lines(name: String): List<String> =
       details
           ?.get(name)
@@ -80,13 +84,18 @@ internal class PropelApiException(
     const val ENV_UNSUPPORTED = "env_unsupported"
     const val NOT_IMPLEMENTED = "not_implemented"
     const val IN_USE = "in_use"
+    const val TIMEOUT = "timeout"
+
+    /** A console line was run, and what was expected of it never came. */
+    const val EXPECT_NOT_MATCHED = "expect_not_matched"
+    const val GUEST_CRASHED = "guest_crashed"
+    const val INVALID_ARGUMENT = "invalid_argument"
     const val KVM_ENTRY_FAILED = "infra_kvm_entry_failed"
 
     /** The snapshot was taken on a host that differs from this one, or by another Propel. */
     private const val SNAPSHOT_STALE = "snapshot_stale"
     private const val UNSUPPORTED_SNAPSHOT = "unsupported_snapshot"
 
-    private const val INVALID_ARGUMENT = "invalid_argument"
     private const val RECIPE_INVALID = "recipe_invalid"
     private const val DOWNLOAD_FAILED = "download_failed"
 

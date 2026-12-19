@@ -41,6 +41,14 @@ class CleanCommandTest : RenderTestBase() {
   }
 
   @Test
+  fun `what a killed session told of itself is not worth a word`() {
+    write(".propel/session.json", "{}")
+    val (cmd, t) = newCommand()
+    assertEquals(0, cmd.exitCode("--all", "--force"))
+    assertTrue(t.writes.any { it.contains("Nothing to clean") })
+  }
+
+  @Test
   fun `the default deletes the dev world and its seed digest, and says what it kept`() {
     worldAndLogs()
     val (cmd, t) = newCommand()

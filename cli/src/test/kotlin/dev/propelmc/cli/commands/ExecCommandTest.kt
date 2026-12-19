@@ -1,0 +1,242 @@
+package dev.propelmc.cli.commands
+
+import com.github.ajalt.clikt.core.CliktError
+import com.github.ajalt.clikt.testing.CliktCommandTestResult
+import com.github.ajalt.clikt.testing.test
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import dev.propelmc.cli.propel.CreateSnapshotRequest
+import dev.propelmc.cli.propel.InvalidPropelHostException
+import dev.propelmc.cli.propel.PropelClient
+import dev.propelmc.cli.propel.PropelProtocolException
+import dev.propelmc.cli.propel.PropelTooOldException
+import dev.propelmc.cli.propel.PropelUnreachableException
+import dev.propelmc.cli.propel.SpawnRequest
+import dev.propelmc.cli.session.SessionLock
+import dev.propelmc.cli.session.SessionRecord
+import dev.propelmc.cli.testing.FakePropelHost
+import dev.propelmc.cli.testing.RenderTestBase
+import dev.propelmc.cli.ui.RecordingTerminal
+import dev.propelmc.cli.ui.assertEmittedInOrder
+import dev.propelmc.cli.ui.assertViewClosed
+import java.io.IOException
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+/** What `propel dev exec` takes and says. `RunningServerTest` has how it finds the server. */
+class ExecCommandTest : RenderTestBase() {
+
+  private val host = FakePropelHost()
+  private lateinit var terminal: RecordingTerminal
+
+  private var lock: SessionLock? = null
+
+  @AfterEach
+  fun endPropel() {
+    lock?.close()
+    host.close()
+  }
+
+  private fun run(
+      vararg args: String,
+      environment: Map<String, String> = emptyMap(),
+      propel: () -> PropelClient = host::client,
+  ): CliktCommandTestResult {
+    val (ui, screen) = newUi(isTty = false)
+    terminal = screen
+    return ExecCommand(ui, environment, propel).test(*args)
+  }
+
+  /** A session that has come to rest with a server that answers [lines]. */
+  private fun serverThatSays(vararg lines: String) {
+    host.console = { _, _ -> lines.toList() }
+    val id =
+        host.client().use { client ->
+          client.spawnInstance(SpawnRequest(snapshot = snapshot(client), name = "dev-1")).id
+        }
+    sessionWith(SessionRecord(server = id))
+  }
+
+  private fun sessionWith(record: SessionRecord) {
+    lock = checkNotNull(SessionLock.take(canonicalTempDir))
+    SessionRecord.Keeper(canonicalTempDir, newUi().first).write(record)
+  }
+
+  private fun snapshot(client: PropelClient) =
+      client.createSnapshot(CreateSnapshotRequest("[server]")).id
+
+  private fun json(text: String): JsonObject = JsonParser.parseString(text).asJsonObject
+
+  private fun printed() = terminal.writes.joinToString("\n") { it.trimEnd() }.trim()
+
+  @Test
+  fun `prints what the server logged and nothing else`() {
+    serverThatSays("[12:00:00 INFO]: one", "[12:00:00 INFO]: two")
+    assertEquals(0, run("shop list").statusCode)
+    assertEquals("[12:00:00 INFO]: one\n[12:00:00 INFO]: two", printed())
+  }
+
+  @Test
+  fun `with --expect it prints the line that matched`() {
+    serverThatSays("loading", "3 shops", "done")
+    assertEquals(0, run("shop list", "--expect", "\\d+ shops").statusCode)
+    assertEquals("3 shops", printed())
+  }
+
+  @Test
+  fun `a line that never comes is 10, and shows what came`() {
+    serverThatSays("no shops")
+    assertEquals(10, run("shop list", "--expect", "\\d+ shops", "--timeout", "50ms").statusCode)
+    terminal.assertEmittedInOrder(
+        "\"shop list\" printed nothing that matches \"\\d+ shops\"",
+        "no shops",
+    )
+    terminal.assertViewClosed()
+  }
+
+  @Test
+  fun `its JSON is that of Propel Box`() {
+    serverThatSays("3 shops", "done")
+    assertEquals(0, run("shop list", "--expect", "shops", "--json").statusCode)
+    val found = """{"line":"shop list","expect":"shops","matched":"3 shops","lines":["3 shops"]}"""
+    assertEquals(json(found), json(printed()))
+
+    assertEquals(0, run("shop list", environment = mapOf("PROPEL_JSON" to "1")).statusCode)
+    val all = """{"line":"shop list","expect":null,"matched":null,"lines":["3 shops","done"]}"""
+    assertEquals(json(all), json(printed()))
+
+    val failed = run("shop list", "--json", "--expect", "never", "--timeout", "50ms")
+    assertEquals(10, failed.statusCode)
+    assertEquals("", printed())
+    val error = json(failed.stderr).getAsJsonObject("error")
+    assertEquals("expect_not_matched", error.get("code").asString)
+    assertEquals(false, error.get("retryable").asBoolean)
+    assertEquals(2, error.getAsJsonObject("details").getAsJsonArray("lines").size())
+  }
+
+  @Test
+  fun `without a session it says how to start one`() {
+    assertEquals(14, run("list").statusCode)
+    terminal.assertEmittedInOrder("No 'propel dev' is running", "Start one there with 'propel dev'")
+    terminal.assertViewClosed()
+    val error = json(run("list", "--json").stderr).getAsJsonObject("error")
+    assertEquals("not_found", error.get("code").asString)
+    assertEquals("Start one there with 'propel dev'", error.get("hint").asString)
+  }
+
+  @Test
+  fun `without a server that has the plugin it is 12`() {
+    sessionWith(SessionRecord())
+    assertEquals(12, run("list").statusCode)
+    terminal.assertEmittedInOrder("The plugin is not running on any server")
+  }
+
+  @Test
+  fun `a server that crashed is 11`() {
+    sessionWith(SessionRecord(crashed = true))
+    assertEquals(11, run("list").statusCode)
+    terminal.assertEmittedInOrder("The server stopped unexpectedly")
+  }
+
+  @Test
+  fun `without Propel it is 13`() {
+    serverThatSays()
+    val gone = { throw PropelUnreachableException("nobody there") }
+    assertEquals(13, run("list", propel = gone).statusCode)
+    terminal.assertEmittedInOrder("nobody there", "propel doctor")
+    val error = json(run("list", "--json", propel = gone).stderr).getAsJsonObject("error")
+    assertEquals("daemon_unreachable", error.get("code").asString)
+    assertTrue(error.get("retryable").asBoolean)
+  }
+
+  @Test
+  fun `what else keeps it from Propel has the code of its kind`() {
+    serverThatSays()
+    val codes =
+        mapOf(
+            PropelProtocolException("odd") to 13,
+            PropelTooOldException(listOf("x")) to 13,
+            InvalidPropelHostException("nowhere") to 14,
+            IOException("broken") to 1,
+        )
+    for ((problem, code) in codes) {
+      assertEquals(code, run("list", propel = { throw problem }).statusCode, problem.message)
+      terminal.assertViewClosed()
+    }
+  }
+
+  @Test
+  fun `what is no console line gets nowhere`() {
+    for (wrong in listOf("", "  ", "say a\nop b", "say \u001b[31m")) {
+      assertEquals(14, run(wrong).statusCode, wrong)
+      terminal.assertEmittedInOrder("The command is one line")
+    }
+    assertEquals(emptyList<String>(), host.calls)
+  }
+
+  /** As `propel dev exec` is run, for what never gets as far as the command. */
+  private fun runAll(vararg args: String): Int {
+    val (ui, screen) = newUi(isTty = false)
+    terminal = screen
+    val root = DevCommand(ui, newPrompts(screen), environment = emptyMap())
+    return try {
+      root.parseArguments(args.toList())
+      0
+    } catch (e: CliktError) {
+      e.statusCode
+    }
+  }
+
+  @Test
+  fun `arguments that it does not take are 14 too, but not those of other commands`() {
+    assertEquals(14, runAll("exec"))
+    terminal.assertEmittedInOrder("missing argument COMMAND", "propel dev exec --help")
+    terminal.assertViewClosed()
+    assertEquals(14, runAll("exec", "shop", "list"))
+    assertEquals(14, runAll("exec", "list", "--bogus"))
+    assertEquals(14, runAll("exec", "list", "--bogus", "--json"))
+    assertEquals("", printed(), "that goes to stderr")
+    assertEquals(14, runAll("exec", "shop", "list", "--bogus", "--nope"), "several at once")
+    terminal.assertEmittedInOrder("--bogus", "--nope", "propel dev exec --help")
+    assertEquals(0, runAll("exec", "--help"))
+    assertEquals(1, runAll("clean", "--bogus"))
+  }
+
+  @Test
+  fun `a timeout is a duration, in seconds where no unit is given`() {
+    serverThatSays()
+    for (wrong in listOf("soon", "", "-1s")) {
+      assertEquals(14, run("list", "--timeout=$wrong").statusCode, wrong)
+      terminal.assertEmittedInOrder("is no duration")
+    }
+    for (right in listOf("30", "2m", " 500ms ", "0")) {
+      assertEquals(0, run("list", "--timeout", right).statusCode, right)
+    }
+  }
+
+  @Test
+  fun `the exit codes are those of Propel Box`() {
+    val expected =
+        mapOf(
+            "expect_not_matched" to 10,
+            "timeout" to 10,
+            "guest_crashed" to 11,
+            "plugin_failed" to 12,
+            "daemon_unreachable" to 13,
+            "unauthorized" to 13,
+            "version_mismatch" to 13,
+            "capacity_exhausted" to 13,
+            "env_unsupported" to 13,
+            "not_implemented" to 13,
+            "infra_kvm_entry_failed" to 13,
+            "in_use" to 13,
+            "invalid_argument" to 14,
+            "not_found" to 14,
+            "internal" to 1,
+        )
+    assertEquals(expected, expected.mapValues { (code, _) -> ExecCommand.exitCodeOf(code) })
+    assertTrue(run("--help").stdout.contains("--expect"))
+  }
+}

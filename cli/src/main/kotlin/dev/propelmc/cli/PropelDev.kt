@@ -1,6 +1,6 @@
 package dev.propelmc.cli
 
-import com.github.ajalt.clikt.core.main
+import com.github.ajalt.clikt.parsers.CommandLineParser
 import dev.propelmc.cli.commands.DevCommand
 import dev.propelmc.cli.propel.PropelEnvironment
 import dev.propelmc.cli.ui.AnsiTerminal
@@ -20,5 +20,6 @@ fun main(args: Array<String>) {
   Runtime.getRuntime()
       .addShutdownHook(Thread({ prompts.restoreTerminalIfNeeded() }, "terminal-restore"))
   val ui = TerminalUI(terminal, quiet = PropelEnvironment().quiet)
-  DevCommand(ui, prompts).main(args)
+  val command = DevCommand(ui, prompts)
+  CommandLineParser.main(command) { command.parseArguments(args.toList()) }
 }

@@ -6,6 +6,7 @@ import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.channels.OverlappingFileLockException
 import java.nio.file.Files
+import java.nio.file.Path
 import java.nio.file.StandardOpenOption.CREATE
 import java.nio.file.StandardOpenOption.WRITE
 
@@ -15,12 +16,36 @@ internal class SessionLock private constructor(private val channel: FileChannel)
 
   companion object {
     const val FILE = "session.lock"
+    private const val ATTEMPTS = 5
+    private const val PAUSE_MS = 20L
 
-    /** Null when another session has it. */
+    /** Null when another session has it. One that only looks ([isHeld]) has it for a moment. */
     fun take(projectDir: File): SessionLock? {
-      val state = File(projectDir, CleanCommand.STATE_DIR).toPath()
-      Files.createDirectories(state)
-      val channel = FileChannel.open(state.resolve(FILE), CREATE, WRITE)
+      val file = fileIn(projectDir)
+      Files.createDirectories(file.parent)
+      repeat(ATTEMPTS - 1) {
+        tryTake(file)?.let {
+          return it
+        }
+        Thread.sleep(PAUSE_MS)
+      }
+      return tryTake(file)
+    }
+
+    /** Whether a session runs in [projectDir], or a `propel dev clean`. */
+    fun isHeld(projectDir: File): Boolean {
+      val file = fileIn(projectDir)
+      if (!Files.exists(file)) return false
+      val lock = tryTake(file) ?: return true
+      lock.close()
+      return false
+    }
+
+    private fun fileIn(projectDir: File): Path =
+        File(projectDir, CleanCommand.STATE_DIR).toPath().resolve(FILE)
+
+    private fun tryTake(file: Path): SessionLock? {
+      val channel = FileChannel.open(file, CREATE, WRITE)
       val held =
           try {
             channel.tryLock()

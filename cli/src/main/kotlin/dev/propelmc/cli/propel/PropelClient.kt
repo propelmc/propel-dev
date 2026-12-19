@@ -205,6 +205,18 @@ internal class PropelClient(
   /** A server that lives, or null when there is none of that id any more. */
   fun getInstance(id: String): Instance? = find(instance(id))
 
+  /**
+   * Has a server's console run a line, and returns what it logged: up to the first line that
+   * matches the regular expression [ExecRequest.expect], or until it goes quiet without one. Waits
+   * for [ExecRequest.timeoutMs], after which it is [PropelApiException.EXPECT_NOT_MATCHED].
+   */
+  fun exec(id: String, request: ExecRequest): ExecResult {
+    val body = gson.toJsonTree(request)
+    return read(
+        call(jsonRequest("POST", "${instance(id)}/exec", body, budgetMs = request.timeoutMs))
+    )
+  }
+
   /** Stops a server. One that is gone already is fine. */
   fun killInstance(id: String) {
     call("DELETE", "${instance(id)}?ignore_missing=true")

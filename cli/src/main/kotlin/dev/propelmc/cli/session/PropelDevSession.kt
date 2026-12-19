@@ -65,6 +65,9 @@ internal class PropelDevSession(
   private var stopping = false
   @Volatile private var host: ServerHost? = null
 
+  /** Null until the project is this session's. */
+  private var record: SessionRecord.Keeper? = null
+
   /** Everything to let go of at the end, the last one first. */
   private val opened = ArrayDeque<AutoCloseable>()
 
@@ -114,6 +117,7 @@ internal class PropelDevSession(
   private fun finish() {
     try {
       ui.clearPinnedFooter()
+      record?.write(WORKING) // The server is about to go, so nobody is to turn to it any more.
       while (true) {
         val next = opened.removeLastOrNull() ?: break
         try {
@@ -146,15 +150,28 @@ internal class PropelDevSession(
     readKeys()
     // Before anything else goes, the world is saved and the server ended.
     AutoCloseable(loop::close).closedAtTheEnd()
-    ui.phase { loop.start().also { hint(loop.dependencies) } }
+    round(loop) { loop.start().also { hint(loop.dependencies) } }
     while (true) turn(loop)
+  }
+
+  /** One round of [loop], which whoever wants something of the server waits for. */
+  private fun round(
+      loop: ReloadLoop,
+      isCrash: Boolean = false,
+      body: TerminalUI.() -> TerminalUI.PhaseEnd,
+  ) {
+    ui.phase {
+      record?.write(WORKING)
+      body().also { record?.write(SessionRecord(server = loop.playable, crashed = isCrash)) }
+    }
   }
 
   /** Waits for something to happen, and deals with all of it at once. */
   private fun turn(loop: ReloadLoop) {
     val first = events.poll(services.limits.watchMs, TimeUnit.MILLISECONDS)
     if (first == null) {
-      if (loop.isServerWell()) loop.useQuietTime() else ui.phase { loop.reportCrash() }
+      if (loop.isServerWell()) loop.useQuietTime()
+      else round(loop, isCrash = true) { loop.reportCrash() }
       return
     }
     val batch = mutableListOf(first).also { events.drainTo(it) }
@@ -165,7 +182,7 @@ internal class PropelDevSession(
     if (keys.isEmpty() && !isChange) return
 
     val changes = Changes(paths, sorted.changesServer, force = Key.SWAP in keys)
-    ui.phase {
+    round(loop) {
       if (isChange) change("Change detected: ${shown(paths)}")
       when {
         Key.RESET_WORLD in keys -> {
@@ -205,6 +222,7 @@ internal class PropelDevSession(
                 listOf("Stop it first: both would write the same dev world"),
             )
     held.closedAtTheEnd()
+    record = SessionRecord.Keeper(options.projectDir, ui).closedAtTheEnd().apply { write(WORKING) }
   }
 
   private fun openRelay(): PortRelay? {
@@ -274,5 +292,9 @@ internal class PropelDevSession(
     if (dependencies.isEmpty()) return
     val whose = dependencies.singleOrNull() ?: "the ${dependencies.size} plugins yours builds on"
     ui.status("${Key.RESET_DEPENDENCIES.howTo}: new data for $whose")
+  }
+
+  private companion object {
+    val WORKING = SessionRecord(working = true)
   }
 }

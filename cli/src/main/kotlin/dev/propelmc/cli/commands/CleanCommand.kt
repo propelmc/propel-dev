@@ -8,6 +8,7 @@ import com.github.ajalt.clikt.parameters.options.option
 import dev.propelmc.cli.session.DevState
 import dev.propelmc.cli.session.Key
 import dev.propelmc.cli.session.SessionLock
+import dev.propelmc.cli.session.SessionRecord
 import dev.propelmc.cli.ui.InteractivePrompts
 import dev.propelmc.cli.ui.TerminalUI
 import dev.propelmc.cli.util.Platform
@@ -39,13 +40,15 @@ internal class CleanCommand(
 
   override fun run() {
     try {
-      if (stateDir.isDirectory) withoutSession(::clean) else clean()
+      clean()
     } finally {
       ui.endView()
     }
   }
 
+  /** Never held while the user thinks: to others it would look as if a session ran. */
   private fun withoutSession(work: () -> Unit) {
+    if (!stateDir.isDirectory) return work()
     val lock =
         try {
           SessionLock.take(projectDir)
@@ -64,8 +67,10 @@ internal class CleanCommand(
   }
 
   private fun clean() {
-    // The lock stays: whoever waits for it would have another file than whoever comes after.
-    val present = stateDir.listFiles().orEmpty().filter { it.name != SessionLock.FILE }
+    withoutSession {} // Before the user is asked about what cannot be done.
+    // The lock stays: whoever waits for it would have another file than whoever comes after. The
+    // record is none of the user's, and a session that was killed may have left it.
+    val present = stateDir.listFiles().orEmpty().filter { it.name !in SESSION_FILES }
     val (doomed, kept) =
         present
             .flatMap { if (all || it.name != DevState.NATIVE_DIR) listOf(it) else contentsOf(it) }
@@ -89,10 +94,12 @@ internal class CleanCommand(
       return
     }
 
-    ui.block {
-      doomed.forEach { delete(it) }
-      blank()
-      success("Clean. The next 'propel dev' starts with a fresh world")
+    withoutSession {
+      ui.block {
+        doomed.forEach { delete(it) }
+        blank()
+        success("Clean. The next 'propel dev' starts with a fresh world")
+      }
     }
   }
 
@@ -139,6 +146,8 @@ internal class CleanCommand(
   companion object {
     /** A project's local, uncommitted state. */
     const val STATE_DIR = ".propel"
+
+    private val SESSION_FILES = setOf(SessionLock.FILE, SessionRecord.FILE)
 
     /** A mode's dev world and the digest of its seed. The native mode has a directory for its. */
     private val WORLD_STATE = setOf(DevWorldStore.DIRECTORY, SeedWorldTracker.DIGEST_FILE)

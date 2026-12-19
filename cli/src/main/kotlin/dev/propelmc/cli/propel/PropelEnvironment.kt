@@ -16,7 +16,7 @@ import java.nio.file.Path
  * | `PROPEL_ENGINE`  | the runtime's program, which [PropelConnection] asks where it is |
  * | `PROPEL_HOME`    | `propel`'s directory, where Propel Dev keeps its cache too       |
  * | `PROPEL_HOST`    | `--host`: a runtime elsewhere                                    |
- * | `PROPEL_JSON`    | `--json`: `--doctor` answers in JSON                             |
+ * | `PROPEL_JSON`    | `--json`: `--doctor` and `exec` answer in JSON                   |
  * | `PROPEL_QUIET`   | `--quiet`: no header, nor what only decorates (`TerminalUI`)     |
  * | `PROPEL_VERBOSE` | how many `-v`: the runtime's own words below an error            |
  *

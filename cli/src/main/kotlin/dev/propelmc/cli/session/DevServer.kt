@@ -40,6 +40,10 @@ internal class DevServer(
   /** Saving the state stops the plugin, so that it writes what it has in memory. */
   var isPluginStopped = false
 
+  /** Once it has been served. Without a companion it came with the plugin, and gets no state. */
+  val isPluginRunning: Boolean
+    get() = (state != null || companion == null) && !isPluginStopped
+
   /** For what can do without a companion. */
   val link: CompanionLink
     get() = companion ?: NoCompanion

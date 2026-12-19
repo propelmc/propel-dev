@@ -10,6 +10,7 @@ propel dev new         # a new plugin project, in Java or Kotlin
 propel dev init        # add Propel Dev to an existing Gradle project
 propel dev clean       # delete the dev world
 propel dev warm        # prepare the base server ahead of the first start
+propel dev exec CMD    # run a console command on the running dev server
 ```
 
 ## The dev session
@@ -55,6 +56,32 @@ a command is to set up in one of them belongs in the plugin's data: do it in the
 The world is kept in `.propel/`, which belongs in `.gitignore`. Without a `propel.toml` the session asks
 once about the Minecraft EULA; `propel dev init` writes a recipe instead. `propel dev clean` deletes the
 world and all data, and refuses while a session runs, where `r` + Enter does the same.
+
+### Console commands from a script
+
+`propel dev exec` runs a console command on the server of the session that runs in this project, from
+another terminal, a script or an agent. It needs no name or id, also not after a reload:
+
+```bash
+propel dev exec "myplugin status" --expect "ready"
+```
+
+It prints what the server logs in answer, also messages that a plugin sends as chat components. With
+`--expect` it waits for a line that matches the regular expression and prints that one alone. Use it for
+anything that answers late: without it, the command ends as soon as the log is quiet.
+
+While the session builds or reloads, the command waits for that, so it meets the plugin as you last saved
+it. A command that a reload interrupts is sent to the new server as well.
+
+| Option           |                                                          |
+|------------------|----------------------------------------------------------|
+| `--expect REGEX` | wait for a line that matches, and fail without one       |
+| `--timeout DUR`  | how long that may take (`30s`), not counting the session |
+| `--json`         | `{line, expect, matched, lines}`, errors on stderr       |
+
+It exits with `0`, or as `propel box` does: `10` when the expected line did not come, `11` when the server
+crashed, `12` when the plugin is on no server because the last reload failed, `13` when Propel's runtime
+does not answer, and `14` for a wrong argument or when no session runs here.
 
 ### The first start
 
