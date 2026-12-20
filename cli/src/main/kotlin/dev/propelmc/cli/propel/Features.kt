@@ -6,7 +6,8 @@ package dev.propelmc.cli.propel
  * them before it plans, instead of trying a route and reading its refusal:
  * - without one of [REQUIRED] it does not start at all ([requireAll]);
  * - without [CHECKPOINT] (a gVisor runtime) a server is built as a whole, never in layers;
- * - without [PLUGINS_RESOLVE] the jars of published plugins are known only from the cache.
+ * - without [PLUGINS_RESOLVE] the jars of published plugins are known only from the cache;
+ * - without [COOL] a snapshot that no server needs any more leaves the memory when Propel sees fit.
  *
  * A runtime from before the field sends none, and so lacks every one.
  */
@@ -25,6 +26,9 @@ internal class Features(names: Collection<String>) {
   val resolvesPlugins: Boolean
     get() = PLUGINS_RESOLVE in this
 
+  val coolsSnapshots: Boolean
+    get() = COOL in this
+
   /** This, or a [PropelTooOldException] when one of [REQUIRED] is missing. */
   fun requireAll(): Features {
     if (missing.isNotEmpty()) throw PropelTooOldException(missing)
@@ -39,6 +43,7 @@ internal class Features(names: Collection<String>) {
     const val RENEW_ENTROPY = "guest.renew_entropy"
     const val CHECKPOINT = "instances.checkpoint"
     const val PLUGINS_RESOLVE = "plugins.resolve"
+    const val COOL = "snapshots.cool"
 
     /**
      * What every session takes: the blobs carry the plugins, the metadata the session's token, and

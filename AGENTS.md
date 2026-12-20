@@ -60,8 +60,7 @@ logic in `buildSrc/`.
     endpoint refuses or the token is refused; `PROPEL_HOST` (with `PROPEL_API_TOKEN`) skips it.
     `PropelEnvironment` is what the front door hands over. `PropelClient` has one function per
     endpoint. `Features` is what the runtime offers: without a required one nothing starts (`propel
-    update`), without `instances.checkpoint` or `plugins.resolve` the plan does without, never trying
-    a route to read its refusal. **Mirrors `docs/api-v1.md` of the runtime (`propelmc/engine`).**
+    update`), without another the plan does without, never trying a route to read its refusal. **Mirrors `docs/api-v1.md` of the runtime (`propelmc/engine`).**
   - `session/`: the dev loop. `PropelDevSession` collects what happens (saves, keys, a server that
     is gone) and has `ReloadLoop` deal with it, round by round, on one thread. Each round compiles
     once. `EarlyStart` is the first round's server, started while Gradle still compiles.

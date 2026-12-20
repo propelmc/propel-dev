@@ -50,6 +50,8 @@ internal class Builder(
     val connectMs: Long,
     /** For the plugins to arrive, and for all of them to load. */
     val installMs: Long,
+    /** Hears of each snapshot that Propel has in memory for this, whatever comes of it. */
+    val onLoaded: (snapshot: String) -> Unit = {},
 )
 
 /** [successor] is the live server that [base] was made in, if one had to be. */
@@ -182,6 +184,7 @@ internal class LayeredSnapshotPreparer(
       onProgress: (BuildProgress) -> Unit,
   ): Prepared {
     val bare = layerZero.build(client, work.order, onProgress)
+    builder.onLoaded(bare.id)
     // Another session may have had layer 0 built before, and made this one's layer 1 on it.
     lookup.find(client, work.nameOn(bare.id))?.let {
       return Prepared(work.base(it.copy(cached = true)).copy(isRemembered = true))
@@ -218,6 +221,7 @@ internal class LayeredSnapshotPreparer(
     var taken: Checkpoint? = null
     try {
       client.killInstance(builder.name)
+      builder.onLoaded(bare.id)
       // It ends up in the memory of the snapshot, so it is good for this one server alone.
       val token = ServerMetadata.newToken()
       val instance = start(client, bare, builder, token)

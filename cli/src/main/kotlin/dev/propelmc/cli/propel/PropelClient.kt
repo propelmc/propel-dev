@@ -29,7 +29,7 @@ internal class PropelClient(
       val callMs: Long = 600_000,
       /** For the next byte. Propel sends something every 10 s at the latest. */
       val idleMs: Long = 60_000,
-      /** For a health probe, so a hung daemon does not stall startup for minutes. */
+      /** For what Propel answers at once, so a hung daemon does not stall a session for minutes. */
       val healthMs: Long = 10_000,
   )
 
@@ -244,13 +244,29 @@ internal class PropelClient(
    * The snapshot of that id, usable or not, or null when there is none. By a name, it is the newest
    * usable one of those that have it, if there is one.
    */
-  fun getSnapshot(idOrName: String): Snapshot? = find("/v1/snapshots/${encode(idOrName)}")
+  fun getSnapshot(idOrName: String): Snapshot? = find(snapshot(idOrName))
 
   /** Removes a snapshot that no server runs from any more. One that is gone already is fine. */
   fun removeSnapshot(id: String) =
-      exchange(request("DELETE", "/v1/snapshots/${encode(id)}")) { response ->
+      exchange(request("DELETE", snapshot(id))) { response ->
         if (!response.isSuccess && response.status != HTTP_NOT_FOUND) throw errorFrom(response)
       }
+
+  /**
+   * Says that no server is to come from a snapshot for now, so that it need not stay in memory. It
+   * is still there, and the next server from it takes half a second longer. Propel keeps one that
+   * somebody else's server runs from, and drops the others by itself if it is not told, so this
+   * never fails.
+   */
+  fun coolSnapshot(id: String) {
+    try {
+      if (!features.coolsSnapshots) return
+      val limit = minOf(timeouts.callMs, timeouts.healthMs)
+      call(request("POST", "${snapshot(id)}/cool", headerTimeoutMs = limit))
+    } catch (_: PropelException) {
+      // What is wrong with Propel, the next call that matters says.
+    }
+  }
 
   /** Replaces what the server's metadata service answers. Returns the new version. */
   fun setMetadata(id: String, metadata: JsonElement): Long {
@@ -264,10 +280,6 @@ internal class PropelClient(
   // ── Requests ────────────────────────────────────────────────────────
 
   private fun instance(id: String) = "/v1/instances/${encode(id)}"
-
-  /** Percent-encodes one path segment; [URLEncoder] is for forms, where a space is a plus. */
-  private fun encode(segment: String) =
-      URLEncoder.encode(segment, Charsets.UTF_8).replace("+", "%20")
 
   private fun request(
       method: String,
@@ -436,3 +448,8 @@ internal class PropelClient(
 
 private fun JsonObject.primitive(name: String): String? =
     get(name)?.takeIf { it.isJsonPrimitive }?.asString
+
+private fun snapshot(idOrName: String) = "/v1/snapshots/${encode(idOrName)}"
+
+/** Percent-encodes one path segment; [URLEncoder] is for forms, where a space is a plus. */
+private fun encode(segment: String) = URLEncoder.encode(segment, Charsets.UTF_8).replace("+", "%20")

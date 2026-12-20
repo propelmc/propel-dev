@@ -34,6 +34,9 @@ internal class FakePropelHost : AutoCloseable {
 
   /** The lock that came with each, or an empty one. */
   val locks = CopyOnWriteArrayList<String>()
+
+  /** The snapshots that went from memory as nobody needs them any more. */
+  val cooled = CopyOnWriteArrayList<String>()
   val servers = CopyOnWriteArrayList<Server>()
   val live: Server?
     get() = servers.lastOrNull { it.isUp }
@@ -43,6 +46,7 @@ internal class FakePropelHost : AutoCloseable {
   @Volatile var spawnProblem: Problem? = null
   @Volatile var resetProblem: Problem? = null
   @Volatile var removeProblem: Problem? = null
+  @Volatile var coolProblem: Problem? = null
   @Volatile var killProblem: Problem? = null
   @Volatile var resolveProblem: Problem? = null
   @Volatile var blobProblem: Problem? = null
@@ -198,7 +202,7 @@ internal class FakePropelHost : AutoCloseable {
           if (Features.PLUGINS_RESOLVE in features) resolve(body(request)) else notFound(id)
       "snapshots" ->
           when (request.method) {
-            "POST" -> build(body(request))
+            "POST" -> if (path.endsWith("/cool")) cool(id) else build(body(request))
             "DELETE" -> removeSnapshot(id)
             else -> look(id)
           }
@@ -324,6 +328,16 @@ internal class FakePropelHost : AutoCloseable {
     val id = synchronized(snapshots) { namesOfSnapshots[idOrName] } ?: idOrName
     val input = synchronized(snapshots) { snapshots[id] } ?: return notFound(id)
     return json("""{"id":"$id","eligible":${input.isNotEmpty() || id in seemUsable}}""")
+  }
+
+  /** Not among the [events], where it would be in the way of what happens to the servers. */
+  private fun cool(id: String): Reply {
+    coolProblem?.let {
+      return problem(it)
+    }
+    val isUsed = servers.any { it.isUp && it.snapshot == id }
+    if (!isUsed) cooled += id
+    return json("""{"id":"$id","hot":"${if (isUsed) "stays" else "gone"}"}""")
   }
 
   private fun removeSnapshot(id: String): Reply {
@@ -489,7 +503,9 @@ internal class FakePropelHost : AutoCloseable {
   }
 
   companion object {
-    /** Every feature of a Firecracker runtime, as `docs/api-v1.md` lists them. */
+    /**
+     * The features of a Firecracker runtime that matter here, by their names in its API document.
+     */
     val FIRECRACKER =
         setOf(
             "blobs",
@@ -499,6 +515,7 @@ internal class FakePropelHost : AutoCloseable {
             "instances.metadata",
             "networks",
             "plugins.resolve",
+            "snapshots.cool",
             "snapshots.remote",
             "volumes",
         )

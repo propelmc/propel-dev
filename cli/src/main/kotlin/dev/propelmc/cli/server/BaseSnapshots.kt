@@ -179,8 +179,12 @@ internal class BaseSnapshots(
         null
       }
 
-  /** Has the layer 0 of [BaseSnapshot.toWarm] made. Any thread may call it. */
-  fun warm(client: PropelClient, order: SnapshotOrder): WarmResult = layerZero.warm(client, order)
+  /**
+   * Has the layer 0 of [BaseSnapshot.toWarm] made, for a later time: the session has a server from
+   * another snapshot now. Any thread may call it.
+   */
+  fun warm(client: PropelClient, order: SnapshotOrder): WarmResult =
+      layerZero.warm(client, order).also { if (!it.alreadyWarm) client.coolSnapshot(it.snapshot) }
 
   /** The [known] snapshot, if a server can be restored from it. Has nothing built. */
   fun look(client: PropelClient, known: RememberedSnapshot): BaseSnapshot? {
