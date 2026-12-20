@@ -48,6 +48,8 @@ class CompanionMessageHandler(
     /** Who waits for the plugin to load. */
     private val loginLatch: DeployLoginLatch =
         DeployLoginLatch(plugin.server.pluginManager, plugin.logger),
+    /** Starts the plugins that are there before the dev world is, once all files have come. */
+    private val beforeWorld: () -> Unit = {},
 ) {
   companion object {
     /** Streamed stage sent when a load request is accepted for dispatch. */
@@ -284,6 +286,7 @@ class CompanionMessageHandler(
    */
   fun handleWorldRefresh(request: HostWorldRefreshRequest) {
     answerWorldReport(request.requestId, HostWorldOp.REFRESH, request.worldName) {
+      beforeWorld()
       it.refresh(request.worldName, request.generation)
     }
   }

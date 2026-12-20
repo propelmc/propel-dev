@@ -165,7 +165,7 @@ class StateSyncTest {
             { sync.pull(scope) },
             { id ->
               companion.send(
-                  """{"type":"filesDelta","requestId":"$id","status":"ok","skipped":["a:b"]}"""
+                  """{"type":"filesDelta","requestId":"$id","status":"ok","skipped":["a:b"],"lost":["Shops"]}"""
               )
               companion.send(
                   """{"type":"chunk","requestId":"$id","payload":${bundle.size()},"last":true}""",
@@ -176,7 +176,7 @@ class StateSyncTest {
         )
 
     assertEquals(
-        TransferResult.Ok(StateSync.Pulled(AppliedDelta(1, 0, 6), listOf("a:b"))),
+        TransferResult.Ok(StateSync.Pulled(AppliedDelta(1, 0, 6), listOf("a:b"), listOf("Shops"))),
         result,
     )
     assertTrue(companion.received[1].contains("\"world/level.dat\":{\"size\":5,"))

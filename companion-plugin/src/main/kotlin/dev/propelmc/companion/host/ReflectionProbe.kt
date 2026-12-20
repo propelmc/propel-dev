@@ -3,8 +3,10 @@
 package dev.propelmc.companion.host
 
 import dev.propelmc.companion.DevPluginClassLoader
+import io.papermc.paper.plugin.configuration.PluginMeta
 import java.io.File
 import java.lang.reflect.Field
+import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.lang.reflect.ParameterizedType
 import org.bukkit.Server
@@ -35,7 +37,7 @@ import org.bukkit.plugin.java.JavaPlugin
  * 2. **The plugin lookup maps** — `Map<String, Plugin>` consulted by `getPlugin(name)`, so that
  *    other plugins find the host-loaded one.
  *
- * A third, optional one is [lifecycleCommandSync].
+ * Two more are optional: [paperDependencies] and [lifecycleCommandSync].
  */
 class ReflectionProbe
 private constructor(
@@ -48,6 +50,12 @@ private constructor(
      * manager keeps its own map.
      */
     val paperLookupNames: MutableMap<String, Plugin>?,
+    /**
+     * What Paper knows of who depends on whom, or `null` where it keeps no such record, or keeps it
+     * in another way. A plugin that is not in there is missing to those with a `depend` on it,
+     * which Paper then refuses to load, and those with a `softdepend` do not see its classes.
+     */
+    val paperDependencies: PaperDependencyTree?,
     /**
      * Fires Paper's `LifecycleEvents.COMMANDS` re-collection the way `/minecraft:reload` does, or
      * `null` when this runtime has no Brigadier lifecycle-command machinery to drive (pre-1.20.6
@@ -103,6 +111,7 @@ private constructor(
               }
 
       val paperLookupNames = resolvePaperLookupNames(server, errors)
+      val paperDependencies = resolvePaperDependencies(server)
 
       val lifecycleCommandSync = resolveLifecycleCommandSync(server, errors)
 
@@ -110,7 +119,12 @@ private constructor(
         throw UnsupportedPaperVersionException(buildMessage(server, errors))
       }
 
-      return ReflectionProbe(lookupField, paperLookupNames, lifecycleCommandSync)
+      return ReflectionProbe(
+          lookupField,
+          paperLookupNames,
+          paperDependencies,
+          lifecycleCommandSync,
+      )
     }
 
     /**
@@ -240,17 +254,8 @@ private constructor(
         errors: MutableList<String>,
     ): MutableMap<String, Plugin>? {
       // Without an SPM the probe fails hard on the lookupNames point anyway — nothing to resolve.
-      val spm = unwrapSpm(server.pluginManager) ?: return null
-      val paperManager =
-          field(SimplePluginManager::class.java, "paperPluginManager")?.get(spm) ?: return null
-
-      // Directly on the manager, else one level deeper: PaperPluginManagerImpl keeps the map on its
-      // instance manager. Skip any SimplePluginManager reference — finding SPM's own map here would
-      // silently restore the exact bug this resolver exists to fix.
-      val candidates =
-          sequenceOf(paperManager) +
-              fieldValues(paperManager).filterNot { it is SimplePluginManager }
-      val map = candidates.firstNotNullOfOrNull { findStringPluginMap(it) }
+      val paperManager = paperManagerOf(server) ?: return null
+      val map = withParts(paperManager).firstNotNullOfOrNull { findStringPluginMap(it) }
       if (map == null) {
         errors.add(
             "Paper's plugin manager (${paperManager.javaClass.name}) exposes no " +
@@ -261,9 +266,33 @@ private constructor(
       return map
     }
 
+    private fun paperManagerOf(server: Server): Any? =
+        unwrapSpm(server.pluginManager)?.let {
+          field(SimplePluginManager::class.java, "paperPluginManager")?.get(it)
+        }
+
+    /**
+     * [paperManager], and what is one level deeper: PaperPluginManagerImpl keeps its state on its
+     * instance manager. Skips any SimplePluginManager reference — finding SPM's own map there would
+     * silently restore the exact bug [resolvePaperLookupNames] exists to fix.
+     */
+    private fun withParts(paperManager: Any): Sequence<Any> =
+        sequenceOf(paperManager) + fieldValues(paperManager).filterNot { it is SimplePluginManager }
+
+    /**
+     * `PaperPluginInstanceManager.dependencyTree`, a `MetaDependencyTree`. The same in 1.21.11 and
+     * 26.3.
+     */
+    private fun resolvePaperDependencies(server: Server): PaperDependencyTree? {
+      val paperManager = paperManagerOf(server) ?: return null
+      return withParts(paperManager)
+          .filterNot { it is Plugin || it is Server }
+          .flatMap(::fieldValues)
+          .firstNotNullOfOrNull(PaperDependencyTree::of)
+    }
+
     private fun fieldsOf(owner: Any): Sequence<Field> =
-        generateSequence<Class<*>>(owner.javaClass) { it.superclass }
-            .flatMap { it.declaredFields.asSequence() }
+        classesOf(owner).flatMap { it.declaredFields.asSequence() }
 
     /** Every non-null object a field of [owner] refers to; an inaccessible field is skipped. */
     private fun fieldValues(owner: Any): Sequence<Any> =
@@ -400,3 +429,30 @@ private constructor(
 }
 
 class UnsupportedPaperVersionException(message: String) : RuntimeException(message)
+
+/** Paper's own record of who depends on whom, which it looks into as it loads a plugin. */
+class PaperDependencyTree private constructor(private val tree: Any, private val method: Method) {
+  fun add(plugin: PluginMeta) {
+    method.invoke(tree, plugin)
+  }
+
+  internal companion object {
+    private const val CLASS_NAME = "MetaDependencyTree"
+
+    /** Null when [candidate] is something else. */
+    fun of(candidate: Any): PaperDependencyTree? {
+      val type = classesOf(candidate).firstOrNull { it.simpleName == CLASS_NAME } ?: return null
+      val method =
+          try {
+            type.getMethod("add", PluginMeta::class.java)
+          } catch (_: NoSuchMethodException) {
+            return null
+          }
+      return if (method.trySetAccessible()) PaperDependencyTree(candidate, method) else null
+    }
+  }
+}
+
+/** The class of [any], and all that it extends. */
+private fun classesOf(any: Any): Sequence<Class<*>> =
+    generateSequence<Class<*>>(any.javaClass) { it.superclass }

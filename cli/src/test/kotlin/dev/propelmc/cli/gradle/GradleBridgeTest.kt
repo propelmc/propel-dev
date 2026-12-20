@@ -1,5 +1,6 @@
 package dev.propelmc.cli.gradle
 
+import dev.propelmc.cli.config.PluginDescriptor
 import dev.propelmc.cli.ui.RecordingTerminal
 import dev.propelmc.cli.ui.TerminalUI
 import java.io.File
@@ -151,6 +152,25 @@ class GradleBridgeTest {
     assertEquals("STARTUP", metadata.load)
     assertEquals("com.acme.Boot", metadata.bootstrapper)
     assertTrue(metadata.paperPlugin)
+  }
+
+  @Test
+  fun `reads what the plugin is to others`() {
+    val metadata =
+        parse(
+            """{"jarPath":"a.jar","pluginName":"Shop","depend":["Vault"],"softdepend":["My Lib"],""" +
+                """"loadbefore":["Signs"],"provides":["Market"]}"""
+        )!!
+    assertEquals(
+        PluginDescriptor(
+            "Shop",
+            provides = listOf("Market"),
+            depend = listOf("Vault"),
+            softdepend = listOf("My_Lib"),
+            loadbefore = listOf("Signs"),
+        ),
+        metadata.descriptor,
+    )
   }
 
   @Test

@@ -1,7 +1,7 @@
 package dev.propelmc.cli.server
 
 import dev.propelmc.cli.config.DevWorld
-import dev.propelmc.cli.config.PluginJar
+import dev.propelmc.cli.config.WaitingJar
 import dev.propelmc.cli.propel.Snapshot
 
 /** The snapshot every server of a session is restored from, and the world it plays in. */
@@ -16,7 +16,7 @@ internal data class BaseSnapshot(
      */
     val isLayered: Boolean = false,
     /** The plugins that each server from it gets before the project's own, in this order. */
-    val toInstall: List<PluginJar> = emptyList(),
+    val toInstall: List<WaitingJar> = emptyList(),
     /** Why it was not made in layers, whenever that is news. For the user. */
     val notLayered: String? = null,
     /**
@@ -41,7 +41,7 @@ internal data class RememberedSnapshot(
     val idOrName: String,
     val devWorld: DevWorld?,
     /** As [BaseSnapshot.toInstall], or null when it was not made in layers. */
-    val waiting: List<PluginJar>? = null,
+    val waiting: List<WaitingJar>? = null,
     /** As [BaseSnapshot.toWarm], but nobody has looked whether it is there. */
     val toWarm: SnapshotOrder? = null,
 ) {

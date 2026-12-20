@@ -278,6 +278,7 @@ class MetadataTaskTest {
         load: STARTUP
         depend: [Vault]
         loadbefore: [Essentials]
+        provides: [Market]
         """
             .trimIndent(),
     )
@@ -289,6 +290,7 @@ class MetadataTaskTest {
     assertEquals("STARTUP", metadata.get("load").asString)
     assertEquals(listOf("Vault"), metadata.getAsJsonArray("depend").map { it.asString })
     assertEquals(listOf("Essentials"), metadata.getAsJsonArray("loadbefore").map { it.asString })
+    assertEquals(listOf("Market"), metadata.getAsJsonArray("provides").map { it.asString })
   }
 
   @Test

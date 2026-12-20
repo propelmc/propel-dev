@@ -32,8 +32,9 @@ import org.junit.jupiter.api.Test
  * Whole sessions against the Propel on this machine, whose snapshot is made in layers. Only Gradle
  * is left out: the test writes the classes. `./gradlew :cli:liveTest` runs it; the gate does not.
  *
- * The project's plugin depends on [LivePlugin.LIBRARY], which waits for its data, and that one on
- * [LivePlugin.STARTER], which the snapshot runs.
+ * The project's plugin depends on [LivePlugin.LIBRARY], and that one on [LivePlugin.EARLY].
+ * [LivePlugin.ADDON] depends on the project's. All three wait for their data. The snapshot runs
+ * [LivePlugin.STARTER], which none of them names.
  */
 @Tag("live")
 internal class LiveLayersTest : SessionTestBase() {
@@ -63,7 +64,7 @@ internal class LiveLayersTest : SessionTestBase() {
   /** Small, so that it fits beside whatever else runs. */
   private val recipe =
       """
-      plugins = ["libs/starter.jar", "libs/library.jar"]
+      plugins = ["libs/addon.jar", "libs/early.jar", "libs/library.jar", "libs/starter.jar"]
 
       [server]
       type = "paper@$paper"
@@ -96,6 +97,7 @@ internal class LiveLayersTest : SessionTestBase() {
     write("dev/starter.yml", "greeting: hello\n")
     write("build/live/resources/plugin.yml", LivePlugin.yml)
     library("1", isMapped = true)
+    LivePlugin.writeOthers(file("libs/early.jar").toPath(), file("libs/addon.jar").toPath())
     LivePlugin.writeClass(classes, goodbye = "1")
     gradle.nextMetadataFast = metadata
   }
@@ -103,7 +105,7 @@ internal class LiveLayersTest : SessionTestBase() {
   private fun library(version: String, isMapped: Boolean) {
     LivePlugin.writeLibrary(
         file("libs/library.jar").toPath(),
-        "depend: [${LivePlugin.STARTER}]\n",
+        "depend: [${LivePlugin.EARLY}]\n",
         isMapped,
         others = mapOf("version.txt" to version),
     )
@@ -142,6 +144,15 @@ internal class LiveLayersTest : SessionTestBase() {
 
   private fun assertUnheard(text: String) =
       assertTrue(said().none { text in it }, "\"$text\" is in:\n${said().joinToString("\n")}")
+
+  /** That those beside the project's plugin started when they should, with what they had saved. */
+  private fun assertOthersKnow(enabled: String) {
+    for (plugin in listOf(LivePlugin.EARLY, LivePlugin.ADDON)) {
+      assertHeard("$plugin${LivePlugin.KNEW}$enabled")
+    }
+    assertHeard("${LivePlugin.EARLY}${LivePlugin.FINDS}null")
+    assertHeard("${LivePlugin.ADDON}${LivePlugin.FINDS}CraftWorld")
+  }
 
   private fun saved() = write("src/main/java/Live.java", "${System.nanoTime()}")
 
@@ -201,6 +212,7 @@ internal class LiveLayersTest : SessionTestBase() {
       assertHeard("checkpoint: taking the snapshot")
       assertUnheard("Built as a whole")
       assertHeard("${LivePlugin.LIBRARY_KNEW}null")
+      assertOthersKnow("null")
       assertHeard("${LivePlugin.FOUND}AIR")
       assertHeard("${LivePlugin.STARTER_KNOWS}hello")
       join()
@@ -217,6 +229,7 @@ internal class LiveLayersTest : SessionTestBase() {
       }
       assertHeard("${LivePlugin.GOODBYE}2") // So the patch was what ran there.
       assertHeard("${LivePlugin.LIBRARY_KNEW}yes")
+      assertOthersKnow("yes")
       assertHeard("${LivePlugin.FOUND}GOLD_BLOCK")
       assertHeard("${LivePlugin.FOUND_IN_NETHER}GOLD_BLOCK")
       join()
@@ -392,6 +405,7 @@ internal class LiveLayersTest : SessionTestBase() {
       saved()
     }
     assertHeard("${LivePlugin.FOUND}GOLD_BLOCK")
+    assertOthersKnow("yes")
     assertUnheard("Built as a whole")
     assertEquals(null, session.failure)
     session.stop()

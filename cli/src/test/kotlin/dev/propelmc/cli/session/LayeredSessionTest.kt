@@ -18,7 +18,7 @@ import org.junit.jupiter.api.Test
 
 /**
  * Sessions whose base snapshot is made in layers, in a project whose plugin builds on `Carts`,
- * which waits, and that one on `Lib`, which starts with the server.
+ * which waits, and has nothing to do with `Lib`, which starts with the server.
  */
 internal class LayeredSessionTest : SessionTestBase() {
 
@@ -57,7 +57,7 @@ internal class LayeredSessionTest : SessionTestBase() {
   }
 
   private fun carts(version: String) =
-      writeJar(file("libs/Carts.jar"), "plugin.yml" to "name: Carts\nsoftdepend: [Lib]\n#$version")
+      writeJar(file("libs/Carts.jar"), "plugin.yml" to "name: Carts\n#$version")
 
   /** Without what comes after the server is there, which is the same for every way to one. */
   private fun List<String>.ofServers() = filterNot {

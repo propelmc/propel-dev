@@ -24,6 +24,7 @@ open class PropelDevCompanionPlugin : JavaPlugin() {
   private var socketServer: CompanionSocketServer? = null
   private var worldSync: WorldSyncHandler? = null
   private var installer: PluginInstaller? = null
+  private val unkept by lazy { UnkeptData(server, dependencies, companion = name) }
   private val dependencies by lazy {
     Dependencies(server, logger, File(serverRoot(), "$STATE_DIR/${Dependencies.DIRECTORY}"))
   }
@@ -50,6 +51,7 @@ open class PropelDevCompanionPlugin : JavaPlugin() {
             },
             ipc = socket,
             loginLatch = loginLatch,
+            beforeWorld = dependencies::startBeforeWorld,
         )
     messageHandler = handler
     socketServer = socket
@@ -64,6 +66,7 @@ open class PropelDevCompanionPlugin : JavaPlugin() {
             threads,
             otherDimensions,
             dependencies,
+            unkept,
         )
     installer = PluginInstaller(server, serverRoot(), logger, ipc = socket, threads, dependencies)
 
@@ -154,7 +157,10 @@ open class PropelDevCompanionPlugin : JavaPlugin() {
                   onPullDelta = { runOnMainThread { sync().handlePull(it) } },
                   onDeployComplete = {
                     metadata.refresh()
-                    runOnMainThread { handler().handleDeployComplete() }
+                    runOnMainThread {
+                      unkept.deployed()
+                      handler().handleDeployComplete()
+                    }
                   },
                   onDeployFailed = {
                     metadata.refresh()

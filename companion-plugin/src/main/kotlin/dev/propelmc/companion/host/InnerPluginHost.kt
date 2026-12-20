@@ -18,17 +18,19 @@ import org.bukkit.plugin.java.JavaPlugin
  * Paper itself only loads the companion. The developer's plugin arrives after the VM is restored,
  * and a `load` message on the companion socket makes the host:
  *
- * 1. Start the plugins it builds on, which waited for their data ([Dependencies]), then parse and
- *    validate `plugin.yml` (shapes that cannot load late are refused).
+ * 1. Start the plugins it may build on, which waited for their data ([Dependencies]), then parse
+ *    and validate `plugin.yml` (shapes that cannot load late are refused).
  * 2. Build a [DevPluginClassLoader], a
  *    [io.papermc.paper.plugin.provider.classloader.ConfiguredPluginClassLoader] with cross-plugin
  *    visibility that carries a [PluginInitContext].
  * 3. Instantiate the plugin. Paper's `JavaPlugin` constructor sees the loader and calls back into
  *    its `init(plugin)`, which wires the plugin's state.
- * 4. Register it in the plugin manager's lookup maps, so another plugin's `getPlugin(name)` works.
+ * 4. Register it with the plugin manager, so that another plugin's `getPlugin(name)` works, and so
+ *    that Paper loads one which depends on it.
  * 5. Register its commands and permissions through public API.
- * 6. Enable it through the plugin manager, so `PluginEnableEvent` fires, and have it hear the
- *    `ServerLoadEvent` that it came too late for.
+ * 6. Enable it through the plugin manager, so `PluginEnableEvent` fires.
+ * 7. Start the plugins that build on it, and have all of them hear the `ServerLoadEvent` that they
+ *    came too late for. One of those that fails is in the server's log, as it is in any server.
  *
  * There is deliberately no unload. A structural change gets a freshly restored VM, so there is
  * nothing to tear down and no old classloader to leak. A second load into the same server is
@@ -98,7 +100,7 @@ open class InnerPluginHost(
   private fun load(request: HostLoadRequest): String {
     ranPlugin?.let { refuse("'$it' already ran in this server; a new build needs a fresh one") }
     val description = readDescription(request)
-    dependencies.start()
+    dependencies.startBeforePlugin()
     dependencies.failedOf(description.depend)?.let { failed ->
       throw LoadRefusedException(
           "'$failed', which it depends on, did not start; see the server log for its exception",
@@ -131,6 +133,7 @@ open class InnerPluginHost(
       if (!plugin.isEnabled) {
         refuse("'${description.name}' did not enable; see the server log for its exception")
       }
+      dependencies.startAfterPlugin()
       fireLifecycleCommandCollection()
       dependencies.announceServerLoad(plugin)
       active = plugin
@@ -157,6 +160,10 @@ open class InnerPluginHost(
 
   private fun register(plugin: JavaPlugin, description: PluginDescriptionFile) {
     addToLookupNames(description.name, plugin)
+    for (other in description.provides) {
+      if (server.pluginManager.getPlugin(other) == null) addToLookupNames(other, plugin)
+    }
+    probe.paperDependencies?.add(description)
     if (server.pluginManager.getPlugin(description.name) == null) {
       logger.warning(
           "Other plugins cannot find '${description.name}': getPlugin(name) returns null"

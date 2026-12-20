@@ -46,8 +46,13 @@ class LayeringTest {
 
   /** As BKCommonLib is: for Paper, but for Bukkit's servers as well. */
   private val ofLib = PluginDescriptor("Lib", startsEarly = true)
-  private val forBoth = ofLib.copy(isPaperPlugin = true, isMojangMapped = true, forBukkit = ofLib)
-  private val ofCarts = PluginDescriptor("Carts", softdepend = listOf("Lib"))
+  private val forBoth =
+      ofLib.copy(
+          isPaperPlugin = true,
+          isMojangMapped = true,
+          forBukkit = ofLib,
+      )
+  private val ofCarts = PluginDescriptor("Carts")
   private val installed =
       mapOf(lib to forBoth, carts to ofCarts, chat to PluginDescriptor("Chat", listOf("Talk")))
   private val recipe =
@@ -182,7 +187,7 @@ class LayeringTest {
   @Test
   fun `who waits comes with the project's plugin, and the others before`() {
     val layers = layers()
-    assertEquals(listOf("Carts"), layers.waiting.names())
+    assertEquals(listOf("Carts"), layers.waiting.map { it.jar }.names())
     assertEquals(listOf("Chat", "Lib"), layers.staying.names())
     assertFalse(layers.staying.any { it.descriptor.isPaperPlugin }, "to a running server")
   }
@@ -237,7 +242,10 @@ class LayeringTest {
             recipe.copy(plugins = recipe.plugins + own + published),
             installed + (published to PluginDescriptor("Shop")),
         )
-    assertEquals(setOf("Carts", "Chat", "Lib"), (layers.staying + layers.waiting).names().toSet())
+    assertEquals(
+        setOf("Carts", "Chat", "Lib"),
+        (layers.staying + layers.waiting.map { it.jar }).names().toSet(),
+    )
   }
 
   // ── Who needs a server of their own ─────────────────────────────────
@@ -342,17 +350,12 @@ class LayeringTest {
   fun `so is one that Paper translates`() {
     val older = recipe.copy(server = paper.copy(source = ServerSource.Managed("1.21.11")))
     val mapped = installed.mapValues { it.value.copy(isMojangMapped = true) }
-    assertEquals(listOf("Carts"), layers(older, mapped).waiting.names())
+    assertEquals(listOf("Carts"), layers(older, mapped).waiting.map { it.jar }.names())
 
     assertRefused(
         "Paper first has to translate Carts.jar",
         older,
         mapped + (carts to ofCarts),
-    )
-    assertRefused(
-        "Paper would translate Lib.jar once the server runs",
-        older,
-        mapped + (lib to forBoth.copy(isMojangMapped = false)),
     )
     // Loaded as it is, and translated before the snapshot.
     val stays = mapped + (chat to PluginDescriptor("Chat"))
@@ -362,13 +365,10 @@ class LayeringTest {
   @Test
   fun `and one that downloads, unless there is a network or nobody needs it`() {
     val only = "may download what it needs as it first starts"
-    val bukkits = ofLib.copy(downloads = true)
     for ((who, plugins) in
         mapOf(
             "Carts.jar" to installed + (carts to ofCarts.copy(downloads = true)),
             "Chat.jar" to installed + (chat to PluginDescriptor("Chat", downloads = true)),
-            // What its plugin.yml asks for, which Paper would not have read.
-            "Lib.jar" to installed + (lib to forBoth.copy(forBukkit = bukkits)),
         )) {
       assertRefused("$who $only", plugins = plugins)
       val online = recipe.copy(network = NetworkSpec(egress = "nat"))

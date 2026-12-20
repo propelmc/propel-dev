@@ -12,15 +12,11 @@ import dev.propelmc.companion.sync.unpackBundle
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
-import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
-import java.util.jar.JarFile
 import java.util.logging.Level
 import java.util.logging.Logger
 import org.bukkit.Server
-import org.bukkit.configuration.InvalidConfigurationException
-import org.bukkit.configuration.file.YamlConfiguration
 import org.bukkit.plugin.Plugin
 import org.bukkit.plugin.PluginLoadOrder
 
@@ -162,7 +158,7 @@ class PluginInstaller(
 
   private fun loadNow(jars: List<File>): List<String> {
     if (jars.isEmpty()) return emptyList()
-    jars.forEach(::haveBukkitTakeIt)
+    jars.forEach(JarDescriptor::giveBukkitForm)
     val plugins = jars.map { jar ->
       val place = File(server.pluginsFolder, jar.name)
       if (place.exists()) throw IOException("there is a '${jar.name}' in this server already")
@@ -194,57 +190,11 @@ class PluginInstaller(
         throw IOException("'${jar.name}' did not load: ${e.message}", e)
       }
 
-  /**
-   * Takes the `paper-plugin.yml` out of a [jar] that has a `plugin.yml` beside it. Paper prefers
-   * the first, and refuses to load such a plugin once it has started; by the other it is a Bukkit
-   * plugin like any. Refuses a jar for which that would leave out a part of its start, or would be
-   * another plugin. The CLI's `PluginDescriptor.forBukkit` sends none of these.
-   */
-  private fun haveBukkitTakeIt(jar: File) {
-    val (bukkitYml, paperYml) =
-        JarFile(jar).use { open ->
-          listOf(PLUGIN_YML, PAPER_PLUGIN_YML).map { name ->
-            open.getJarEntry(name)?.let { entry ->
-              open.getInputStream(entry).use { it.reader().readText() }
-            }
-          }
-        }
-    if (paperYml == null) return
-    val problem =
-        if (bukkitYml == null) "is a Paper plugin, which only a starting server loads"
-        else whatBukkitMisses(read(bukkitYml), read(paperYml))
-    if (problem != null) throw IOException("'${jar.name}' $problem")
-    // The other entries stay as they are, compressed.
-    FileSystems.newFileSystem(jar.toPath()).use { Files.delete(it.getPath(PAPER_PLUGIN_YML)) }
-  }
-
-  private fun whatBukkitMisses(bukkit: YamlConfiguration, paper: YamlConfiguration): String? {
-    BOOT_ONLY.firstOrNull(paper::contains)?.let {
-      return "has a $it, which only a starting server runs"
-    }
-    return if (bukkit.getString(MAIN) == paper.getString(MAIN)) null
-    else "has another $MAIN class for Paper, which only a starting server runs"
-  }
-
-  private fun read(yml: String): YamlConfiguration =
-      try {
-        YamlConfiguration().apply { loadFromString(yml) }
-      } catch (e: InvalidConfigurationException) {
-        throw IOException("a plugin's descriptor cannot be read: ${e.message}", e)
-      }
-
   internal companion object {
     // What is in the bundle. Mirror of the CLI's `InstallPluginsRequest`.
     const val NOW = "now"
     const val WAITING = "waiting"
     const val FILES = "files"
-
-    /**
-     * What of a Paper plugin only a starting server runs. Mirror of the CLI's
-     * `PluginDescriptor.BOOT_ONLY`.
-     */
-    private val BOOT_ONLY = listOf("bootstrapper", "loader")
-    private const val MAIN = "main"
   }
 }
 

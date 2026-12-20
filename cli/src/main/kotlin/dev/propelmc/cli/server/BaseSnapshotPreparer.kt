@@ -8,12 +8,12 @@ import dev.propelmc.cli.config.ReloadMode
 import dev.propelmc.cli.config.SnapshotTuning
 import dev.propelmc.cli.config.SynthesizedRecipe
 import dev.propelmc.cli.gradle.ProjectMetadata
+import dev.propelmc.cli.ipc.DevelopedPlugin
 import dev.propelmc.cli.ipc.WaitingPlugin
 import dev.propelmc.cli.propel.BuildProgress
 import dev.propelmc.cli.propel.PropelClient
 import dev.propelmc.cli.propel.RequestBody
 import java.nio.file.Path
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Has Propel build the base snapshot as a whole: the project's server with the companion and the
@@ -29,9 +29,6 @@ internal class BaseSnapshotPreparer(
     private val cache: DevCache,
     private val tuning: SnapshotTuning,
 ) {
-  /** By the dependencies it takes over. To make one takes longer than all else before a request. */
-  private val companions = ConcurrentHashMap<List<String>, ByteArray>()
-
   /** [onProgress] hears of each upload and then of each step of the build. */
   fun prepare(
       client: PropelClient,
@@ -65,35 +62,30 @@ internal class BaseSnapshotPreparer(
             projectDir,
             synthesized.recipe,
             server.lock,
-            companion(server.metadata),
+            embedded.companion,
             embedded.agent,
-            waiting(synthesized),
+            waiting(synthesized, server.metadata),
         )
     return order to synthesized.devWorld
   }
 
   /**
-   * The jars of the plugins that wait, but for the project's own ones, and the list of them all.
+   * The jars of the plugins that wait, but for the project's own ones, and the list of them all. Or
+   * else what the companion needs to know of the project's plugin to make that list.
    */
-  private fun waiting(synthesized: SynthesizedRecipe): Map<String, RequestBody> {
-    val waiting = synthesized.waiting ?: return emptyMap()
-    val list = Gson().toJson(waiting.map(WaitingPlugin::of))
+  private fun waiting(
+      synthesized: SynthesizedRecipe,
+      metadata: ProjectMetadata,
+  ): Map<String, RequestBody> {
+    val waiting =
+        synthesized.waiting
+            ?: return mapOf(RecipeSynthesizer.PROJECT to json(DevelopedPlugin.of(metadata)))
     return waiting
+        .map { it.jar }
         .filter { it.source is PluginSource.Remote }
         .associate { RecipeSynthesizer.sourceOf(it) to RequestBody.of(it.file) } +
-        (RecipeSynthesizer.WAITING_LIST to RequestBody.of(list.toByteArray()))
+        (RecipeSynthesizer.WAITING_LIST to json(waiting.map(WaitingPlugin::of)))
   }
 
-  /**
-   * The plugin's dependencies become the companion's, so that Paper loads them first, and the
-   * companion knows whose data to look after. Only as `softdepend`: with a `depend` that isn't
-   * there, Paper would refuse to load the companion, and nobody would be left to say which plugin
-   * is missing. The companion does, when it loads the developer's plugin.
-   */
-  private fun companion(metadata: ProjectMetadata): ByteArray {
-    if (metadata.buildsOn.isEmpty()) return embedded.companion
-    return companions.computeIfAbsent(metadata.buildsOn) {
-      CompanionJarRewriter.rewrite(embedded.companion, depend = emptyList(), softdepend = it)
-    }
-  }
+  private fun json(value: Any) = RequestBody.of(Gson().toJson(value).toByteArray())
 }

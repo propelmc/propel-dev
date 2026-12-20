@@ -42,7 +42,7 @@ internal class SmartColdStartTest : SessionTestBase() {
         "plugins = [\"libs/Lib.jar\", \"libs/Carts.jar\"]\n$RECIPE$LIB_FILE$CARTS_FILE",
     )
     writeJar(file("libs/Lib.jar"), "plugin.yml" to "name: Lib\nload: STARTUP")
-    writeJar(file("libs/Carts.jar"), "plugin.yml" to "name: Carts\nsoftdepend: [Lib]")
+    writeJar(file("libs/Carts.jar"), "plugin.yml" to "name: Carts")
     write("dev/lib.yml", "lib: 1")
     write("dev/lines.yml", "lines: 1")
     gradle.nextMetadataFast = shop.copy(depend = listOf("Carts"))
@@ -124,7 +124,7 @@ internal class SmartColdStartTest : SessionTestBase() {
     }
     assertEquals(before, timesSaid("Built as a whole"), "which is no news")
 
-    writeJar(file("libs/Carts.jar"), "plugin.yml" to "name: Carts\nsoftdepend: [Lib]\nversion: 2")
+    writeJar(file("libs/Carts.jar"), "plugin.yml" to "name: Carts\nversion: 2")
     assertEquals(listOf("spawn snp_2", "checkpoint snp_3"), madeOf(eventsOf { beginCold() }))
     running().stop()
 
@@ -241,7 +241,7 @@ internal class SmartColdStartTest : SessionTestBase() {
     assertEquals(listOf("spawn snp_2", "checkpoint snp_3"), madeOf(events))
     assertEquals("lines: 2 of them", serverHas()["plugins/Carts/lines.yml"])
     val next = eventsOf {
-      writeJar(file("libs/Carts.jar"), "plugin.yml" to "name: Carts\nsoftdepend: [Lib]\nversion: 2")
+      writeJar(file("libs/Carts.jar"), "plugin.yml" to "name: Carts\nversion: 2")
     }
     assertTrue("reset" in next, next.toString())
     assertEquals(emptyList<String>(), madeOf(next), "from then on it is in no snapshot")

@@ -56,11 +56,13 @@ internal class ReloadLoop(
     private val limits: SessionLimits,
 ) {
   private val planner = Planner(ui, options.mode, recipe, build)
+  private val notices = PluginNotices(ui, host::split)
   private val states =
       StateKeeper(
           ui,
           host,
           limits,
+          notices,
           startOver = if (options.freshWorld) StartOver.EVERYTHING else StartOver.NOTHING,
       )
 
@@ -388,12 +390,7 @@ internal class ReloadLoop(
         since(began),
     )
     snapshot.notLayered?.let { ui.status("Built as a whole: $it") }
-    if (!snapshot.snapshot.cached && next.hasIdleWarmup) {
-      ui.warning(
-          "The warmup commands ran without ${next.metadata.buildsOn.joinToString()}, as what your " +
-              "plugin builds on starts later. Do in the game what they were to set up there"
-      )
-    }
+    if (!snapshot.snapshot.cached) notices.built(next)
     return snapshot
   }
 
@@ -412,9 +409,10 @@ internal class ReloadLoop(
     val plan = delivery.plan
     if (plan.hasCompanion) {
       if (!deploy(fresh, made)) return PhaseEnd.Waiting
-      fresh.state = plan.state
+      fresh.plan = plan
       lane.confirmFullSwap(baseline, delivery.output, plan.metadata)
       fresh.companion?.sendDeployComplete()
+      notices.started(plan, made.snapshot)
     }
     val total = since(delivery.began)
     fresh.link.sendStatus(CompanionWire.STATE_READY, duration = total)
@@ -431,7 +429,7 @@ internal class ReloadLoop(
     val companion =
         checkNotNull(fresh.companion) { "only a server with a companion is deployed to" }
     // A server that has yet to get them cannot tell.
-    val toInstall = made.snapshot.toInstall.map { it.descriptor.name }
+    val toInstall = made.snapshot.toInstall.map { it.jar.descriptor.name }
     states.dependencies = toInstall.ifEmpty { companion.dependencies - plugin }
     val failure =
         ui.spin("Loading $plugin...") {

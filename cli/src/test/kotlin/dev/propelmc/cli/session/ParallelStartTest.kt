@@ -210,6 +210,7 @@ internal class ParallelStartTest : SessionTestBase() {
 
   @Test
   fun `a build that needs another server ends the early one`() {
+    writePlugins()
     runOnce(layered = false)
     gradle.nextMetadataFast = shop.copy(softdepend = listOf("Vault"))
     whileItStarts()

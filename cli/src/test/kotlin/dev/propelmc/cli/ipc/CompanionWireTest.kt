@@ -2,6 +2,7 @@ package dev.propelmc.cli.ipc
 
 import com.google.gson.Gson
 import com.google.gson.JsonObject
+import dev.propelmc.cli.config.LateStart
 import dev.propelmc.cli.instant.RedefineCapability
 import dev.propelmc.cli.sync.FileStamp
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -117,11 +118,12 @@ class CompanionWireTest {
 
   @Test
   fun `an installation names its plugins, and its answer whose data is kept`() {
-    val waiting = WaitingPlugin("Train_Carts", "TrainCarts.jar", listOf("TC"))
+    val waiting =
+        WaitingPlugin("Train_Carts", "TrainCarts.jar", LateStart.BEFORE_WORLD, listOf("TC"))
     val request = InstallPluginsRequest("i1", listOf("BKCommonLib.jar"), listOf(waiting))
     assertEquals(
         """{"requestId":"i1","loadNow":["BKCommonLib.jar"],"waiting":[{"name":"Train_Carts",""" +
-            """"jar":"TrainCarts.jar","provides":["TC"]}],"type":"installPlugins"}""",
+            """"jar":"TrainCarts.jar","start":"before_world","provides":["TC"]}],"type":"installPlugins"}""",
         CompanionWire.encodeInstallPlugins(request),
     )
 

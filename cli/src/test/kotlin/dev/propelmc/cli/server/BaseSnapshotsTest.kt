@@ -109,7 +109,7 @@ class BaseSnapshotsTest {
     assertTrue(base.isLayered)
     assertFalse(base.isRemembered)
     assertNull(base.notLayered)
-    assertEquals(listOf("Carts"), base.toInstall.map { it.descriptor.name })
+    assertEquals(listOf("Carts"), base.toInstall.map { it.jar.descriptor.name })
     assertEquals("world", base.devWorld!!.name)
     val layers = listOf("plugins: Lib", "checkpoint: taking the snapshot")
     assertEquals(layers, progress.takeLast(2))
@@ -582,7 +582,7 @@ class BaseSnapshotsTest {
   fun `the jars from elsewhere may go from the cache, and those of the project are its own`() {
     val base = prepare().base
     assertTrue(snapshots.isComplete(base))
-    Files.writeString(base.toInstall.single().file, "broken")
+    Files.writeString(base.toInstall.single().jar.file, "broken")
     assertFalse(snapshots.isComplete(base))
     val local = PLUGINS.replace("modrinth:carts@1", "libs/Carts.jar")
     writeJar(File(project, "libs/Carts.jar"), "plugin.yml" to "name: Carts")

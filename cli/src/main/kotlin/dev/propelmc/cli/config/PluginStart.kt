@@ -4,14 +4,17 @@ import dev.propelmc.cli.gradle.ProjectMetadata
 
 /** What the plugins of a recipe need of the server that its snapshot is of. */
 internal sealed interface PluginStart {
+  /** Who waits, by what the jars say. Null where they do not tell, and some may. */
+  val split: PluginSplit?
+
   /** Their jars tell everything: who of them starts with the server, and who has to wait. */
-  class Once(val split: PluginSplit) : PluginStart
+  class Once(override val split: PluginSplit) : PluginStart
 
   /**
    * The server has to start once before: to tell who they are, or to have one ready for its late
    * start. [reason] is for the user.
    */
-  class Twice(val reason: String) : PluginStart
+  class Twice(val reason: String, override val split: PluginSplit?) : PluginStart
 }
 
 /** Reads from the jars how the plugins of a recipe start. */
@@ -19,30 +22,34 @@ internal class PluginStarts(private val jars: LocalJars) {
 
   /** [recipe] without the project's own plugin, which [metadata] is about. */
   fun of(recipe: PropelToml, metadata: ProjectMetadata): PluginStart {
+    val split = split(recipe, metadata)
     neededBy(recipe)?.let {
-      return PluginStart.Twice(it)
+      return PluginStart.Twice(it, split)
     }
-    val split =
-        split(recipe, metadata)
-            ?: return PluginStart.Twice("it takes a server to tell which plugins there are")
-    return needsFirstStart(recipe, split)?.let(PluginStart::Twice) ?: PluginStart.Once(split)
+    if (split == null) {
+      return PluginStart.Twice("it takes a server to tell which plugins there are", split = null)
+    }
+    return needsFirstStart(recipe, split)?.let { PluginStart.Twice(it, split) }
+        ?: PluginStart.Once(split)
   }
 
-  private fun split(recipe: PropelToml, metadata: ProjectMetadata): PluginSplit? {
+  /** Null where the jars do not tell. Not all of them may be here. */
+  fun split(recipe: PropelToml, metadata: ProjectMetadata): PluginSplit? {
+    if (bringsPluginAsFile(recipe)) return null
     val plugins = recipe.plugins.flatMap { jars.pluginsOf(it) ?: return null }
-    return PluginClassifier.split(plugins, metadata.buildsOn)
+    return PluginClassifier.split(plugins, metadata.descriptor)
   }
 
   private fun needsFirstStart(recipe: PropelToml, split: PluginSplit): String? {
     if (translates(recipe.server)) {
-      split.waiting
+      split.waitingJars
           .find { !it.descriptor.isMojangMapped }
           ?.let {
             return "Paper first has to translate ${it.fileName}"
           }
     }
     if (!lacksNetwork(recipe)) return null
-    return (split.staying + split.waiting).find(jars::downloads)?.let(::downloading)
+    return (split.staying + split.waitingJars).find(jars::downloads)?.let(::downloading)
   }
 
   companion object {
@@ -53,12 +60,10 @@ internal class PluginStarts(private val jars: LocalJars) {
     private const val TRANSLATES_SINCE_MINOR = 20
     private const val TRANSLATES_SINCE_PATCH = 5
 
-    fun asksForFirstStart(recipe: PropelToml) = recipe.snapshot.bake == true
-
     /** Why [recipe] takes a first start, whatever its plugins are. Null when that is up to them. */
     fun neededBy(recipe: PropelToml): String? =
         when {
-          asksForFirstStart(recipe) -> "propel.toml asks for a first start (snapshot.bake)"
+          recipe.snapshot.bake == true -> "propel.toml asks for a first start (snapshot.bake)"
           bringsPluginAsFile(recipe) -> "propel.toml copies a plugin's jar into plugins/"
           else -> null
         }
@@ -73,10 +78,10 @@ internal class PluginStarts(private val jars: LocalJars) {
      * Whether a plugin that downloads something would go without in a server that starts once. Only
      * Propel's bake has a network then. `bake = false` says that nobody needs one.
      */
-    fun lacksNetwork(recipe: PropelToml) =
+    private fun lacksNetwork(recipe: PropelToml) =
         recipe.network.egress != EGRESS_NAT && recipe.snapshot.bake != false
 
-    fun downloading(plugin: PluginJar) =
+    private fun downloading(plugin: PluginJar) =
         "${plugin.fileName} may download what it needs as it first starts"
 
     /**
@@ -84,7 +89,7 @@ internal class PluginStarts(private val jars: LocalJars) {
      * Minecraft came without obfuscation. It keeps the result, so a first start saves each restored
      * server from doing so again. True where the version does not tell.
      */
-    fun translates(server: ServerSpec): Boolean {
+    private fun translates(server: ServerSpec): Boolean {
       val version = (server.source as? ServerSource.Managed)?.version ?: return true
       val numbers = version.split('.').map { it.toIntOrNull() ?: return true }
       val (major, minor, patch) = numbers + listOf(0, 0)

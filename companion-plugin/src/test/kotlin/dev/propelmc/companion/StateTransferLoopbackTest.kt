@@ -3,6 +3,7 @@
 package dev.propelmc.companion
 
 import dev.propelmc.cli.config.DevWorld
+import dev.propelmc.cli.config.LateStart as CliLateStart
 import dev.propelmc.cli.ipc.CompanionClient
 import dev.propelmc.cli.ipc.CompanionEndpoint
 import dev.propelmc.cli.ipc.InstallPluginsRequest
@@ -113,7 +114,7 @@ class StateTransferLoopbackTest {
       val spm = SimplePluginManager(server, SimpleCommandMap(server, mutableMapOf()))
       MinimalEnableManager.plantIn(spm, server.pluginManager)
       val paper = FakeServerWithSpm(server, spm)
-      val dependencies = Dependencies(paper, logger, File(root, ".propel-dev/waiting"), wait = true)
+      val dependencies = Dependencies(paper, logger, File(root, ".propel-dev/waiting"))
       dependencies.serverStarted(MockBukkit.createMockPlugin("Companion"))
       lateinit var handler: CompanionMessageHandler
       lateinit var files: WorldSyncHandler
@@ -146,6 +147,7 @@ class StateTransferLoopbackTest {
               },
               socket,
               root,
+              beforeWorld = dependencies::startBeforeWorld,
           )
       files =
           WorldSyncHandler(
@@ -156,6 +158,7 @@ class StateTransferLoopbackTest {
               threads,
               OtherDimensions(server),
               dependencies,
+              UnkeptData(server, dependencies, "Companion"),
           )
       installer = PluginInstaller(paper, root, logger, socket, threads, dependencies)
       return socket
@@ -301,7 +304,8 @@ class StateTransferLoopbackTest {
     val request =
         InstallPluginsRequest(
             "i",
-            waiting = listOf(CliWaitingPlugin("Trains", "trains-1.0.jar", listOf("Rails"))),
+            waiting =
+                listOf(CliWaitingPlugin("Trains", "trains-1.0.jar", CliLateStart.AFTER_PLUGIN)),
         )
 
     val installed =
@@ -322,6 +326,8 @@ class StateTransferLoopbackTest {
     local("dev-world/@plugins/Trains/trains.yml", "t")
     ok(sync.push(scope.copy(dependencies = client.dependencies)))
     assertEquals("t", remote("plugins/Trains/trains.yml").readText())
+    val list = remote(".propel-dev/waiting/plugins.json").readText()
+    assertTrue(""""start":"after_plugin"""" in list, "both call it the same: $list")
   }
 
   @Test

@@ -5,6 +5,7 @@ import dev.propelmc.cli.gradle.MetadataResult
 import dev.propelmc.cli.testing.FakeCompanion
 import dev.propelmc.cli.testing.FakePropelHost.Problem
 import dev.propelmc.cli.testing.SessionTestBase
+import dev.propelmc.cli.testing.writeJar
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -323,7 +324,7 @@ internal class ReloadLoopTest : SessionTestBase() {
     beginWithTrains()
     val events = eventsOf { press('d') }
     assertTrue("pullDelta" in events && "reset" in events, "$events")
-    assertSaid("Starting the other plugins' data over")
+    assertSaid("New data for the plugins that start with yours")
     assertSaid("Data of Trains starts fresh")
     assertEquals(everything - "plugins/Trains/trains.yml", stateOf())
 
@@ -384,14 +385,6 @@ internal class ReloadLoopTest : SessionTestBase() {
     beginAndWatch()
     round(WATCHING) { press('d') }
     assertEquals("a train", kept.readText())
-  }
-
-  @Test
-  fun `warmup commands that the plugins they are for cannot hear are named`() {
-    gradle.nextMetadataFast = shop.copy(softdepend = listOf("Trains"))
-    write("propel.toml", RECIPE + "[snapshot]\nwarmup = [{ line = \"trains new\" }]\n")
-    beginWithTrains()
-    assertSaid("The warmup commands ran without Trains")
   }
 
   @Test
@@ -491,7 +484,9 @@ internal class ReloadLoopTest : SessionTestBase() {
   }
 
   @Test
-  fun `a dependency that comes with a save gets a snapshot that has it`() {
+  fun `a dependency that comes with a save gets a snapshot that has it waiting`() {
+    writeJar(file("libs/Vault.jar"), "plugin.yml" to "name: Vault")
+    write("propel.toml", "plugins = [\"libs/Vault.jar\"]\n$RECIPE")
     beginAndWatch(layered = false)
     gradle.nextMetadataFast = shop.copy(depend = listOf("Vault"))
     val events = eventsOf { save(body = 2) }

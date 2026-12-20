@@ -17,17 +17,17 @@ propel dev exec CMD    # run a console command on the running dev server
 
 `propel dev` builds the plugin, starts a server with it and watches the project. A change inside
 method bodies is patched into the running server. Any other change gets a fresh server, with the world,
-the players and the plugin's data as they were, and the data of the plugins it depends on; whoever is
+the players and the plugin's data as they were, and the data of the plugins that start with it; whoever is
 online is handed over and stays connected.
 Only a server of another kind, as after a change to the memory or the version in `propel.toml`, has to
 be joined again.
 
-| Key         |                                       |
-|-------------|---------------------------------------|
-| `s` + Enter | take a fresh server now               |
-| `d` + Enter | start the other plugins' data over    |
-| `r` + Enter | start the dev world and all data over |
-| Ctrl-C      | save the world and stop the server    |
+| Key         |                                                |
+|-------------|------------------------------------------------|
+| `s` + Enter | take a fresh server now                        |
+| `d` + Enter | new data for the plugins that start with yours |
+| `r` + Enter | start the dev world and all data over          |
+| Ctrl-C      | save the world and stop the server             |
 
 | Option            |                                                                          |
 |-------------------|--------------------------------------------------------------------------|
@@ -43,15 +43,27 @@ dev world is loaded under its own name there, after an empty default world: a pl
 `getWorlds()[0]` for the one that players are in needs `--mode native`. Folia and Fabric only run
 natively, and there the world starts over with every change.
 
-The plugins in your plugin's `depend` and `softdepend` start with it, in every fresh server, and what
-they keep in `plugins/<name>` comes along. Their own start is part of every reload that is not a patch.
-When one of them is stuck with bad data, `d` + Enter gives it new data and keeps your world. A file that
-`propel.toml` copies there always wins over what the last server left. Two kinds start with the server
-instead, without the data of the last one, except in native mode: plugins with `load: STARTUP` and those
-with a `paper-plugin.yml`.
+The plugins that yours builds on (its `depend` and `softdepend`), and those that build on yours, start
+with it in every fresh server, and what they keep in `plugins/<name>` comes along. Their own start is
+part of every reload that is not a patch. When one of them is stuck with bad data, `d` + Enter gives it
+new data and keeps your world. A file that `propel.toml` copies there always wins over what the last
+server left.
 
-The `warmup` commands of `propel.toml` run once, before the snapshot, and so without those plugins. What
-a command is to set up in one of them belongs in the plugin's data: do it in the game, and it is kept.
+The server's other plugins are in the snapshot already, which makes a reload faster, but starts their data
+over with every fresh server. The session tells you when one of them has saved something that is lost this
+way. To keep it, name the plugin in your `softdepend`, or use `--mode native`, which keeps the data of all.
+What a plugin saves only as the server stops is lost without a word.
+
+Some plugins can only load as a server starts, so native mode alone keeps their data, and that of the
+plugins they need. These are the ones with a `paper-plugin.yml` that
+
+- has a `bootstrapper` or a `loader`, or
+- has no `plugin.yml` beside it, or one that asks for more, such as `libraries`, another `load` or
+  another `depend`.
+
+The `warmup` commands of `propel.toml` run once, before the snapshot, and so without your plugin and those
+that start with it. What a command is to set up in one of them belongs in the plugin's data: do it in the
+game, and it is kept.
 
 The world is kept in `.propel/`, which belongs in `.gitignore`. Without a `propel.toml` the session asks
 once about the Minecraft EULA; `propel dev init` writes a recipe instead. `propel dev clean` deletes the
@@ -113,14 +125,14 @@ lasts, a newer build of Paper is not looked for, unless `PROPEL_DEV_REFRESH_BASE
 
 That snapshot is made in two layers. The lower one is the bare server, which all projects with the same
 version and settings share, so Paper starts once for all of them. On top of it comes a project's own,
-with the plugins that start with the server: those that yours does not depend on, and the two kinds
-above. It takes seconds to make. A change of those plugins or their files makes another one of these, and
-a change of the server itself (its version, settings, memory or files outside `plugins/`) both.
+with the plugins that have nothing to do with yours. It takes seconds to make. A change of those plugins or
+their files makes another one of these, and a change of the server itself (its version, settings, memory or
+files outside `plugins/`) both.
 
 Where neither is there and the project takes both, the session builds the server as a whole instead,
 as that takes one server and not two, and has the lower layer made in the background while you work.
 The next sessions start from that same server for as long as nothing in it changes. The first change of
-a plugin in it, of a file that goes with one, or of what your plugin depends on has the project's own
+a plugin in it, of a file that goes with one, or of a plugin that starts with yours has the project's own
 layer made on the lower one, and from then on the sessions start from that. If the lower one is not there
 by then, as when both have expired, the server is built as a whole again. A reload that needs a snapshot of
 its own comes before the work in the background, and nothing is said when that does not work out.

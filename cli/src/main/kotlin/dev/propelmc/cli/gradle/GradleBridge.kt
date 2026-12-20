@@ -32,6 +32,7 @@ data class ProjectMetadata(
     val depend: List<String> = emptyList(),
     val softdepend: List<String> = emptyList(),
     val loadbefore: List<String> = emptyList(),
+    val provides: List<String> = emptyList(),
     val load: String = "POSTWORLD",
     /** The `PluginBootstrap` class of a Paper plugin, or empty. */
     val bootstrapper: String = "",
@@ -44,9 +45,16 @@ data class ProjectMetadata(
         classesDirs.takeIf { it.isNotEmpty() }
             ?: listOfNotNull(classesDir.takeIf { it.isNotEmpty() })
 
-  /** The plugins this one builds on, whether it needs them or only uses them if they are there. */
-  val buildsOn: List<String>
-    get() = (depend + softdepend).distinct()
+  /** What it is to the other plugins of its server. */
+  val descriptor: PluginDescriptor
+    get() =
+        PluginDescriptor(
+            name = PluginDescriptor.nameOf(pluginName),
+            provides = provides.map(PluginDescriptor::nameOf),
+            depend = depend.map(PluginDescriptor::nameOf),
+            softdepend = softdepend.map(PluginDescriptor::nameOf),
+            loadbefore = loadbefore.map(PluginDescriptor::nameOf),
+        )
 
   /**
    * The packages the agent records loads for: the main class's own and its parent, so helpers in a
@@ -283,6 +291,7 @@ internal constructor(
         runtimeClasspath = map.strList("runtimeClasspath"),
         depend = map.strList("depend"),
         softdepend = map.strList("softdepend"),
+        provides = map.strList("provides"),
         loadbefore = map.strList("loadbefore"),
         load = map.str("load", "POSTWORLD"),
         bootstrapper = map.str("bootstrapper", ""),

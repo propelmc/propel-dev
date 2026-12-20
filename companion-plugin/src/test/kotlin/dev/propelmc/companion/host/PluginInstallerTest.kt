@@ -55,7 +55,7 @@ class PluginInstallerTest {
     server.install("Companion")
     server.start("Companion")
     val logger = recordingLogger(logged)
-    dependencies = Dependencies(server, logger, File(root, ".propel-dev/waiting"), wait = false)
+    dependencies = Dependencies(server, logger, File(root, ".propel-dev/waiting"))
     dependencies.serverStarted(checkNotNull(server.pluginManager.getPlugin("Companion")))
     val now = { task: () -> Unit -> task() }
     val threads = WorldSyncHandler.Threads(main = now, background = now)
@@ -141,9 +141,8 @@ class PluginInstallerTest {
   }
 
   @Test
-  fun `a jar with both descriptors loses only the Paper one`() {
-    val both =
-        jar("Trains", "load: STARTUP\n", paperYml = "name: Trains\nmain: $MAIN\nload: STARTUP\n")
+  fun `a jar with both descriptors loses only the Paper one, and says its names`() {
+    val both = jar("Trains", "api-version: '1.21'\n", paperYml = "name: Trains\nmain: $MAIN\n")
 
     val answer = install(now = listOf(both))
 
@@ -157,7 +156,8 @@ class PluginInstallerTest {
     }
     assertEquals(
         entries(both) - "paper-plugin.yml",
-        entries(File(server.pluginsFolder, "Trains.jar")),
+        // Which says whose names it has, as it did not before.
+        entries(File(server.pluginsFolder, "Trains.jar")).filterKeys { "META-INF" !in it },
     )
   }
 
@@ -168,19 +168,8 @@ class PluginInstallerTest {
           install(now = listOf(jar("Core"), jar("Modern", paperYml = "name: Modern\n$it: a.B\n")))
         }
 
-    assertRefused("'Modern.jar' has a bootstrapper", answers[0])
-    assertRefused("'Modern.jar' has a loader", answers[1])
-    assertRefused(
-        "cannot be read",
-        install(now = listOf(jar("Modern", paperYml = "name: [Modern\n"))),
-    )
+    for (answer in answers) assertRefused("only a starting server can load Modern.jar", answer)
     assertEquals(emptyList<String>(), SampleLog.events)
-  }
-
-  @Test
-  fun `so is one that is another plugin to Paper`() {
-    val jar = jar("Modern", paperYml = "name: Modern\nmain: a.ForPaper\n")
-    assertRefused("'Modern.jar' has another main class for Paper", install(now = listOf(jar)))
   }
 
   @Test
@@ -237,7 +226,7 @@ class PluginInstallerTest {
       it.write("name: Modern\n".toByteArray())
     }
 
-    assertRefused("'Modern.jar' is a Paper plugin", install(now = listOf(jar)))
+    assertRefused("only a starting server can load Modern.jar", install(now = listOf(jar)))
   }
 
   @Test
@@ -270,7 +259,7 @@ class PluginInstallerTest {
     assertFalse(dependencies.haveStarted)
     assertNull(server.pluginManager.getPlugin("Trains"))
 
-    dependencies.start()
+    dependencies.startBeforePlugin()
 
     assertTrue(dependencies.cameUp("Trains"))
     assertNotNull(server.pluginManager.getPlugin("Economy"))
@@ -280,7 +269,7 @@ class PluginInstallerTest {
   fun `they can be sent again until they run, and not after that`() {
     install(waiting = listOf(jar("Economy")))
     assertEquals(listOf("Trains"), install(waiting = listOf(jar("Trains"))).dependencies)
-    dependencies.start()
+    dependencies.startBeforePlugin()
 
     assertRefused("run already", install(waiting = listOf(jar("Economy"))))
   }

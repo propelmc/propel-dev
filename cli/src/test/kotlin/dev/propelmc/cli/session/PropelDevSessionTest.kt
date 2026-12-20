@@ -209,7 +209,7 @@ internal class PropelDevSessionTest : SessionTestBase() {
 
     host.behavior = FakeCompanion.Behavior(dependencies = listOf("Trains", "Vault"))
     beginAndWatch()
-    assertSaid("d + Enter: new data for the 2 plugins yours builds on")
+    assertSaid("d + Enter: new data for the 2 plugins that start with yours")
   }
 
   // ── Crashes ─────────────────────────────────────────────────────────
