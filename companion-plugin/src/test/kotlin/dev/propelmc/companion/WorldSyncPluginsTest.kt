@@ -34,7 +34,7 @@ internal class WorldSyncPluginsTest : WorldSyncTestBase() {
     assertTrue(push("plugins/Chat/a.yml" to "a").message!!.contains("no place for"))
     assertTrue(push("plugins/Trains" to "a").message!!.contains("no place for"))
 
-    dependencies.start()
+    dependencies.startBeforePlugin()
     write("plugins/Trains/a.yml", "its own")
     val late = push("plugins/Trains/a.yml" to "a", "plugins/MyPlugin/a.yml" to "a")
 
@@ -82,7 +82,7 @@ internal class WorldSyncPluginsTest : WorldSyncTestBase() {
   fun `what one left that did not start does not replace what is kept`() {
     dependenciesWait("Trains")
     push("plugins/Trains/a.yml" to "a", "plugins/MyPlugin/a.yml" to "a")
-    dependencies.start()
+    dependencies.startBeforePlugin()
     write("plugins/Trains/a.yml", "broken")
     file("plugins/MyPlugin/a.yml").delete()
 
@@ -90,6 +90,29 @@ internal class WorldSyncPluginsTest : WorldSyncTestBase() {
 
     assertFalse(ipc.files.keys.any { it.startsWith("plugins/Trains") }, "${ipc.files.keys}")
     assertEquals(listOf("plugins/MyPlugin/a.yml"), ipc.deleted)
+  }
+
+  // ── Data that is not kept ───────────────────────────────────────────
+
+  @Test
+  fun `whoever else changes data here is named, as it goes with this server`() {
+    dependenciesWait("Trains")
+    for (name in listOf("Shops", "Signs", "Quiet", "Companion", "MyPlugin")) {
+      MockBukkit.createMockPlugin(name)
+      write("plugins/$name/data/a.yml", "from the snapshot")
+    }
+    write("plugins/Signs/data/b.yml", "from the snapshot")
+    root.walk().forEach { it.setLastModified(1_000_000) }
+    assertEquals(emptyList<String>(), pull().lost, "nothing was deployed yet")
+
+    unkept.deployed()
+    Thread.sleep(20)
+    for (name in listOf("Shops", "Trains", "Companion", "MyPlugin")) {
+      write("plugins/$name/data/a.yml", "changed")
+    }
+    file("plugins/Signs/data/b.yml").delete()
+
+    assertEquals(setOf("Shops", "Signs"), pull().lost.toSet())
   }
 
   // ── The plugin ──────────────────────────────────────────────────────

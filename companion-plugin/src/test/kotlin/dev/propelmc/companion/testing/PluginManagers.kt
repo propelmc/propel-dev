@@ -2,12 +2,22 @@
 
 package dev.propelmc.companion.testing
 
+import io.papermc.paper.plugin.configuration.PluginMeta
 import org.bukkit.Server
 import org.bukkit.event.HandlerList
 import org.bukkit.plugin.Plugin
 import org.bukkit.plugin.PluginManager
 import org.bukkit.plugin.SimplePluginManager
 import org.bukkit.plugin.java.JavaPlugin
+
+/** Has the name and the method of Paper's, which the probe goes by. */
+class MetaDependencyTree {
+  val added = mutableListOf<String>()
+
+  fun add(plugin: PluginMeta) {
+    added += plugin.name
+  }
+}
 
 /** A server whose plugin manager is a real [SimplePluginManager], which the probe looks into. */
 internal class FakeServerWithSpm(
@@ -31,6 +41,13 @@ internal class FakeServerWithSpm(
 internal class MinimalEnableManager(mock: PluginManager) : PluginManager by mock {
   /** Resolved by the probe via generic signature — same shape as Paper's instance manager. */
   val lookupNames: MutableMap<String, Plugin> = mutableMapOf()
+
+  /** One level deeper, as Paper has it on its instance manager. */
+  val parts = Parts()
+
+  class Parts {
+    val dependencyTree = MetaDependencyTree()
+  }
 
   // JavaPlugin.setEnabled internally calls onEnable / onDisable on transition. We only need to
   // flip the flag — Paper's manager would also fire PluginEnable/DisableEvent, but the host

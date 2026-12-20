@@ -14,7 +14,7 @@ import java.io.IOException
 internal enum class StartOver {
   NOTHING,
 
-  /** The data of the plugins that the project's builds on. The world and its own data stay. */
+  /** The data of the plugins that start with the project's. The world and its own data stay. */
   DEPENDENCIES,
   EVERYTHING,
 }
@@ -27,6 +27,7 @@ internal class StateKeeper(
     private val ui: TerminalUI,
     private val host: ServerHost,
     private val limits: SessionLimits,
+    private val notices: PluginNotices,
     startOver: StartOver,
 ) {
   /** What the next server begins without. Holds until the state has been made ready for one. */
@@ -34,8 +35,8 @@ internal class StateKeeper(
     private set
 
   /**
-   * The plugins that the project's builds on, by what the last server was given or has told. Null
-   * before that.
+   * The plugins whose data is kept beside that of the project's, by what the last server was given
+   * or has told. Null before that.
    */
   var dependencies: List<String>? = null
 
@@ -64,7 +65,7 @@ internal class StateKeeper(
     val isReady = !next.hasCompanion || !newWorld && next.state.isSameWorldAs(prepared)
     // Before the plugin is stopped or a world thrown away for a seed that is not there.
     if (!isReady) next.state.requireSeed()
-    if (current != null && !newWorld && !save(current, limits.saveMs)) {
+    if (current != null && !newWorld && !save(current, limits.saveMs, next)) {
       sayItStays(current)
       return false
     }
@@ -104,13 +105,14 @@ internal class StateKeeper(
   }
 
   /**
-   * Fetches the world, the players and the plugins' data from [current], within [timeoutMs]. False
-   * when they arrived but could not be put away: then nothing may take that server's place.
+   * Fetches the world, the players and the plugins' data from [current], within [timeoutMs], for a
+   * server for [next] if one follows. False when they arrived but could not be put away: then
+   * nothing may take that server's place.
    *
    * A server that does not answer at all is different. It may never do so again, as with a plugin
    * that blocks the main thread, and the fix for that is what the developer is trying to load.
    */
-  fun save(current: DevServer, timeoutMs: Long): Boolean {
+  fun save(current: DevServer, timeoutMs: Long, next: Plan? = null): Boolean {
     val state = current.state ?: return true
     val began = System.currentTimeMillis()
     val result =
@@ -135,6 +137,7 @@ internal class StateKeeper(
         if (result.value.skipped.isNotEmpty()) {
           ui.warning("Left out, as no other system could read it: ${result.value.skipped.first()}")
         }
+        current.plan?.let { notices.lost(result.value.lost, was = it, next = next ?: it) }
       }
       is TransferResult.Failed -> {
         ui.error("The world could not be saved: ${result.message}")

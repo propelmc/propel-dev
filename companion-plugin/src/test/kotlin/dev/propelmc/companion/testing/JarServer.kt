@@ -17,6 +17,7 @@ import org.bukkit.plugin.InvalidPluginException
 import org.bukkit.plugin.Plugin
 import org.bukkit.plugin.PluginDescriptionFile
 import org.bukkit.plugin.PluginManager
+import org.bukkit.plugin.UnknownDependencyException
 import org.bukkit.plugin.java.JavaPlugin
 
 /**
@@ -35,8 +36,13 @@ internal class JarServer(private val delegate: Server, private val root: File) :
 
   /** Loads the plugins named in [order] that are there, and then enables them. */
   fun start(vararg order: String) {
-    val jars = order.map { File(pluginsFolder, "$it.jar") }.filter { it.isFile }
-    jars.forEach(manager::loadPlugin)
+    for (jar in order.map { File(pluginsFolder, "$it.jar") }.filter { it.isFile }) {
+      try {
+        manager.loadPlugin(jar)
+      } catch (_: UnknownDependencyException) {
+        // As Paper, which only says so in its log.
+      }
+    }
     manager.plugins.forEach(manager::enablePlugin)
   }
 
@@ -58,6 +64,9 @@ internal class JarServer(private val delegate: Server, private val root: File) :
             jar.getInputStream(jar.getJarEntry("plugin.yml")).use(::PluginDescriptionFile)
           }
       if (description.version == "unloadable") throw InvalidPluginException("made to fail")
+      description.depend
+          .firstOrNull { getPlugin(it) == null }
+          ?.let { throw UnknownDependencyException("there is no $it") }
       val data = File(pluginsFolder, description.name)
       val context = PluginInitContext(this@JarServer, description, data, file)
       val loader =
@@ -134,4 +143,4 @@ open class SamplePlugin : JavaPlugin(), Listener {
 
 /** For what has nothing to do with them: there are none. */
 internal fun noDependencies(server: Server) =
-    Dependencies(server, Logger.getLogger("dependencies"), File("not-there"), wait = false)
+    Dependencies(server, Logger.getLogger("dependencies"), File("not-there"))

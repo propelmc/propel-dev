@@ -98,6 +98,7 @@ class RecipeSynthesizerTest {
             plugins = listOf(luckperms, companion),
             files =
                 full.files +
+                    waits +
                     FileCopy(
                         ".propel/session/propel-dev-agent.jar",
                         ".propel-dev/propel-dev-agent.jar",
@@ -112,7 +113,7 @@ class RecipeSynthesizerTest {
                     ),
                 ),
             network = full.network.copy(ports = listOf(8123, 7173)),
-            snapshot = full.snapshot.copy(prep = false),
+            snapshot = full.snapshot.copy(prep = false, bake = true),
         ),
         synthesize(full).recipe,
     )
@@ -230,11 +231,18 @@ class RecipeSynthesizerTest {
         synthesized.snapshot.warmup,
     )
 
-    // When the recipe didn't list the own plugin at all, its ready and warmup expects stay intact.
-    val withoutOwn = ciRecipe.copy(plugins = listOf(luckperms))
-    val kept = synthesize(withoutOwn).recipe
+    // Nor can it wait for one that the project's builds on. Nobody can tell of this jar.
+    assertNull(synthesize(ciRecipe.copy(plugins = listOf(luckperms))).recipe.snapshot.ready)
+
+    // Where everybody is there that the recipe names, all of it stays.
+    val kept = synthesize(ciRecipe.copy(plugins = emptyList())).recipe
     assertEquals("log:Shop enabled", kept.snapshot.ready)
     assertEquals("seeded", kept.snapshot.warmup.first().expect)
+
+    // One more may come as a file.
+    val jar = FileCopy("libs/Extra.jar", "plugins/Extra.jar")
+    val withFile = ciRecipe.copy(plugins = emptyList(), files = listOf(jar))
+    assertNull(synthesize(withFile).recipe.snapshot.ready)
   }
 
   // ── What the recipe leaves open ─────────────────────────────────────
@@ -296,7 +304,9 @@ class RecipeSynthesizerTest {
 
   // ── The plugins it builds on ────────────────────────────────────────
 
-  private val waits = "-Dpropel-dev.dependencies-wait=true"
+  /** Tells the companion to find out who waits. */
+  private val waits = FileCopy(".propel/session/waiting/project.json", "$WAITING/project.json")
+  private val list = FileCopy(".propel/session/waiting/plugins.json", "$WAITING/plugins.json")
   private val withDependency = metadata.copy(softdepend = listOf("LuckPerms"))
 
   @Test
@@ -313,8 +323,7 @@ class RecipeSynthesizerTest {
 
     val synthesized = synthesize(recipe, metadata = withDependency).recipe
 
-    assertTrue(waits in synthesized.java.args, synthesized.java.args.toString())
-    assertTrue("-Da=b" in synthesized.java.args, "the project's own stay")
+    assertTrue(waits in synthesized.files, synthesized.files.toString())
     assertTrue(luckperms in synthesized.plugins, "they are in the bake")
     assertEquals(true, synthesized.snapshot.bake, "which there has to be, also with a network")
     assertNull(synthesized.snapshot.ready)
@@ -322,11 +331,17 @@ class RecipeSynthesizerTest {
   }
 
   @Test
-  fun `where nobody waits, the server is not told to`() {
-    assertFalse(waits in synthesize(full).recipe.java.args, "it builds on none")
-    assertNull(synthesize(full).recipe.snapshot.bake, "but what LuckPerms needs, nobody knows")
+  fun `one that builds on none may have others build on it`() {
+    val synthesized = synthesize(full).recipe
+    assertTrue(waits in synthesized.files, "what LuckPerms needs, nobody knows")
+    assertEquals(true, synthesized.snapshot.bake)
+    assertEquals("lp sync", synthesized.snapshot.warmup.first().line)
+  }
+
+  @Test
+  fun `natively they all start with the server`() {
     val natively = synthesize(full, native, metadata = withDependency).recipe
-    assertFalse(waits in natively.java.args, "they start with the server")
+    assertTrue(natively.files.none { WAITING in it.dest }, natively.files.toString())
     assertEquals(full.snapshot, natively.snapshot)
   }
 
@@ -355,11 +370,11 @@ class RecipeSynthesizerTest {
       why: String,
   ) {
     val synthesized = synthesize(recipe, jars = jars, metadata = withDependency)
-    assertTrue(waits in synthesized.recipe.java.args, why)
+    assertTrue(waits in synthesized.recipe.files, why)
     assertEquals(true, synthesized.recipe.snapshot.bake, why)
     assertEquals(recipe.plugins + companion, synthesized.recipe.plugins, why)
     assertNull(synthesized.waiting, why)
-    assertTrue(synthesized.recipe.files.none { "waiting" in it.dest }, why)
+    assertFalse(list in synthesized.recipe.files, why)
   }
 
   @Test
@@ -378,14 +393,14 @@ class RecipeSynthesizerTest {
 
     assertEquals(listOf(other, companion), synthesized.recipe.plugins)
     assertEquals(false, synthesized.recipe.snapshot.bake)
-    assertFalse(waits in synthesized.recipe.java.args)
+    assertFalse(waits in synthesized.recipe.files)
     assertNull(synthesized.recipe.snapshot.ready, "nobody says that yet")
-    assertEquals(listOf("LuckPerms", "Vault"), synthesized.waiting?.map { it.descriptor.name })
+    assertEquals(listOf("LuckPerms", "Vault"), synthesized.waiting?.map { it.jar.descriptor.name })
     assertEquals(
         listOf(
-            FileCopy(".propel/session/waiting/LuckPerms.jar", ".propel-dev/waiting/LuckPerms.jar"),
-            FileCopy("libs/Vault.jar", ".propel-dev/waiting/Vault.jar"),
-            FileCopy(".propel/session/waiting/plugins.json", ".propel-dev/waiting/plugins.json"),
+            FileCopy(".propel/session/waiting/LuckPerms.jar", "$WAITING/LuckPerms.jar"),
+            FileCopy("libs/Vault.jar", "$WAITING/Vault.jar"),
+            list,
         ),
         synthesized.recipe.files.dropLast(1),
     )
@@ -418,22 +433,22 @@ class RecipeSynthesizerTest {
   }
 
   @Test
-  fun `the companion hears that nobody waits, as it would look for them otherwise`() {
-    val early = known(luckperms to PluginDescriptor("LuckPerms", startsEarly = true))
+  fun `the companion hears that nobody waits, as it would keep everyone's data otherwise`() {
+    val stays = known(luckperms to PluginDescriptor("LuckPerms", isPaperPlugin = true))
     val recipe =
         PropelToml(
             paper,
             plugins = listOf(luckperms),
             snapshot = SnapshotSpec(ready = "log:LuckPerms enabled"),
         )
-    val synthesized = synthesize(recipe, jars = early, metadata = withDependency)
+    val synthesized = synthesize(recipe, jars = stays, metadata = withDependency)
 
     assertEquals(listOf(luckperms, companion), synthesized.recipe.plugins)
     assertEquals(false, synthesized.recipe.snapshot.bake)
-    assertEquals(emptyList<PluginJar>(), synthesized.waiting)
-    assertEquals(".propel-dev/waiting/plugins.json", synthesized.recipe.files.first().dest)
+    assertEquals(emptyList<WaitingJar>(), synthesized.waiting)
+    assertEquals(list, synthesized.recipe.files.first())
     assertEquals("log:LuckPerms enabled", synthesized.recipe.snapshot.ready, "it runs there")
-    assertNull(synthesize(recipe, jars = early).waiting, "a plugin that builds on none")
+    assertEquals(synthesized.recipe, synthesize(recipe, jars = stays).recipe, "on none as well")
   }
 
   @Test
@@ -474,7 +489,7 @@ class RecipeSynthesizerTest {
     assertEquals(false, bakes(withPlugins.copy(network = NetworkSpec(egress = "nat"))))
     val told = withPlugins.copy(snapshot = SnapshotSpec(bake = false))
     assertEquals(false, bakes(told), "the recipe says that nobody downloads")
-    assertNull(bakes(withPlugins, metadata), "nobody waits, and Propel bakes with a network")
+    assertEquals(true, bakes(withPlugins, metadata), "also where nobody waits")
   }
 
   @Test
@@ -595,5 +610,9 @@ class RecipeSynthesizerTest {
     val duplicate = assertThrows(PropelTomlException::class.java) { synthesize(taken) }
     assertTrue(duplicate.problems.single().contains("duplicate"), duplicate.message)
     assertFalse(synthesize(fullHouse, bare).recipe.network.ports.contains(7173L))
+  }
+
+  private companion object {
+    const val WAITING = ".propel-dev/waiting"
   }
 }

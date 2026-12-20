@@ -31,6 +31,7 @@ internal abstract class WorldSyncTestBase {
   protected lateinit var others: OtherDimensions
   protected lateinit var sync: WorldSyncHandler
   protected lateinit var dependencies: Dependencies
+  protected lateinit var unkept: UnkeptData
   protected val ipc = RecordingIpc()
   protected val alice = UUID(1, 1)
   protected val level
@@ -82,7 +83,6 @@ internal abstract class WorldSyncTestBase {
             server,
             Logger.getLogger("sync").apply { useParentHandlers = false },
             file(".propel-dev/waiting"),
-            wait = false,
         )
     sync =
         WorldSyncHandler(
@@ -93,6 +93,7 @@ internal abstract class WorldSyncTestBase {
             WorldSyncHandler.Threads(main = now, background = now),
             others,
             dependencies,
+            UnkeptData(server, dependencies, "Companion").also { unkept = it },
         )
   }
 
@@ -104,8 +105,7 @@ internal abstract class WorldSyncTestBase {
 
   /** As in native mode, where [plugins] run from the start. */
   protected fun dependenciesRun(vararg plugins: JavaPlugin) {
-    val names = plugins.map { it.name }
-    val yml = "name: Companion\nmain: x\nversion: 1\nsoftdepend: $names\n"
+    val yml = "name: Companion\nmain: x\nversion: 1\n"
     val description = PluginDescriptionFile(yml.reader())
     dependencies.serverStarted(MockBukkit.loadWith(Busy::class.java, description))
   }

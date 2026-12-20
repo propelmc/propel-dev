@@ -5,7 +5,7 @@ import dev.propelmc.cli.sync.FileStamp
 
 /**
  * Announces files for the server (`pushFiles`): the dev world [worldName], its players, the data of
- * [pluginName] and of the plugins it builds on, the operators and the plugin's build. A bundle
+ * [pluginName] and of those that start with it, the operators and the plugin's build. A bundle
  * follows as `chunk`s. Every root that the bundle has files for replaces the server's; the others
  * are left alone.
  *
@@ -67,6 +67,8 @@ internal data class FilesDelta(
     val durationMs: Long = 0,
     /** Files left out because their names do not work on every system. */
     val skipped: List<String> = emptyList(),
+    /** Plugins that changed their data in that server, which no other one will get. */
+    val lost: List<String> = emptyList(),
     val message: String? = null,
 )
 

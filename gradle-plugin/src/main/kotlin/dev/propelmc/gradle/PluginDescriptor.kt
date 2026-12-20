@@ -24,6 +24,8 @@ internal data class PluginDescriptor(
     val depend: List<String> = emptyList(),
     val softDepend: List<String> = emptyList(),
     val loadBefore: List<String> = emptyList(),
+    /** Other names that it goes by. */
+    val provides: List<String> = emptyList(),
 ) {
   companion object {
     const val PLUGIN_YML = "plugin.yml"
@@ -57,10 +59,11 @@ internal data class PluginDescriptor(
             name = yml.string("name"),
             main = yml.string("main"),
             apiVersion = yml.string("api-version"),
-            load = yml.string("load")?.uppercase(),
+            load = loadOf(yml),
             depend = yml.strings("depend"),
             softDepend = yml.strings("softdepend"),
             loadBefore = yml.strings("loadbefore"),
+            provides = yml.strings("provides"),
         )
 
     private fun fromPaperPluginYml(yml: Map<*, *>): PluginDescriptor {
@@ -74,13 +77,20 @@ internal data class PluginDescriptor(
           name = yml.string("name"),
           main = yml.string("main"),
           apiVersion = yml.string("api-version"),
-          load = yml.string("load")?.uppercase(),
+          load = loadOf(yml),
           bootstrapper = yml.string("bootstrapper"),
           paperPlugin = true,
           depend = required.map { it.key.toString() },
           softDepend = optional.map { it.key.toString() },
+          provides = yml.strings("provides"),
       )
     }
+
+    /** As Bukkit reads it, which takes `start-up` as well. */
+    private fun loadOf(yml: Map<*, *>): String? =
+        yml.string("load")?.replace(NO_LETTER, "")?.uppercase()
+
+    private val NO_LETTER = Regex("\\W")
 
     private fun Map<*, *>.string(key: String): String? = this[key]?.toString()
 

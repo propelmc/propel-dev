@@ -1,7 +1,9 @@
 package dev.propelmc.cli.session
 
+import dev.propelmc.cli.config.PluginSplit
 import dev.propelmc.cli.config.PropelTomlRules
 import dev.propelmc.cli.config.RecipeSynthesizer
+import dev.propelmc.cli.gradle.ProjectMetadata
 import dev.propelmc.cli.ipc.CompanionClient
 import dev.propelmc.cli.ipc.CompanionClient.ConnectOutcome
 import dev.propelmc.cli.ipc.CompanionEndpoint
@@ -17,6 +19,7 @@ import dev.propelmc.cli.propel.SpawnRequest
 import dev.propelmc.cli.server.BaseSnapshot
 import dev.propelmc.cli.server.BaseSnapshots
 import dev.propelmc.cli.server.Builder
+import dev.propelmc.cli.server.LocalInputException
 import dev.propelmc.cli.server.ServerMetadata
 import dev.propelmc.cli.ui.TerminalUI
 import dev.propelmc.cli.util.rethrowInterrupt
@@ -253,6 +256,17 @@ internal class ServerHost(
     if (isOurs) disposable += base.snapshot.id
     return base
   }
+
+  /**
+   * Which plugins would wait for their data with [plan] if the project's were as [metadata] says,
+   * or null where nobody can tell from here.
+   */
+  fun split(plan: Plan, metadata: ProjectMetadata): PluginSplit? =
+      try {
+        snapshots.split(plan.recipe, metadata, plan.selection)
+      } catch (_: LocalInputException) {
+        null // It is for the next server to say what is wrong with a file.
+      }
 
   /** Propel did not restore a server from [base] after all. The next [snapshot] is another. */
   fun forget(base: BaseSnapshot) = snapshots.markUnusable(base)

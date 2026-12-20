@@ -23,7 +23,7 @@ internal fun pluginJar(
     out.putNextEntry(JarEntry(main.name.replace('.', '/') + ".class"))
     out.write(classBytes(main))
     out.putNextEntry(JarEntry("plugin.yml"))
-    val version = if ("version:" in yml) "" else "version: 1.0\n"
+    val version = if (yml.lines().any { it.startsWith("version:") }) "" else "version: 1.0\n"
     out.write("name: $name\nmain: ${main.name}\n$version$yml".toByteArray())
     if (paperYml != null) {
       out.putNextEntry(JarEntry("paper-plugin.yml"))

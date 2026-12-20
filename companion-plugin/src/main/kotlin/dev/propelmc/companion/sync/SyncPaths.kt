@@ -28,7 +28,7 @@ internal object SyncPaths {
   /** `data`, `stats` and `advancements`: one file each per player. */
   const val PLAYERS = "players"
 
-  /** `plugins/<name>`: what the plugin under development keeps, or one that it builds on. */
+  /** `plugins/<name>`: what the plugin under development keeps, or one that starts with it. */
   const val PLUGINS = "plugins"
 
   const val OPS = "ops.json"

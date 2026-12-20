@@ -36,6 +36,8 @@ internal class WorldsServerMock(val root: File, private val modern: Boolean = fa
     return true
   }
 
+  override fun getPluginsFolder() = File(root, "plugins")
+
   /** Whether the next world fails to load, which a server says with a null. */
   var refusesWorlds = false
 

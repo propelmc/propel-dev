@@ -20,7 +20,10 @@ class PluginJar(
     val descriptor: PluginDescriptor,
 )
 
-/** What a plugin's jar says about how it starts. */
+/**
+ * What a plugin's jar says about how it starts. **The companion's `JarDescriptor` mirrors this**,
+ * as far as it decides who has to wait, and down to what is taken for wrong.
+ */
 data class PluginDescriptor(
     val name: String,
     val provides: List<String> = emptyList(),
@@ -39,12 +42,15 @@ data class PluginDescriptor(
      * asks for. What the plugin downloads itself, [StartupDownloads] finds.
      */
     val downloads: Boolean = false,
-    /** Whether it is compiled against Mojang's names, so that no Paper has to translate it. */
+    /**
+     * Whether it uses Mojang's names for Minecraft's classes, so that no Paper has to translate it.
+     * Unless the manifest says whose, a Paper plugin does, and one of Bukkit's has Spigot's.
+     */
     val isMojangMapped: Boolean = false,
     /**
      * Of a Paper plugin, what the `plugin.yml` says that it has for Bukkit's servers, with the
-     * order that Paper would mind. Null without one, and where that would be another plugin, or
-     * less of it.
+     * order that Paper would mind. Null without one, and where that would be another plugin, less
+     * of it, or one that needs more than is sure to be there.
      */
     val forBukkit: PluginDescriptor? = null,
 ) {
@@ -63,16 +69,15 @@ data class PluginDescriptor(
     private const val PAPER_LOADER = "loader"
     private const val BUKKIT_LOADER = "paper-plugin-loader"
 
-    /**
-     * What of a Paper plugin only a starting server runs. Mirror of the companion's
-     * `PluginInstaller.BOOT_ONLY`.
-     */
+    /** What of a Paper plugin only a starting server runs. */
     private val BOOT_ONLY = listOf("bootstrapper", PAPER_LOADER)
 
-    /**
-     * Another one for Bukkit makes another plugin. The companion's `PluginInstaller` checks, too.
-     */
     private const val MAIN = "main"
+    private const val VERSION = "version"
+    private const val PROVIDES = "provides"
+    private const val DEPEND = "depend"
+    private const val SOFTDEPEND = "softdepend"
+    private const val LOADBEFORE = "loadbefore"
 
     /** Without it, Bukkit takes the plugin for one from before 1.13, and changes its code. */
     private const val API_VERSION = "api-version"
@@ -84,13 +89,24 @@ data class PluginDescriptor(
     private const val NAMESPACE = "paperweight-mappings-namespace"
     private val MOJANG_NAMESPACES = setOf("mojang", "mojang+yarn")
 
+    private const val LIBRARIES = "libraries"
+    private const val COMMANDS = "commands"
+    private const val PERMISSIONS = "permissions"
+    private val LISTS = listOf(PROVIDES, DEPEND, SOFTDEPEND, LOADBEFORE, "authors", "contributors")
+    private const val STARTUP = "STARTUP"
+    private val LOAD_ORDERS = setOf(STARTUP, "POSTWORLD")
+
+    /** What Paper would have to download for a plugin of Bukkit's. */
+    private val DOWNLOADS = listOf(LIBRARIES, BUKKIT_LOADER)
+
     /** Bukkit's own rule. */
     private val VALID_NAME = Regex("[A-Za-z0-9 _.-]+")
+    private val NO_LETTER = Regex("\\W")
 
     /** Null for a jar that cannot be read, or that holds no plugin which Paper would take. */
     fun read(jar: Path): PluginDescriptor? =
         try {
-          // Unverified, as Paper reads it: a library's signature that was shaded in fits nothing.
+          // Unverified: a broken signature must not hide the plugin. Paper logs it if it minds.
           JarFile(jar.toFile(), false).use(::read)
         } catch (_: IOException) {
           null
@@ -110,17 +126,37 @@ data class PluginDescriptor(
 
     private fun forBukkit(jar: JarFile, paper: Map<*, *>, plugin: PluginDescriptor) =
         try {
-          jar.takeIf { BOOT_ONLY.none(paper::containsKey) }
+          jar.takeIf { BOOT_ONLY.all { paper[it] == null } }
               ?.yaml(PLUGIN_YML)
-              ?.takeIf { it[MAIN] == paper[MAIN] && API_VERSION in it }
+              ?.takeIf { it[MAIN] == paper[MAIN] && it[API_VERSION] != null && isTakenByBukkit(it) }
+              ?.takeIf { yml -> DOWNLOADS.all { yml[it] == null } }
               ?.let { describe(jar, it, isPaper = false) }
-              ?.takeIf { it.name == plugin.name }
+              ?.takeIf { it.isAsGoodAs(plugin) }
               ?.inOrderOf(plugin)
         } catch (_: IOException) {
           null // Paper does not read it, so it is no reason to refuse the plugin.
         } catch (_: YAMLException) {
           null
         }
+
+    /** Paper never reads this one, so nobody may have noticed what is wrong with it. */
+    private fun isTakenByBukkit(yml: Map<*, *>): Boolean =
+        yml[MAIN] != null &&
+            yml[VERSION] != null &&
+            LISTS.map(yml::get).all { it == null || it is List<*> && null !in it } &&
+            isTable(yml[PERMISSIONS]) &&
+            isTable(yml[COMMANDS]) &&
+            (yml[COMMANDS] as? Map<*, *>).orEmpty().values.all(::isTable) &&
+            loadOf(yml).let { it == null || it in LOAD_ORDERS }
+
+    private fun isTable(value: Any?) = value == null || value is Map<*, *>
+
+    /** Whether it is the plugin [paper], starts with it, and needs nobody whom that could miss. */
+    private fun PluginDescriptor.isAsGoodAs(paper: PluginDescriptor) =
+        name == paper.name &&
+            paper.depend.containsAll(depend) &&
+            provides.containsAll(paper.provides) &&
+            startsEarly == paper.startsEarly
 
     /** Also after and before whom [paper] would come, without needing any of them. */
     private fun PluginDescriptor.inOrderOf(paper: PluginDescriptor) =
@@ -135,20 +171,25 @@ data class PluginDescriptor(
     private fun describe(jar: JarFile, yml: Map<*, *>, isPaper: Boolean): PluginDescriptor? {
       val name = yml["name"]?.toString()?.takeIf(VALID_NAME::matches) ?: return null
       val ofPaper = if (isPaper) paperDependencies(yml) else null
+      val namespace = jar.manifest?.mainAttributes?.getValue(NAMESPACE)
       return PluginDescriptor(
           name = nameOf(name),
-          provides = yml.names("provides"),
-          depend = ofPaper?.called { it.isRequired } ?: yml.names("depend"),
-          softdepend = ofPaper?.called { !it.isRequired } ?: yml.names("softdepend"),
-          loadbefore = ofPaper?.called { it.isAfter } ?: yml.names("loadbefore"),
-          startsEarly = yml["load"]?.toString().equals("STARTUP", ignoreCase = true),
+          provides = yml.names(PROVIDES),
+          depend = ofPaper?.called { it.isRequired } ?: yml.names(DEPEND),
+          softdepend = ofPaper?.called { !it.isRequired } ?: yml.names(SOFTDEPEND),
+          loadbefore = ofPaper?.called { it.isAfter } ?: yml.names(LOADBEFORE),
+          startsEarly = loadOf(yml) == STARTUP,
           isPaperPlugin = isPaper,
           downloads =
-              yml.names("libraries").isNotEmpty() ||
-                  yml.containsKey(if (isPaper) PAPER_LOADER else BUKKIT_LOADER),
-          isMojangMapped = jar.manifest?.mainAttributes?.getValue(NAMESPACE) in MOJANG_NAMESPACES,
+              yml.names(LIBRARIES).isNotEmpty() ||
+                  yml[if (isPaper) PAPER_LOADER else BUKKIT_LOADER] != null,
+          isMojangMapped = if (namespace == null) isPaper else namespace in MOJANG_NAMESPACES,
       )
     }
+
+    /** As Bukkit reads it. */
+    private fun loadOf(yml: Map<*, *>) =
+        yml["load"]?.toString()?.replace(NO_LETTER, "")?.uppercase()
 
     private fun JarFile.yaml(entry: String): Map<*, *>? {
       val found = getEntry(entry) ?: return null
@@ -164,34 +205,53 @@ data class PluginDescriptor(
         (get(key) as? List<*>).orEmpty().filterNotNull().map { nameOf(it.toString()) }
 
     /** What a `paper-plugin.yml` has to say about another plugin. */
-    private class PaperDependency(val name: String, options: Any?) {
-      private val said = options as? Map<*, *>
-      val isRequired = said?.get("required") != false
-      /** Whether it is to load after the plugin, which then says `loadbefore` in Bukkit's terms. */
-      val isAfter = said?.get("load")?.toString().equals("AFTER", ignoreCase = true)
+    private class PaperDependency(
+        name: String,
+        val isRequired: Boolean,
+        /**
+         * Whether it is to load after the plugin, which then says `loadbefore` in Bukkit's terms.
+         */
+        val isAfter: Boolean = false,
+    ) {
+      val name = nameOf(name)
     }
 
     private fun List<PaperDependency>.called(predicate: (PaperDependency) -> Boolean) =
         filter(predicate).map { it.name }.distinct()
 
     /**
-     * In either of the two forms that Paper has had, and for its bootstrapper as for itself. Also
-     * what it does not want on its class path, which Paper's `PluginMeta` keeps to itself: without
-     * one that is required, the plugin does not load. **Mirrors the companion's
-     * `PaperDependencies`.**
+     * In the form that Paper has now, with a table for the plugin and one for its bootstrapper, and
+     * in the one it had at first, with three lists. Also what it does not want on its class path,
+     * which Paper's `PluginMeta` keeps to itself: without one that is required, the plugin does not
+     * load. Only the lists take a plugin for optional that does not say.
      */
     private fun paperDependencies(yml: Map<*, *>): List<PaperDependency> =
-        when (val declared = yml["dependencies"]) {
-          is List<*> ->
-              declared.filterIsInstance<Map<*, *>>().mapNotNull { entry ->
-                entry["name"]?.let { PaperDependency(nameOf(it.toString()), entry) }
-              }
-          is Map<*, *> ->
-              listOf("server", "bootstrap")
-                  .flatMap { (declared[it] as? Map<*, *>).orEmpty().entries }
-                  .map { (name, options) -> PaperDependency(nameOf(name.toString()), options) }
-          else -> emptyList()
-        }
+        listOf("server", "bootstrap")
+            .flatMap {
+              ((yml["dependencies"] as? Map<*, *>)?.get(it) as? Map<*, *>).orEmpty().entries
+            }
+            .filter { (_, options) -> options != null } // As Paper, which skips it.
+            .map { (name, options) ->
+              val said = options as? Map<*, *> ?: emptyMap<Any, Any>()
+              PaperDependency(
+                  "$name",
+                  isRequired = !said.says("required", "false"),
+                  isAfter = said.says("load", "AFTER"),
+              )
+            } +
+            listed(yml, "dependencies").map {
+              PaperDependency("${it["name"]}", isRequired = it.says("required", "true"))
+            } +
+            listed(yml, "load-before").map {
+              PaperDependency("${it["name"]}", isRequired = false, isAfter = true)
+            } +
+            listed(yml, "load-after").map { PaperDependency("${it["name"]}", isRequired = false) }
+
+    private fun Map<*, *>.says(key: String, value: String) =
+        get(key)?.toString().equals(value, ignoreCase = true)
+
+    private fun listed(yml: Map<*, *>, key: String): List<Map<*, *>> =
+        (yml[key] as? List<*>).orEmpty().filterIsInstance<Map<*, *>>().filter { it["name"] != null }
 
     /** A plugin's name as Bukkit has it. */
     internal fun nameOf(text: String) = text.replace(' ', '_')

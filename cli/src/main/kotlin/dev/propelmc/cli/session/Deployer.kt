@@ -1,5 +1,6 @@
 package dev.propelmc.cli.session
 
+import dev.propelmc.cli.config.LateStart
 import dev.propelmc.cli.config.RecipePaths
 import dev.propelmc.cli.config.isIn
 import dev.propelmc.cli.ipc.CompanionClient
@@ -61,7 +62,7 @@ internal class Deployer(
     if (base.toInstall.isEmpty()) return null
     val jars =
         base.toInstall.associate {
-          "${InstallPluginsRequest.WAITING}/${it.fileName}" to inputs.pathOf(it)
+          "${InstallPluginsRequest.WAITING}/${it.jar.fileName}" to inputs.pathOf(it.jar)
         }
     val waiting = base.toInstall.map(WaitingPlugin::of)
     val request = InstallPluginsRequest(newRequestId(), waiting = waiting)
@@ -74,8 +75,8 @@ internal class Deployer(
     return when (result) {
       is TransferResult.Ok -> null
       is TransferResult.Failed ->
-          Failure("The server did not take the plugins yours builds on: ${result.message}")
-      TransferResult.TimedOut -> Failure("Sending the plugins yours builds on took too long")
+          Failure("The server did not take the plugins that start with yours: ${result.message}")
+      TransferResult.TimedOut -> Failure("Sending the plugins that start with yours took too long")
       TransferResult.ServerExited -> GONE
     }
   }
@@ -105,9 +106,21 @@ internal class Deployer(
                   "The world '${state.world.name}' did not load: ${result.report.message}",
                   "${Key.RESET_WORLD.howTo} starts it over",
               )
-      WorldWaitResult.TimedOut -> Failure("The world '${state.world.name}' took too long to load")
+      WorldWaitResult.TimedOut -> worldTimedOut()
       WorldWaitResult.ServerExited -> GONE
     }
+  }
+
+  private fun worldTimedOut(): Failure {
+    val world = "world '${state.world.name}'"
+    // They are loaded before the world. Without layers, only the server knows who comes later.
+    val late = base.toInstall.filter { it.start == LateStart.AFTER_PLUGIN }
+    val others = companion.dependencies - late.map { it.jar.descriptor.name }.toSet()
+    return Failure(
+        if (others.isEmpty()) "The $world took too long to load"
+        else
+            "The $world, or a plugin before it (of ${others.joinToString()}), took too long to load"
+    )
   }
 
   private fun loadPlugin(request: LoadRequest): Failure? {

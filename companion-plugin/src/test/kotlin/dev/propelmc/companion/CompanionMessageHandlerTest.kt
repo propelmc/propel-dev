@@ -526,6 +526,26 @@ class CompanionMessageHandlerTest {
   }
 
   @Test
+  fun `those that start before the world do so before it is there`() {
+    server.addDefaultWorld()
+    val seen = mutableListOf<Boolean>()
+    val early =
+        CompanionMessageHandler(
+            hostingPlugin,
+            { error("no plugin is loaded here") },
+            ipc,
+            serverRoot,
+            beforeWorld = { seen += server.getWorld("devworld") == null },
+        )
+
+    early.handleWorldWarmup(HostWorldWarmupRequest(requestId = "w1"))
+    early.handleWorldRefresh(HostWorldRefreshRequest("w2", "devworld", emptyMap()))
+
+    assertEquals(listOf(true), seen)
+    assertNotNull(server.getWorld("devworld"))
+  }
+
+  @Test
   fun `a refresh passes on how to generate a world that is new`() {
     server.addDefaultWorld()
     val generation = mapOf("level-type" to "flat")

@@ -62,10 +62,11 @@ abstract class MetadataTask : DefaultTask() {
             "classesDirs" to existingClassesDirs,
             "resourcesDir" to resources.absolutePath,
             "runtimeClasspath" to runtimeClasspath.files.map { it.absolutePath },
-            // The companion's own descriptor inherits these, so Paper enables them before it.
+            // From these the CLI tells whose data to keep beside this plugin's.
             "depend" to descriptor.depend.ifEmpty { depend.get() },
             "softdepend" to descriptor.softDepend.ifEmpty { softDepend.get() },
             "loadbefore" to descriptor.loadBefore,
+            "provides" to descriptor.provides,
             // Any of the next three means "cannot be loaded late".
             "load" to (descriptor.load ?: load.orNull?.uppercase() ?: "POSTWORLD"),
             "bootstrapper" to descriptor.bootstrapper.orEmpty(),

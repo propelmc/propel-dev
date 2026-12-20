@@ -25,7 +25,6 @@ import dev.propelmc.cli.testing.writeJar
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
-import java.util.jar.JarInputStream
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -128,12 +127,6 @@ class BaseSnapshotPreparerTest {
     return stored.getValue(jar.get("sha256").asString)
   }
 
-  private fun pluginYml(jar: ByteArray): String =
-      JarInputStream(jar.inputStream()).use { input ->
-        generateSequence { input.nextJarEntry }.first { it.name == "plugin.yml" }
-        input.readBytes().decodeToString()
-      }
-
   // ── A dynamic session ───────────────────────────────────────────────
 
   @Test
@@ -154,18 +147,7 @@ class BaseSnapshotPreparerTest {
   }
 
   @Test
-  fun `the companion takes over the plugin's dependencies, none of them required`() {
-    prepare()
-
-    val yml = pluginYml(companionSent())
-    assertTrue(yml.contains("softdepend: [Vault, LuckPerms]"), yml)
-    assertFalse(yml.contains("\ndepend:"), yml)
-  }
-
-  @Test
-  fun `for a plugin that builds on no other, the companion stays as it is`() {
-    metadata = metadata.copy(depend = emptyList(), softdepend = emptyList())
-
+  fun `the companion is the same for every project`() {
     prepare()
 
     assertArrayEquals(embedded.companion, companionSent())
@@ -252,13 +234,27 @@ class BaseSnapshotPreparerTest {
         sentFile(".propel-dev/waiting/Vault.jar"),
     )
     assertEquals(
-        """[{"name":"Vault","jar":"Vault.jar","provides":["Economy"]},""" +
-            """{"name":"LuckPerms","jar":"LuckPerms-1.jar","provides":[]}]""",
+        """[{"name":"Vault","jar":"Vault.jar","start":"before_plugin","provides":["Economy"]},""" +
+            """{"name":"LuckPerms","jar":"LuckPerms-1.jar","start":"before_plugin",""" +
+            """"provides":[]}]""",
         sentFile(list).decodeToString(),
     )
     assertEquals(false, request().sentRecipe().snapshot.bake)
     assertEquals("resolve", progress.first().phase)
     assertTrue(progress.none { "LuckPerms" in it.msg.orEmpty() }, "Propel has that one already")
+  }
+
+  @Test
+  fun `where the jars do not tell who waits, the companion gets to know the project's plugin`() {
+    metadata = metadata.copy(provides = listOf("Market"), loadbefore = listOf("Signs Plus"))
+
+    prepare(recipe.copy(snapshot = SnapshotSpec(bake = true)))
+
+    assertEquals(
+        """{"name":"Shop","provides":["Market"],"depend":["Vault"],""" +
+            """"softdepend":["LuckPerms","Vault"],"loadbefore":["Signs_Plus"]}""",
+        sentFile(".propel-dev/waiting/project.json").decodeToString(),
+    )
   }
 
   @Test
@@ -278,8 +274,12 @@ class BaseSnapshotPreparerTest {
     assertTrue(luckperms in request().sentRecipe().plugins)
     prepare(recipe, native)
     prepare(recipe.copy(snapshot = SnapshotSpec(bake = true)))
+    fun asked() = daemon.requests.count { it.path == "/v1/plugins/resolve" }
+    assertEquals(1, asked())
 
-    assertEquals(1, daemon.requests.count { it.path == "/v1/plugins/resolve" })
+    // Whoever does not start in time would never say it.
+    prepare(recipe.copy(snapshot = SnapshotSpec(bake = true, ready = "log:LuckPerms is up")))
+    assertEquals(2, asked())
   }
 
   @Test
@@ -329,7 +329,7 @@ class BaseSnapshotPreparerTest {
     assertNull(remembered(recipe))
     Files.delete(project.resolve("propel.lock"))
     metadata = metadata.copy(softdepend = emptyList())
-    assertNull(remembered(recipe), "the companion has other dependencies")
+    assertNull(remembered(recipe), "nobody waits any more")
     assertEquals(asked, daemon.requests.size)
   }
 
@@ -364,7 +364,7 @@ class BaseSnapshotPreparerTest {
     val base = prepare(selection = native)
 
     assertNull(base.devWorld)
-    assertTrue(pluginYml(companionSent()).contains("softdepend: [Vault, LuckPerms]"))
+    assertArrayEquals(embedded.companion, companionSent())
     assertEquals(PluginSource.Path(metadata.jarPath), request().sentRecipe().plugins.first())
   }
 

@@ -21,7 +21,7 @@ import kotlin.io.path.deleteRecursively
 
 /**
  * Whose state is meant: the dev world [world] and the data of the plugin [plugin] and of the
- * [dependencies] it builds on.
+ * [dependencies], which start with it.
  */
 internal data class SyncScope(
     val world: String,
@@ -36,8 +36,8 @@ internal data class AppliedDelta(val changed: Int, val deleted: Int, val bytes: 
 
 /**
  * A project's persistent state, between its servers: `.propel/dev-world/` with the world, the
- * nether and the end that go with it, its players and the data of the plugin and of those it builds
- * on, and `.propel/ops.json`.
+ * nether and the end that go with it, its players and the data of the plugin and of those that
+ * start with it, and `.propel/ops.json`.
  *
  * ```
  * .propel/ops.json

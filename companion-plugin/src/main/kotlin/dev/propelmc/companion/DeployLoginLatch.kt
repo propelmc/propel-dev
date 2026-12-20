@@ -101,7 +101,7 @@ class DeployLoginLatch(
   }
 
   companion object {
-    /** The plugins it builds on start in this time, too. Minecraft gives a login up after 30 s. */
+    /** The plugins that wait start in this time, too. Minecraft gives a login up after 30 s. */
     const val TIMEOUT_MS = 25_000L
 
     /** The name Propel's warmup join logs in with. */

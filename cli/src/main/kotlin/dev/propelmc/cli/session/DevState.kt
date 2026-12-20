@@ -15,7 +15,7 @@ import kotlin.io.path.invariantSeparatorsPathString
 
 /**
  * What the project keeps from server to server in one mode: the world, its players, the data of the
- * plugin and of those it builds on, and the operators.
+ * plugin and of those that start with it, and the operators.
  *
  * The modes keep theirs apart, as they are not the same thing. In [ReloadMode.DYNAMIC] it is the
  * one world that the companion loads. In [ReloadMode.NATIVE] that world is the server's own level,
@@ -46,9 +46,10 @@ internal class DevState(
   fun scopeWith(dependencies: Collection<String>) = SyncScope(world.name, plugin, dependencies)
 
   /**
-   * Throws the data of the plugins away that the project's builds on: the [known] ones, or all
+   * Throws the data of the plugins away that start with the project's: the [known] ones, or all
    * there is when no server has said yet which they are. Natively always all there is, as
-   * [builtInto] has all of it in the next snapshot, also that of one the project built on before.
+   * [builtInto] has all of it in the next snapshot, also that of a plugin that started with the
+   * project's once and no longer does.
    */
   fun forgetDependencies(known: Collection<String>?): Set<String> {
     val others = known.takeIf { mode == ReloadMode.DYNAMIC } ?: store.pluginsWithData()

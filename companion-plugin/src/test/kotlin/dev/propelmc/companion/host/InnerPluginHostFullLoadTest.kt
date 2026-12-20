@@ -61,8 +61,7 @@ class InnerPluginHostFullLoadTest {
 
     fakeServer = FakeServerWithSpm(server, spm)
     val probe = ReflectionProbe.probe(fakeServer)
-    val dependencies =
-        Dependencies(fakeServer, Logger.getLogger("dependencies"), waiting, wait = true)
+    val dependencies = Dependencies(fakeServer, Logger.getLogger("dependencies"), waiting)
     listAsWaiting(waiting, "Trains")
     dependencies.serverStarted(MockBukkit.createMockPlugin("Companion"))
     host =
@@ -135,6 +134,18 @@ class InnerPluginHostFullLoadTest {
         fakeServer.pluginManager.getPlugin("FullLoadOne"),
         "cross-plugin getPlugin(name) must resolve the inner plugin",
     )
+  }
+
+  @Test
+  fun `Paper knows the plugin by all its names, for those that depend on it`() {
+    val other = MockBukkit.createMockPlugin("Taken")
+    paperManager.lookupNames["taken"] = other
+
+    host.handleRequest(makeLoadRequest("Known", extraYml = "provides: [Market, Taken]\n"))
+
+    assertSame(host.current(), fakeServer.pluginManager.getPlugin("market"))
+    assertSame(other, fakeServer.pluginManager.getPlugin("Taken"), "it was here first")
+    assertEquals(listOf("Known"), paperManager.parts.dependencyTree.added)
   }
 
   @Test

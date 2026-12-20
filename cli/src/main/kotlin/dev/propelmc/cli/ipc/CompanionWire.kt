@@ -36,9 +36,10 @@ internal object CompanionWire {
    * of misreading messages. Version 6 was the first over Propel's forwarded port. Version 7 adds
    * payloads, the transfer of files, the deploy signals and a refresh that generates a world.
    * Version 8 adds the data of the plugins that the developer's builds on. Version 9 adds the
-   * installation of plugins into a running server.
+   * installation of plugins into a running server, version 10 when each of those starts, and whose
+   * changed data is not kept.
    */
-  const val PROTOCOL_VERSION = 9
+  const val PROTOCOL_VERSION = 10
 
   const val STATE_SAVING = "saving"
   const val STATE_BUILDING = "building"

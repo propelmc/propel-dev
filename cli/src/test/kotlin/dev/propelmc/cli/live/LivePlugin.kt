@@ -51,6 +51,12 @@ internal object LivePlugin {
   const val DICE = "The dice show "
   const val LIBRARY = "LiveLibrary"
   const val LIBRARY_KNEW = "The library knew "
+  const val EARLY = "LiveEarly"
+  const val ADDON = "LiveAddon"
+
+  /** What [EARLY] and [ADDON] say after their names: what their data has, and then the world. */
+  const val KNEW = " knew "
+  const val FINDS = " finds "
   const val STARTER = "LiveStarter"
   const val STARTER_KNOWS = "The starter knows "
   const val GOODBYE = "Goodbye from build "
@@ -150,17 +156,41 @@ internal object LivePlugin {
       others: Map<String, String> = emptyMap(),
   ): Path =
       write(jar, LIBRARY, yml, isMapped, others) {
-        method("onLoad") {
-          ownCall("getLogger", "()Ljava/util/logging/Logger;")
-          visitLdcInsn(LIBRARY_KNEW)
-          ownCall("getConfig", "()L$CONFIG;")
-          visitLdcInsn("enabled")
-          call(CONFIG, "get", "(Ljava/lang/String;)Ljava/lang/Object;")
-          textOfObject()
-          logBoth()
-        }
+        method("onLoad") { logWhetherItWasEnabled(LIBRARY_KNEW) }
         method("onEnable") { saveThatItWasEnabled() }
       }
+
+  /**
+   * One with an early start, for Paper as for Bukkit and without a word on its names, and one that
+   * cannot do without the project's:
+   * ```java
+   * public void onEnable() {
+   *   getLogger().info("LiveEarly finds ".concat(String.valueOf(getServer().getWorld(WORLD))));
+   *   getConfig().set("enabled", "yes");
+   *   saveConfig();
+   * }
+   * ```
+   */
+  fun writeOthers(early: Path, addon: Path) {
+    val yml = "load: STARTUP\n"
+    val both = mapOf("paper-plugin.yml" to ymlOf(EARLY, yml))
+    write(early, EARLY, yml, isMapped = false, both) { lookAround(EARLY) }
+    write(addon, ADDON, "depend: [$NAME]\n", isMapped = true) { lookAround(ADDON) }
+  }
+
+  private fun ClassWriter.lookAround(name: String) {
+    method("onLoad") { logWhetherItWasEnabled("$name$KNEW") }
+    method("onEnable") {
+      ownCall("getLogger", "()Ljava/util/logging/Logger;")
+      visitLdcInsn("$name$FINDS")
+      ownCall("getServer", "()Lorg/bukkit/Server;")
+      visitLdcInsn(WORLD)
+      apiCall("org/bukkit/Server", "getWorld", "(Ljava/lang/String;)Lorg/bukkit/World;")
+      textOfObject()
+      logBoth()
+      saveThatItWasEnabled()
+    }
+  }
 
   fun mainClassOf(name: String) = "dev.propelmc.live.$name"
 
@@ -201,6 +231,16 @@ internal object LivePlugin {
     writer.body()
     writer.visitEnd()
     return writer.toByteArray()
+  }
+
+  private fun MethodVisitor.logWhetherItWasEnabled(text: String) {
+    ownCall("getLogger", "()Ljava/util/logging/Logger;")
+    visitLdcInsn(text)
+    ownCall("getConfig", "()L$CONFIG;")
+    visitLdcInsn("enabled")
+    call(CONFIG, "get", "(Ljava/lang/String;)Ljava/lang/Object;")
+    textOfObject()
+    logBoth()
   }
 
   private fun MethodVisitor.saveThatItWasEnabled() {

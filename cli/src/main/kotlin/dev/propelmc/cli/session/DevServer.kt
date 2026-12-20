@@ -29,10 +29,14 @@ internal class DevServer(
     private set
 
   /**
-   * The state that this server got, once its plugin runs on it. Null until then: what a server
-   * holds whose deploy failed must never replace what it was given.
+   * What this server is for, once its plugin runs on it. Null until then: what a server holds whose
+   * deploy failed must never replace the state that it was given.
    */
-  var state: DevState? = null
+  var plan: Plan? = null
+
+  /** The state that this server got, if what it holds may take the place of that. */
+  val state: DevState?
+    get() = plan?.state
 
   /** What it was restored from. Null until it has been made the session's. */
   var base: BaseSnapshot? = null

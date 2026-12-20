@@ -94,7 +94,7 @@ class PluginDescriptorTest {
                     ProtocolLib:
                       required: true
                       join-classpath: false
-                    Bare:
+                    Skipped:
                     Shop:
                       load: after
                       required: false
@@ -113,21 +113,18 @@ class PluginDescriptorTest {
     assertTrue(descriptor.isPaperPlugin)
     assertTrue(descriptor.startsEarly)
     // Paper has its classes from all of them, whenever they load, so it needs them to be there.
-    assertEquals(listOf("ProtocolLib", "Bare", "Core", "LuckPerms"), descriptor.depend)
+    assertEquals(listOf("ProtocolLib", "Core", "LuckPerms"), descriptor.depend)
     assertEquals(listOf("LuckPerms", "Shop", "Boot"), descriptor.softdepend)
     assertEquals(listOf("Shop", "Core"), descriptor.loadbefore)
   }
 
   @Test
   fun `a Paper plugin that has a plugin yml as well is one of Bukkit's to a running server`() {
-    val bukkits = "plugin.yml" to "$LIB\nsoftdepend: [Vault]\nlibraries: ['a:b:1']"
-    val both = read(bukkits, "paper-plugin.yml" to "$LIB\nload: STARTUP")!!
+    val bukkits = "plugin.yml" to "$LIB\nsoftdepend: [Vault]"
+    val both = read(bukkits, "paper-plugin.yml" to LIB)!!
     assertTrue(both.isPaperPlugin)
-    assertFalse(both.downloads)
     val running = both.whenRunning!!
     assertFalse(running.isPaperPlugin)
-    assertFalse(running.startsEarly)
-    assertTrue(running.downloads)
     assertEquals(listOf("Vault"), running.softdepend)
 
     val plain = bukkit("name: Lib")
@@ -147,7 +144,14 @@ class PluginDescriptorTest {
         listOf(
             LIB.replace("Lib", "Old"),
             LIB.replace("a.Main", "a.ForSpigot"),
-            LIB.replace("api-version", "version"),
+            LIB.replace("api-version: '1.21'", ""),
+            LIB.replace("version: 1\n", ""),
+            "$LIB\ncommands: [a]",
+            "$LIB\ndepend: Vault",
+            "$LIB\nauthors: Steve",
+            "$LIB\nload: STARTUP",
+            "$LIB\nlibraries: ['a:b:1']",
+            "$LIB\ndepend: [Vault]",
             "- a list",
             "name: [Lib",
         )
@@ -164,9 +168,10 @@ class PluginDescriptorTest {
         "$LIB\ndependencies:\n  server:\n    Vault: {load: BEFORE}\n" +
             "    Chat: {load: BEFORE, required: false}\n    Shop: {load: AFTER, required: false}\n"
     val running =
-        read("plugin.yml" to "$LIB\ndepend: [Core]", "paper-plugin.yml" to paper)!!.whenRunning!!
-    assertEquals(listOf("Core"), running.depend)
-    assertEquals(listOf("Vault", "Chat"), running.softdepend)
+        read("plugin.yml" to "$LIB\nsoftdepend: [Core]", "paper-plugin.yml" to paper)!!
+            .whenRunning!!
+    assertEquals(emptyList<String>(), running.depend)
+    assertEquals(listOf("Core", "Vault", "Chat"), running.softdepend)
     assertEquals(listOf("Shop"), running.loadbefore)
   }
 
@@ -175,7 +180,7 @@ class PluginDescriptorTest {
     val descriptor =
         read(
             "paper-plugin.yml" to
-                "name: A\ndependencies:\n  - name: Vault\n    required: false\n  - name: Core\n"
+                "name: A\ndependencies:\n  - name: Vault\n  - name: Core\n    required: true\n"
         )!!
 
     assertEquals(listOf("Core"), descriptor.depend)
@@ -209,6 +214,7 @@ class PluginDescriptorTest {
     assertTrue(withYarn.isMojangMapped)
     assertFalse(read(manifest("paperweight-mappings-namespace: spigot"), yml)!!.isMojangMapped)
     assertFalse(read(yml)!!.isMojangMapped)
+    assertTrue(read("paper-plugin.yml" to "name: A")!!.isMojangMapped, "as Paper takes it")
   }
 
   @Test
@@ -250,6 +256,6 @@ class PluginDescriptorTest {
 
   private companion object {
     /** What every descriptor has that is for both servers. */
-    const val LIB = "name: Lib\nmain: a.Main\napi-version: '1.21'"
+    const val LIB = "name: Lib\nmain: a.Main\nversion: 1\napi-version: '1.21'"
   }
 }

@@ -14,7 +14,7 @@ sealed interface Layering {
       /** What is loaded into it before the project's snapshot is taken, in this order. */
       val staying: List<PluginJar>,
       /** What each server from that snapshot gets with the project's own plugin, in this order. */
-      val waiting: List<PluginJar>,
+      val waiting: List<WaitingJar>,
       /**
        * What the recipe copies into `plugins` for anybody but [waiting] and the project's plugin.
        */
@@ -33,7 +33,7 @@ internal object LayerPlanner {
   sealed interface Placement {
     class Placed(
         val staying: List<PluginJar>,
-        val waiting: List<PluginJar>,
+        val waiting: List<WaitingJar>,
         /** The recipe's files for `plugins`, by whom they are for. */
         val ofStaying: List<FileCopy>,
         val late: List<FileCopy>,
@@ -47,13 +47,16 @@ internal object LayerPlanner {
    * `plugins`. [start] is how its plugins start.
    */
   fun place(recipe: PropelToml, ownPlugin: String, start: PluginStart): Placement {
-    if (start is PluginStart.Twice) return Placement.Refused(start.reason)
-    val split = (start as PluginStart.Once).split
+    val split =
+        when (start) {
+          is PluginStart.Twice -> return Placement.Refused(start.reason)
+          is PluginStart.Once -> start.split
+        }
     (ofServer(recipe) ?: ofAny(split) ?: ofStaying(recipe, split.staying))?.let {
       return Placement.Refused(it)
     }
     val ofPlugins = recipe.files.filter { it.isIn("plugins") }
-    val comesLate = split.waiting.map { it.descriptor.name } + ownPlugin
+    val comesLate = split.waitingJars.map { it.descriptor.name } + ownPlugin
     val (late, ofStaying) =
         ofPlugins.partition { file -> comesLate.any { file.isIn("plugins/$it") } }
     return Placement.Placed(
@@ -92,7 +95,7 @@ internal object LayerPlanner {
 
   /** Each jar goes to the server under its own name, and is a path there (see [SyncPaths]). */
   private fun ofAny(split: PluginSplit): String? =
-      (split.staying + split.waiting)
+      (split.staying + split.waitingJars)
           .find { !SyncPaths.isName(it.fileName) }
           ?.let { "the name of ${it.fileName} does not work on every system" }
 
@@ -107,18 +110,9 @@ internal object LayerPlanner {
   /** Why a server that has started cannot load one of the plugins [staying] in it. */
   private fun ofStaying(recipe: PropelToml, staying: List<PluginJar>): String? {
     if (staying.isEmpty()) return null
-    // By its paper-plugin.yml, Paper would know that there is nothing to translate.
-    val misread = staying.filter { it.descriptor.isPaperPlugin && !it.descriptor.isMojangMapped }
-    val downloading = staying.filter { it.descriptor.whenRunning?.downloads == true }
     return staying
         .find { it.descriptor.whenRunning == null }
         ?.let { "only a starting server can load ${it.fileName}" }
-        ?: misread
-            .firstOrNull { PluginStarts.translates(recipe.server) }
-            ?.let { "Paper would translate ${it.fileName} once the server runs" }
-        ?: downloading
-            .firstOrNull { PluginStarts.lacksNetwork(recipe) }
-            ?.let(PluginStarts::downloading)
         ?: AFTER_PLUGINS.firstOrNull { file ->
               recipe.files.any { RecipePaths.normalize(it.dest) == file }
             }

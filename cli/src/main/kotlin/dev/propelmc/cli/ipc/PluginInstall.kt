@@ -1,6 +1,8 @@
 package dev.propelmc.cli.ipc
 
-import dev.propelmc.cli.config.PluginJar
+import dev.propelmc.cli.config.LateStart
+import dev.propelmc.cli.config.WaitingJar
+import dev.propelmc.cli.gradle.ProjectMetadata
 
 /**
  * Makes the project's server of one that started without any of its plugins (`installPlugins`). A
@@ -26,10 +28,41 @@ internal data class InstallPluginsRequest(
  * One plugin whose jar is set aside, as [InstallPluginsRequest] and the list in the snapshot have
  * it. Mirror of the companion's `WaitingPlugin`.
  */
-internal data class WaitingPlugin(val name: String, val jar: String, val provides: List<String>) {
+internal data class WaitingPlugin(
+    val name: String,
+    val jar: String,
+    val start: LateStart,
+    val provides: List<String> = emptyList(),
+) {
   companion object {
-    fun of(plugin: PluginJar) =
-        WaitingPlugin(plugin.descriptor.name, plugin.fileName, plugin.descriptor.provides)
+    fun of(plugin: WaitingJar): WaitingPlugin {
+      val descriptor = plugin.jar.descriptor
+      return WaitingPlugin(
+          descriptor.name,
+          plugin.jar.fileName,
+          plugin.start,
+          descriptor.provides,
+      )
+    }
+  }
+}
+
+/**
+ * The project's plugin to a companion that has to find out itself which of the server's others are
+ * to wait. A file in the snapshot. Mirror of the companion's `PluginNode`, as far as it goes here.
+ */
+internal data class DevelopedPlugin(
+    val name: String,
+    val provides: List<String>,
+    val depend: List<String>,
+    val softdepend: List<String>,
+    val loadbefore: List<String>,
+) {
+  companion object {
+    fun of(metadata: ProjectMetadata): DevelopedPlugin =
+        metadata.descriptor.let {
+          DevelopedPlugin(it.name, it.provides, it.depend, it.softdepend, it.loadbefore)
+        }
   }
 }
 

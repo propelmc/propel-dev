@@ -25,13 +25,6 @@ internal class Plan(
   /** Whether the snapshot is of this state, which the server it starts will have moved on from. */
   val isSnapshotOwn = isNative && hasCompanion
 
-  /**
-   * Whether the project's warmup commands run before the plugins are there that it builds on, and
-   * so before any of those could serve them.
-   */
-  val hasIdleWarmup =
-      !isNative && metadata.buildsOn.isNotEmpty() && recipe.snapshot.warmup.isNotEmpty()
-
   /** The recipe to make the server from. */
   fun serverRecipe(): PropelToml = if (hasCompanion) state.builtInto(recipe) else recipe
 
@@ -49,8 +42,7 @@ internal class Plan(
    */
   fun canStartFromBaseOf(other: Plan): Boolean = !isNative && needsSameServerAs(other)
 
-  private fun ProjectMetadata.inSnapshot() =
-      listOf(pluginName, jarPath, depend, softdepend, recordedPackages)
+  private fun ProjectMetadata.inSnapshot() = listOf(jarPath, descriptor, recordedPackages)
 }
 
 /** Works out the [Plan] for the project as it is. */

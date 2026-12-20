@@ -17,7 +17,7 @@ import java.nio.file.Path
 
 /**
  * Carries the project's persistent state into a fresh server and back out of one that is about to
- * go: the dev world, its players, the data of the plugin and of those it builds on, and the
+ * go: the dev world, its players, the data of the plugin and of those that start with it, and the
  * operators.
  *
  * In a new server the order is [push], the world refresh, the load, and only then is the deploy
@@ -28,8 +28,15 @@ internal class StateSync(
     private val companion: CompanionClient,
     private val timeoutMs: Long = TIMEOUT_MS,
 ) {
-  /** [changes] were applied. [skipped] files have names that only the server can have. */
-  data class Pulled(val changes: AppliedDelta, val skipped: List<String>)
+  /**
+   * [changes] were applied. [skipped] files have names that only the server can have, and the
+   * plugins [lost] have changed data that is not kept.
+   */
+  data class Pulled(
+      val changes: AppliedDelta,
+      val skipped: List<String>,
+      val lost: List<String>,
+  )
 
   /**
    * Sends the state of [scope] and the files of the plugin's [build], by the name each gets in
@@ -64,7 +71,7 @@ internal class StateSync(
   fun pull(scope: SyncScope): TransferResult<Pulled> {
     val request = PullDeltaRequest(newRequestId(), scope.world, scope.plugin, store.manifest(scope))
     return companion.pullDelta(request, timeoutMs) { header, bundle ->
-      Pulled(store.apply(scope, bundle), header.skipped)
+      Pulled(store.apply(scope, bundle), header.skipped, header.lost)
     }
   }
 

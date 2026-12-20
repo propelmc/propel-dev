@@ -3,6 +3,7 @@ package dev.propelmc.cli.server
 import dev.propelmc.cli.config.Layering
 import dev.propelmc.cli.config.ModeSelection
 import dev.propelmc.cli.config.PluginSource
+import dev.propelmc.cli.config.PluginSplit
 import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.RecipeSynthesizer
 import dev.propelmc.cli.config.SnapshotTuning
@@ -190,6 +191,15 @@ internal class BaseSnapshots(
     return if (isWarm) base.copy(toWarm = null) else base
   }
 
+  /**
+   * Which plugins of [recipe] are not in the snapshot of a server in dynamic mode, or null when it
+   * takes more than what is here to tell.
+   */
+  fun split(recipe: PropelToml, metadata: ProjectMetadata, selection: ModeSelection): PluginSplit? =
+      servers.remembered(recipe, metadata, selection)?.let {
+        RecipeSynthesizer(it.jars, tuning).split(recipe, metadata)
+      }
+
   /** Propel did not restore a server from it after all, so the next one has to be another. */
   fun markUnusable(base: BaseSnapshot) = lookup.markUnusable(base.snapshot.id)
 
@@ -198,7 +208,9 @@ internal class BaseSnapshots(
    * cache, which may be deleted at any time.
    */
   fun isComplete(base: BaseSnapshot): Boolean =
-      base.toInstall.all { it.source !is PluginSource.Remote || cache.blobs.isSound(it.file) }
+      base.toInstall.all {
+        it.jar.source !is PluginSource.Remote || cache.blobs.isSound(it.jar.file)
+      }
 
   private companion object {
     const val FIRST_TIME =

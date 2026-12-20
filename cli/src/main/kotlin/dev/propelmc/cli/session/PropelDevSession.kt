@@ -190,7 +190,7 @@ internal class PropelDevSession(
           loop.startOver(StartOver.EVERYTHING, changes)
         }
         Key.RESET_DEPENDENCIES in keys -> {
-          change("Starting the other plugins' data over")
+          change("New data for the plugins that start with yours")
           loop.startOver(StartOver.DEPENDENCIES, changes)
         }
         else -> {
@@ -290,7 +290,8 @@ internal class PropelDevSession(
     val (swap, reset) = Key.SWAP.howTo to Key.RESET_WORLD.howTo
     ui.status("$swap: fresh server   $reset: new world and data   Ctrl-C: stop")
     if (dependencies.isEmpty()) return
-    val whose = dependencies.singleOrNull() ?: "the ${dependencies.size} plugins yours builds on"
+    val whose =
+        dependencies.singleOrNull() ?: "the ${dependencies.size} plugins that start with yours"
     ui.status("${Key.RESET_DEPENDENCIES.howTo}: new data for $whose")
   }
 

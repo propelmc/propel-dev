@@ -29,10 +29,11 @@ class PluginDescriptorTest {
         main: com.example.Hand
         version: 1
         api-version: '1.21'
-        load: startup
+        load: start-up
         depend: [Vault]
         softdepend: PlaceholderAPI
         loadbefore: [Essentials, null]
+        provides: [Market]
         """,
     )
     assertEquals(
@@ -44,6 +45,7 @@ class PluginDescriptorTest {
             depend = listOf("Vault"),
             softDepend = listOf("PlaceholderAPI"),
             loadBefore = listOf("Essentials"),
+            provides = listOf("Market"),
         ),
         PluginDescriptor.read(resources),
     )

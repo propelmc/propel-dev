@@ -93,7 +93,7 @@ internal class CompanionClient(
   override var capability: RedefineCapability = RedefineCapability.NONE
     private set
 
-  /** The plugins that the developer's builds on, whose data this server takes and gives back. */
+  /** The plugins beside the developer's whose data this server takes and gives back. */
   @Volatile
   var dependencies: List<String> = emptyList()
     private set

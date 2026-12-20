@@ -38,6 +38,7 @@ class WorldSyncHandler(
     private val threads: Threads,
     private val others: OtherDimensions,
     private val dependencies: Dependencies,
+    private val unkept: UnkeptData,
 ) {
   /** Both run a task later, on the thread they are named after. */
   class Threads(val main: (() -> Unit) -> Unit, val background: (() -> Unit) -> Unit)
@@ -260,8 +261,8 @@ class WorldSyncHandler(
 
   /**
    * Saves and compares on the main thread, then sends the delta on another one. The developer's
-   * plugin and the ones it builds on are disabled by then and stay so, as this server is about to
-   * go.
+   * plugin and those that start with it are disabled by then and stay so, as this server is about
+   * to go.
    *
    * When the world asked for is the server's default one, the CLI runs it in native mode. There the
    * files came with the snapshot and not in a push, and the whole level is the world.
@@ -282,9 +283,11 @@ class WorldSyncHandler(
               message = messageOf(e),
           )
         }
+    val look = unkept.of(request.pluginName)
     threads.background {
       try {
-        ipc.sendFilesDelta(header, spool.takeIf { it.exists() })
+        val lost = if (header.status == HostTransferStatus.OK) look.changed() else emptyList()
+        ipc.sendFilesDelta(header.copy(lost = lost), spool.takeIf { it.exists() })
       } finally {
         spool.delete()
       }
@@ -388,16 +391,14 @@ class WorldSyncHandler(
   }
 
   /**
-   * Disables the developer's plugin [name] and the ones it builds on, each before those it needs
-   * itself, so that the `onDisable` of each saves what it only has in memory. The CLI asks for the
-   * files when this server is about to go, and it goes without a shutdown: Propel just stops the
-   * VM.
+   * Disables the developer's plugin [name] and those whose data is kept with it, each before those
+   * it needs itself, so that the `onDisable` of each saves what it only has in memory. The CLI asks
+   * for the files when this server is about to go, and it goes without a shutdown: Propel just
+   * stops the VM.
    */
   private fun stopPlugins(name: String) {
     val deadline = System.currentTimeMillis() + LAST_TASKS_MS
-    // Natively Paper loads the plugin itself, and others may build on it.
-    val known = dependencies.names.reversed()
-    (if (name in known) known else listOf(name) + known).forEach { stopPlugin(it, deadline) }
+    dependencies.stopOrder(name).forEach { stopPlugin(it, deadline) }
   }
 
   private fun stopPlugin(name: String, deadline: Long) {
@@ -543,5 +544,7 @@ data class HostFilesDelta(
     val deleted: Int = 0,
     val durationMs: Long = 0,
     val skipped: List<String> = emptyList(),
+    /** Plugins that changed their data in this server, which no other one will get. */
+    val lost: List<String> = emptyList(),
     val message: String? = null,
 )

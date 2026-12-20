@@ -99,7 +99,7 @@ internal class LayeredSnapshotPreparer(
 
     init {
       // They are in neither layer, but when a server gets them, the one before it is gone.
-      layers.waiting.forEach { inputs.pathOf(it) }
+      layers.waiting.forEach { inputs.pathOf(it.jar) }
       layers.lateFiles.forEach { inputs.pathOf(it) }
     }
 
