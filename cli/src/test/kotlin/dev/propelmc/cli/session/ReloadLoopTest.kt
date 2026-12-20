@@ -629,6 +629,7 @@ internal class ReloadLoopTest : SessionTestBase() {
     assertEquals(order, events.filter { it in order })
     assertTrue("plugins/Shop/data.yml" in host.recipes.last(), host.recipes.last())
     assertTrue(".propel/native" in host.recipes.last(), host.recipes.last())
+    assertTrue(host.calls.none { it.endsWith("/cool") }, "what is gone is in no memory")
   }
 
   @Test

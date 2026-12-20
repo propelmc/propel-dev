@@ -97,6 +97,7 @@ internal class SmartColdStartTest : SessionTestBase() {
     assertSaid("Built as a whole: faster the first time")
     someTime()
     assertEquals(2, host.recipes.size, "once is enough")
+    assertEquals(listOf("snp_2"), host.cooled.toList(), "no server is from it yet")
     assertEquals(1, host.servers.count { it.isUp })
   }
 
@@ -142,6 +143,7 @@ internal class SmartColdStartTest : SessionTestBase() {
         madeOf(eventsOf { beginCold() }),
     )
     assertEquals(1, host.servers.count { it.isUp })
+    assertEquals(setOf("snp_1", "snp_2"), host.cooled.toSet(), "only the last is needed")
   }
 
   @Test

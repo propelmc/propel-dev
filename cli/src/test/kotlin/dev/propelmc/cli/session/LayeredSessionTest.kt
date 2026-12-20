@@ -2,7 +2,9 @@ package dev.propelmc.cli.session
 
 import dev.propelmc.cli.config.PluginSource
 import dev.propelmc.cli.config.PropelTomlReader
+import dev.propelmc.cli.propel.Features
 import dev.propelmc.cli.testing.FakeCompanion
+import dev.propelmc.cli.testing.FakePropelHost
 import dev.propelmc.cli.testing.FakePropelHost.Problem
 import dev.propelmc.cli.testing.SessionTestBase
 import dev.propelmc.cli.testing.jarBytes
@@ -231,6 +233,36 @@ internal class LayeredSessionTest : SessionTestBase() {
     // And once more, as each of the two names is free again.
     round(WATCHING) { write("dev/lib.yml", "lib: 3, which is more") }
     assertEquals(1, host.servers.count { it.isUp })
+  }
+
+  @Test
+  fun `only the snapshot that the session's server is from stays in memory`() {
+    beginAndWatch()
+    assertEquals(listOf("snp_1"), host.cooled.toList(), "the bottom layer, once the upper is there")
+    round(WATCHING) { save(1, "added") }
+    assertEquals(1, host.cooled.size, "the next server is from the same")
+    round(WATCHING) { write("dev/lib.yml", "lib: 2 of them") }
+    assertEquals(listOf("snp_1", "snp_2", "snp_1"), host.cooled.toList(), "nor the old upper one")
+  }
+
+  @Test
+  fun `the bottom layer leaves the memory also when no upper one comes of it`() {
+    host.checkpointProblem = Problem("internal", "it did not work")
+    beginAndWatch()
+    assertEquals(listOf("snp_1"), host.cooled.toList())
+    assertEquals("snp_2", host.live?.snapshot)
+  }
+
+  @Test
+  fun `a runtime that cannot be told, or does not want to hear it, is no problem`() {
+    host.features = FakePropelHost.FIRECRACKER - Features.COOL
+    beginAndWatch().stop()
+    assertTrue(host.calls.none { it.endsWith("/cool") }, host.calls.toString())
+    host.features = FakePropelHost.FIRECRACKER
+    host.coolProblem = Problem("in_use", "the store is in use")
+    host.expire("snp_2")
+    beginAndWatch()
+    assertTrue(host.calls.any { it.endsWith("/cool") }, host.calls.toString())
   }
 
   @Test

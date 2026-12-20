@@ -533,6 +533,25 @@ abstract class PropelClientContract : PropelClientTestBase() {
     }
   }
 
+  @Test
+  fun `a snapshot is cooled where that is possible, and it never fails`() {
+    fun daemon(features: String, status: Int = 200) = { request: FakePropelDaemon.Request ->
+      if (request.method == "GET") json("""{"status":"ok","api":1,"features":[$features]}""")
+      else json("""{"id":"snp_1","hot":"leaving"}""", status)
+    }
+    withClient(daemon("\"snapshots.cool\"")) { client, daemon ->
+      client.coolSnapshot("snp_1")
+      assertEquals("POST /v1/snapshots/snp_1/cool", daemon.requests.last().toString())
+    }
+    withClient(daemon("")) { client, daemon ->
+      client.coolSnapshot("snp_1")
+      assertEquals(listOf("GET /v1/health"), daemon.requests.map { it.toString() })
+    }
+    withClient(daemon("\"snapshots.cool\"", status = 409)) { client, _ ->
+      client.coolSnapshot("snp_1")
+    }
+  }
+
   /** The answer is made of two captured ones, in the shape that Propel's API document has. */
   @Test
   fun `a checkpoint answers with the snapshot and the server that goes on`() {

@@ -108,6 +108,13 @@ internal class ServerHost(
   /** The last snapshot, if the next session may start from it. */
   private var worthKeeping: String? = null
 
+  /**
+   * The snapshots that this session has had Propel take into memory, where the next server needs
+   * none but its own. What was made for a server that never came stays until then, as the next try
+   * wants it.
+   */
+  private val loaded = mutableSetOf<String>()
+
   /** Where players join [server]. */
   fun addressOf(server: DevServer) = relay?.address ?: server.game
 
@@ -168,9 +175,12 @@ internal class ServerHost(
 
   /** Returns once no more comes of it, either. */
   private fun discardEarly() {
-    val mayRun = early?.cancel() ?: return
+    val start = early ?: return
+    val mayRun = start.cancel()
     early = null
-    if (mayRun) discard(name)
+    if (!mayRun) return
+    start.found()?.let { loaded += it.base.snapshot.id }
+    discard(name)
   }
 
   private fun discard(server: String) {
@@ -241,6 +251,7 @@ internal class ServerHost(
             limits.readyMs,
             limits.connectMs,
             installMs = limits.deployMs,
+            onLoaded = loaded::add,
         )
     val recipe = plan.serverRecipe()
     val prepared = warmer.onceThereIsRoom {
@@ -250,6 +261,7 @@ internal class ServerHost(
     }
     successor = prepared.successor
     val base = prepared.base
+    loaded += base.snapshot.id
     // Every build makes one, natively. Without the session's own state in it, it is the recipe's
     // with the plugin, which somebody else may have built.
     val isOurs = plan.isSnapshotOwn || plan.isNative && !base.snapshot.cached
@@ -276,28 +288,32 @@ internal class ServerHost(
 
   /** Starts a server for [plan] from [base], in place of any other that this project has. */
   fun spawn(base: BaseSnapshot, plan: Plan): DevServer =
-      adoptEarly()
-          ?: adoptSuccessor(base)
-          ?: reconnecting {
-            warmer.cancel()
-            relay?.target = null
-            // Their room goes to this one, and so does that of their snapshot.
-            names.forEach(it::killInstance)
-            val id = base.snapshot.id
-            worthKeeping = id.takeUnless { plan.isSnapshotOwn }
-            dispose(except = id)
-            val instance = warmer.onceThereIsRoom { isDue ->
-              spawn(it, base, plan, capacityMs = if (isDue) 0 else limits.capacityMs)
-            }
-            try {
-              // The plugin was already there when the snapshot was taken, so it has said something.
-              attach(instance, plan.hasCompanion, logFrom = if (plan.isNative) 0 else null)
-            } catch (e: IOException) {
-              e.rethrowInterrupt()
-              killAll() // It runs, and nobody can use it.
-              throw e
-            }
-          }
+      (adoptEarly() ?: adoptSuccessor(base) ?: restore(base, plan)).also {
+        (loaded - base.snapshot.id).forEach(client::coolSnapshot)
+        loaded.clear()
+        loaded += base.snapshot.id
+      }
+
+  private fun restore(base: BaseSnapshot, plan: Plan): DevServer = reconnecting {
+    warmer.cancel()
+    relay?.target = null
+    // Their room goes to this one, and so does that of their snapshot.
+    names.forEach(it::killInstance)
+    val id = base.snapshot.id
+    worthKeeping = id.takeUnless { plan.isSnapshotOwn }
+    dispose(except = id)
+    val instance = warmer.onceThereIsRoom { isDue ->
+      spawn(it, base, plan, capacityMs = if (isDue) 0 else limits.capacityMs)
+    }
+    try {
+      // The plugin was already there when the snapshot was taken, so it has said something.
+      attach(instance, plan.hasCompanion, logFrom = if (plan.isNative) 0 else null)
+    } catch (e: IOException) {
+      e.rethrowInterrupt()
+      killAll() // It runs, and nobody can use it.
+      throw e
+    }
+  }
 
   /** The call alone, after which nobody but Propel knows of the server. */
   private fun spawn(client: PropelClient, base: BaseSnapshot, plan: Plan, capacityMs: Long) =
@@ -322,6 +338,7 @@ internal class ServerHost(
       try {
         client.removeSnapshot(id)
         disposable -= id
+        loaded -= id
       } catch (e: PropelException) {
         if (reported.add(id)) {
           ui.warning("Could not remove a snapshot that is no longer needed: ${e.message}")
@@ -341,7 +358,7 @@ internal class ServerHost(
       withCompanion: Boolean,
       logFrom: Long? = null,
   ): DevServer {
-    requireOwnPort(instance)
+    relay?.let { requireOther(it.address.port, instance) }
     val game =
         instance.forwarded(PropelTomlRules.GAME_PORT)
             ?: throw ServerStartException("Propel does not forward the game port")
@@ -355,19 +372,6 @@ internal class ServerHost(
     } finally {
       if (!attached) log.close()
     }
-  }
-
-  /**
-   * Where Propel runs in a virtual machine, its ports are only passed on to this one, and nothing
-   * stopped the relay from taking one of them. It would then connect to itself.
-   */
-  private fun requireOwnPort(instance: Instance) {
-    val port = relay?.address?.port ?: return
-    if (instance.ports.none { it.host?.let(HostAddress::parse)?.port == port }) return
-    throw SessionFailedException(
-        "Port $port is one that Propel uses itself",
-        listOf("Choose another one with --port"),
-    )
   }
 
   private fun connectTo(
@@ -516,4 +520,16 @@ internal class ServerHost(
     fun nameOf(projectDir: File): String =
         "dev-${Blob.of(projectDir.canonicalPath.toByteArray()).sha256.take(HASH_CHARS)}"
   }
+}
+
+/**
+ * Where Propel runs in a virtual machine, its ports are only passed on to this one, and nothing
+ * stopped a relay from taking one of them as its [port]. It would then connect to itself.
+ */
+private fun requireOther(port: Int, instance: Instance) {
+  if (instance.ports.none { it.host?.let(HostAddress::parse)?.port == port }) return
+  throw SessionFailedException(
+      "Port $port is one that Propel uses itself",
+      listOf("Choose another one with --port"),
+  )
 }
