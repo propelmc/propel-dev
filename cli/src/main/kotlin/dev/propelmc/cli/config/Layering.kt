@@ -19,7 +19,7 @@ sealed interface Layering {
        * What the recipe copies into `plugins` for anybody but [waiting] and the project's plugin.
        */
       val files: List<FileCopy>,
-      /** What it copies there for these, which each server gets with them. */
+      /** What it copies there for these, which each server gets with them ([mergedWith]). */
       val lateFiles: List<FileCopy>,
   ) : Layering
 
@@ -113,9 +113,7 @@ internal object LayerPlanner {
     return staying
         .find { it.descriptor.whenRunning == null }
         ?.let { "only a starting server can load ${it.fileName}" }
-        ?: AFTER_PLUGINS.firstOrNull { file ->
-              recipe.files.any { RecipePaths.normalize(it.dest) == file }
-            }
+        ?: AFTER_PLUGINS.firstOrNull { file -> recipe.files.any { it.path == file } }
             ?.let { "the server reads $it only once, after it has its plugins" }
   }
 

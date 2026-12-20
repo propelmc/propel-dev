@@ -247,7 +247,8 @@ object PropelTomlReader {
   private fun TomlTableReader.fileCopy(): FileCopy? {
     val src = requiredString("src")
     val dest = requiredString("dest")
-    return if (src != null && dest != null) FileCopy(src, dest) else null
+    val ifMissing = boolean("if_missing")
+    return if (src != null && dest != null) FileCopy(src, dest, ifMissing) else null
   }
 
   // ── [snapshot] ──────────────────────────────────────────────────────

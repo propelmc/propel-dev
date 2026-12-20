@@ -24,6 +24,21 @@ internal object RecipePaths {
   private val DRIVE = Regex("^[A-Za-z]:")
 }
 
+/** Where it goes, in the one form paths are compared in. Only for a recipe that was checked. */
+internal val FileCopy.path: String
+  get() = checkNotNull(RecipePaths.normalize(dest)) { "\"$dest\" is no path in a server" }
+
+/** Whether it is not copied, as the server has its own of it among what is [kept], by path. */
+internal fun FileCopy.givesWayTo(kept: Map<String, *>): Boolean = ifMissing == true && path in kept
+
+/**
+ * The files of the recipe and those that are [kept] from the last server, by path. The recipe's
+ * win, unless they give way ([givesWayTo]).
+ */
+internal fun <T> List<FileCopy>.mergedWith(
+    kept: Map<String, T>,
+    source: (FileCopy) -> T,
+): Map<String, T> = kept + filterNot { it.givesWayTo(kept) }.associate { it.path to source(it) }
+
 /** Whether the server gets it below [directory], which is in its normal form. */
-internal fun FileCopy.isIn(directory: String): Boolean =
-    RecipePaths.normalize(dest).orEmpty().startsWith("$directory/")
+internal fun FileCopy.isIn(directory: String): Boolean = path.startsWith("$directory/")

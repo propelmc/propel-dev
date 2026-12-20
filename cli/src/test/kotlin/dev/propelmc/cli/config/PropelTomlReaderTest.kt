@@ -188,6 +188,11 @@ class PropelTomlReaderTest {
     refused("[server]\ntype = \"paper@26.3\"\n", "server.eula: missing", "eula = true")
     refused("$server[world]\n", "world.path: missing")
     refused("$server[[files]]\nsrc = \"a\"\n", "files[0].dest: missing")
+    refused(
+        "$server[[files]]\nsrc = \"a\"\ndest = \"b\"\nif_missing = 1\n",
+        "files[0].if_missing",
+        "must be true or false",
+    )
     refused("$server[[plugins]]\nsource = \"url\"\nurl = \"https://x\"\n", "plugins[0].sha256")
     refused("$server[[plugins]]\nsource = \"modrinth\"\nproject = \"x\"\n", "plugins[0].version")
     refused("$server[[plugins]]\npath = \"x\"\n", "plugins[0].source")

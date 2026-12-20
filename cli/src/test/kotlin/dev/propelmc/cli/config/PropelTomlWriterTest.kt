@@ -76,7 +76,7 @@ class PropelTomlWriterTest {
                     PluginSource.Url("https://x/p.jar", digest),
                     PluginSource.Path("libs"),
                 ),
-            files = listOf(FileCopy("a", "b"), FileCopy("c", "d")),
+            files = listOf(FileCopy("a", "b"), FileCopy("c", "d", ifMissing = true)),
             world = "world",
             vm = VmSpec(4096, 4, 512, 128),
             java = JavaSpec("2G", listOf("-Da=b", "-Dc=" + "d".repeat(90))),

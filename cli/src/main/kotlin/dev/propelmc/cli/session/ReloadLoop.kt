@@ -2,8 +2,10 @@ package dev.propelmc.cli.session
 
 import dev.propelmc.cli.commands.DevOptions
 import dev.propelmc.cli.commands.failureOf
+import dev.propelmc.cli.config.FileCopy
 import dev.propelmc.cli.config.PropelTomlException
 import dev.propelmc.cli.config.UnsupportedRecipeException
+import dev.propelmc.cli.config.path
 import dev.propelmc.cli.gradle.MetadataResult
 import dev.propelmc.cli.gradle.ProjectMetadata
 import dev.propelmc.cli.instant.BaselineTracker
@@ -17,6 +19,7 @@ import dev.propelmc.cli.ui.TerminalUI
 import dev.propelmc.cli.ui.TerminalUI.PhaseEnd
 import dev.propelmc.cli.util.formatDurationMs
 import dev.propelmc.cli.util.rethrowInterrupt
+import dev.propelmc.cli.watch.FileWatcher
 import java.io.IOException
 
 /** What has happened since the last round of the loop. */
@@ -83,6 +86,9 @@ internal class ReloadLoop(
   private val lane = InstantLane(ui, options.instant)
   private val baseline = BaselineTracker()
   private var isFirstRound = true
+
+  /** What was saved with changes to the server, by [Changes.files], and is on no server yet. */
+  private val undelivered = mutableSetOf<String>()
   private var announced: List<Pair<String, String>> = emptyList()
 
   // ── Rounds ──────────────────────────────────────────────────────────
@@ -138,7 +144,11 @@ internal class ReloadLoop(
   private fun take(changes: Changes) {
     if (changes.force) build.forget() else build.changed(changes.files)
     if (changes.server) {
+      undelivered += changes.files
+      val before = recipe.declared?.files.orEmpty()
       recipe.reload()
+      // One that the recipe has only now is as much news as another content.
+      undelivered += (recipe.declared?.files.orEmpty() - before.toSet()).map(::watchedPathOf)
       base = null
     }
   }
@@ -413,7 +423,9 @@ internal class ReloadLoop(
       lane.confirmFullSwap(baseline, delivery.output, plan.metadata)
       fresh.companion?.sendDeployComplete()
       notices.started(plan, made.snapshot)
+      sayWhatIsKept(plan)
     }
+    undelivered.clear()
     val total = since(delivery.began)
     fresh.link.sendStatus(CompanionWire.STATE_READY, duration = total)
     ui.totalTime(total)
@@ -472,6 +484,19 @@ internal class ReloadLoop(
     }
     if (!plan.hasCompanion) ui.warning("The world starts over with every change in this mode")
   }
+
+  /** Whoever saves a file that is only copied where it is missing may wait for it to show. */
+  private fun sayWhatIsKept(plan: Plan) {
+    val saved = plan.recipe.files.filter { watchedPathOf(it) in undelivered }
+    for ((file, own) in plan.state.keptOver(saved, dependencies)) {
+      ui.status("${file.src} is not copied: the server keeps its own ${file.path} (if_missing)")
+      ui.status("To start from yours, end the session and delete $own")
+    }
+  }
+
+  /** The source of [file] as it is in [Changes.files]. */
+  private fun watchedPathOf(file: FileCopy) =
+      FileWatcher.pathOf(options.projectDir.resolve(file.src))
 
   private fun since(began: Long) = formatDurationMs(System.currentTimeMillis() - began)
 }

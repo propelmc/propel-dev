@@ -1,7 +1,10 @@
 package dev.propelmc.cli.sync
 
 import dev.propelmc.cli.config.DevWorld
+import dev.propelmc.cli.config.FileCopy
 import dev.propelmc.cli.config.RecipeSynthesizer
+import dev.propelmc.cli.config.mergedWith
+import dev.propelmc.cli.config.path
 import dev.propelmc.cli.ipc.CompanionClient
 import dev.propelmc.cli.ipc.FilesPushed
 import dev.propelmc.cli.ipc.PullDeltaRequest
@@ -42,23 +45,24 @@ internal class StateSync(
    * Sends the state of [scope] and the files of the plugin's [build], by the name each gets in
    * [guestBuildPath].
    *
-   * [declared] files, by logical path, take the place of the state's: what the recipe copies into a
-   * plugin's data is the project's to say, not the last server's. Where the state has nothing, the
-   * server has them already, beside what the plugin made there itself. A server that [isBare] has
-   * none of them, and gets them all.
+   * [ofRecipe] is what the recipe copies into these plugins' data, with the source of each. Whose
+   * files win is told by [mergedWith]. Where the state has nothing, the server has the recipe's
+   * already, beside what the plugin made there itself. A server that [isBare] has none of them, and
+   * gets them all.
    */
   fun push(
       scope: SyncScope,
       build: Map<String, Path> = emptyMap(),
-      declared: Map<String, Path> = emptyMap(),
+      ofRecipe: Map<FileCopy, Path> = emptyMap(),
       isBare: Boolean = false,
   ): TransferResult<FilesPushed> {
     val kept = store.files(scope)
     val roots = kept.keys.mapTo(mutableSetOf(), SyncPaths::rootOf)
-    val files =
-        kept +
-            declared.filterKeys { isBare || SyncPaths.rootOf(it) in roots } +
-            build.mapKeys { (name, _) -> "${SyncPaths.BUILD}/$name" }
+    val state =
+        ofRecipe.keys
+            .filter { isBare || SyncPaths.rootOf(it.path) in roots }
+            .mergedWith(kept, ofRecipe::getValue)
+    val files = state + build.mapKeys { (name, _) -> "${SyncPaths.BUILD}/$name" }
     val request = PushFilesRequest(newRequestId(), scope.world, scope.plugin)
     return companion.pushFiles(request, timeoutMs) { out ->
       val bundle = BundleWriter(out)
