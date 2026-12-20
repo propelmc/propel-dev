@@ -236,6 +236,7 @@ internal enum class StoreLayout {
         Files.move(copy, to, ATOMIC_MOVE, REPLACE_EXISTING)
         // At no time is there half of it under its name, which would then replace the whole one.
         val rest = from.resolveSibling("${from.fileName}$UNFINISHED")
+        rest.deleteRecursively()
         Files.move(from, rest, ATOMIC_MOVE)
         rest.deleteRecursively()
       }

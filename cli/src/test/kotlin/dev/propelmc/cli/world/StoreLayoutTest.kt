@@ -410,13 +410,18 @@ class StoreLayoutTest : DevWorldStoreTestBase() {
     try {
       Files.createDirectories(state.resolve("dev-world"))
       Files.createSymbolicLink(state.resolve("dev-world/dev"), disk)
+      // Left by a move that was cut off, before an older Propel Dev wrote the source again. Many,
+      // as
+      // the file system decides which of the two it lists first.
+      val many = (1..20).map { "stats/$it" }
+      for (name in many) write("dev-world/@players/$name@moving/some/file", "a rest")
+      for (name in many) write("dev-world/@players/$name/a.json", "{}")
       writeTree(splitLegacyTree)
-      // Left by a move that was cut off while the source went, which is whole in its new place.
-      write("dev-world/@nether/DIM-1@moving/region/r.0.0.mca", "a portal")
 
       store().complete("dev")
-      assertEquals(legacy, content())
+      assertEquals(legacy + many.associate { "players/$it/a.json" to "{}" }, content())
       assertFalse(Files.exists(state.resolve("dev-world/@nether")))
+      assertFalse(Files.exists(state.resolve("dev-world/@players")))
 
       val left = legacy.keys.filter { !it.startsWith("players") }
       apply(modern - "players/data/a.dat", deleted = left)
