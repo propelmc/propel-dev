@@ -57,7 +57,7 @@ internal class SnapshotOrder(
       val local = LocalInputs(projectDir, embedded + provided).collect(recipe)
       val request =
           CreateSnapshotRequest(
-              recipe = PropelTomlWriter.write(recipe),
+              recipe = PropelTomlWriter.write(withoutIfMissing(recipe)),
               lock = lock,
               locked = false,
               origin = PropelToml.FILE_NAME,
@@ -65,5 +65,12 @@ internal class SnapshotOrder(
           )
       return SnapshotOrder(request, local.blobs)
     }
+
+    /**
+     * Propel starts every server from an empty directory, so the key says nothing there. Up to
+     * 0.2.0 it refuses it.
+     */
+    private fun withoutIfMissing(recipe: PropelToml) =
+        recipe.copy(files = recipe.files.map { it.copy(ifMissing = null) })
   }
 }

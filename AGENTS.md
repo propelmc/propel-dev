@@ -135,9 +135,9 @@ In dynamic mode the snapshot is made in two layers:
   it, so whoever knows layer 0 can ask for it by name. Without such plugins and files there is none,
   and layer 0 is the snapshot. The server it was made in goes on as the session's.
 
-What waits, what the recipe copies into the data of those plugins or of the project's own, and the
-project's plugin are in neither. `Deployer` brings them to each server, so a change of any of them is a
-swap. `BaseSnapshot.toInstall` says who they are. A server gets them only once the one before it is
+What waits, what the recipe copies into the data of those plugins or of the project's own (or the state's
+copy in its place, with `if_missing`), and the project's plugin are in neither. `Deployer` brings them to
+each server, so a change of any of them is a swap. `BaseSnapshot.toInstall` says who they are. A server gets them only once the one before it is
 gone, so that all of them can be used is checked as the snapshot is prepared.
 
 `LayerPlanner` refuses what would not come to the same server:
@@ -334,6 +334,10 @@ here has to keep that: a newer Paper, for one, goes unnoticed until the snapshot
   overwrite the state it was given. Nor does the data of another plugin that did not come up. A
   pull that fails keeps the old server; one that is never
   answered does not, since the fix for a plugin that blocks its server has to get through.
+- **A file of the recipe's wins over the state's, or with `if_missing` gives way to it**, by one rule for
+  both modes (`mergedWith`). Only the kept operators win in any case, in dynamic mode. `SnapshotOrder`
+  leaves the key out of what Propel gets: up to 0.2.0 it refuses it, and a snapshot is the same with and
+  without it.
 - **A world is thrown away only for one that can take its place.** The seed is checked before a server
   stops or a file goes, and a server whose successor never came is saved from again.
 - **A session leaves nothing behind.** However it ends, its server is killed, by name when its id

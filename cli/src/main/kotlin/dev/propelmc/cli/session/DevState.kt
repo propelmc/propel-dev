@@ -4,8 +4,11 @@ import dev.propelmc.cli.commands.CleanCommand
 import dev.propelmc.cli.config.DevWorld
 import dev.propelmc.cli.config.FileCopy
 import dev.propelmc.cli.config.PropelToml
-import dev.propelmc.cli.config.RecipePaths
 import dev.propelmc.cli.config.ReloadMode
+import dev.propelmc.cli.config.givesWayTo
+import dev.propelmc.cli.config.mergedWith
+import dev.propelmc.cli.config.path
+import dev.propelmc.cli.server.LocalInputs
 import dev.propelmc.cli.sync.SyncPaths
 import dev.propelmc.cli.world.DevWorldStore
 import dev.propelmc.cli.world.SeedWorldTracker
@@ -65,23 +68,45 @@ internal class DevState(
   fun isSameWorldAs(other: DevState?): Boolean = other?.mode == mode && other.world == world
 
   /**
-   * [recipe] with this state in it, for a server that starts with it. What the recipe itself copies
-   * into the server wins over what the last server left there.
+   * [recipe] with this state in it, for a server that starts with it. Whose files win is told by
+   * [mergedWith].
    */
   fun builtInto(recipe: PropelToml): PropelToml {
     if (mode != ReloadMode.NATIVE) return recipe
     val level = store.worldDir(world.name)
-    val declared = recipe.files.map { RecipePaths.normalize(it.dest) }.toSet()
+    val kept = keptFiles(emptyList())
+    // Whoever deletes one of these hears of it now, and not with the next reset.
+    val inputs = LocalInputs(projectDir)
+    recipe.files.filter { it.givesWayTo(kept) }.forEach { inputs.pathOf(it) }
     val files =
-        store
-            .files(scopeWith(store.pluginsWithData()))
-            .filterKeys { it == SyncPaths.OPS || it.startsWith("${SyncPaths.PLUGINS}/") }
-            .filterKeys { it !in declared }
-            .map { (path, file) -> FileCopy(relative(file), path) }
+        recipe.files.mergedWith(kept.mapValues { (path, file) -> FileCopy(relative(file), path) }) {
+          it
+        }
     return recipe.copy(
         world = if (store.hasWorld(world.name)) relative(level) else recipe.world,
-        files = recipe.files + files,
+        files = files.values.toList(),
     )
+  }
+
+  /**
+   * Those of the recipe's [files] that a server does not get, as this state has its own of them,
+   * each with where that is in the project. [dependencies] as in [scopeWith].
+   */
+  fun keptOver(files: List<FileCopy>, dependencies: Collection<String>): Map<FileCopy, String> {
+    if (files.none { it.ifMissing == true }) return emptyMap()
+    val kept = keptFiles(dependencies)
+    return files.filter { it.givesWayTo(kept) }.associateWith { relative(kept.getValue(it.path)) }
+  }
+
+  /**
+   * What of this state is a file of the server under the same path, so that the recipe may copy it
+   * too: not the world, which has names of its own here. Natively it is the data of all plugins.
+   */
+  private fun keptFiles(dependencies: Collection<String>): Map<String, Path> {
+    val others = if (mode == ReloadMode.NATIVE) store.pluginsWithData() else dependencies
+    return store.files(scopeWith(others)).filterKeys {
+      it == SyncPaths.OPS || it.startsWith("${SyncPaths.PLUGINS}/")
+    }
   }
 
   private fun relative(file: Path): String =

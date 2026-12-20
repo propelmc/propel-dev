@@ -1,7 +1,6 @@
 package dev.propelmc.cli.session
 
 import dev.propelmc.cli.config.LateStart
-import dev.propelmc.cli.config.RecipePaths
 import dev.propelmc.cli.config.isIn
 import dev.propelmc.cli.ipc.CompanionClient
 import dev.propelmc.cli.ipc.InstallPluginsRequest
@@ -83,11 +82,11 @@ internal class Deployer(
 
   private fun push(build: BuildFiles): Failure? {
     val scope = state.scopeWith(companion.dependencies)
-    val declared =
+    val ofRecipe =
         plan.recipe.files
             .filter { file -> scope.plugins.any { file.isIn("${SyncPaths.PLUGINS}/$it") } }
-            .associate { checkNotNull(RecipePaths.normalize(it.dest)) to inputs.pathOf(it) }
-    return when (val result = sync.push(scope, build.files(), declared, isBare = base.isLayered)) {
+            .associateWith(inputs::pathOf)
+    return when (val result = sync.push(scope, build.files(), ofRecipe, isBare = base.isLayered)) {
       is TransferResult.Ok -> null
       is TransferResult.Failed -> Failure("The server did not take the files: ${result.message}")
       TransferResult.TimedOut -> Failure("Sending the world and the plugin took too long")

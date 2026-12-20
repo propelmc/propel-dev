@@ -427,6 +427,59 @@ internal class ReloadLoopTest : SessionTestBase() {
   }
 
   @Test
+  fun `with if_missing, the server's copy stays until the state starts over`() {
+    val place = "plugins/Trains/trains.yml"
+    write("trains.yml", "from the project")
+    write("propel.toml", RECIPE + copies("trains.yml", place))
+    beginWithTrains()
+    assertFalse(host.recipes.any { "if_missing" in it }, "which Propel may not know")
+    round(WATCHING) { press('s') }
+    assertEquals("a train", serverHas()[place])
+
+    round(WATCHING) { write("trains.yml", "another one") }
+    assertEquals("a train", serverHas()[place])
+    assertSaid("trains.yml is not copied: the server keeps its own $place (if_missing)")
+    assertSaid(
+        "To start from yours, end the session and delete .propel/dev-world/@plugins/Trains/trains.yml"
+    )
+
+    round(WATCHING) { press('d') }
+    assertEquals("another one", serverHas()[place])
+  }
+
+  @Test
+  fun `natively too`() {
+    write("build/libs/shop-1.0.jar", "a jar")
+    write("config.yml", "from the project")
+    write("propel.toml", RECIPE + copies("config.yml", "plugins/Shop/config.yml"))
+    beginAndWatch(RequestedMode.NATIVE)
+    assertTrue("src = \"config.yml\"" in host.recipes.last(), host.recipes.last())
+    serverWith("plugins/Shop/config.yml", "edited in the game")
+
+    round(WATCHING) { write("config.yml", "another one") }
+    assertFalse("src = \"config.yml\"" in host.recipes.last(), host.recipes.last())
+    assertTrue("@plugins/Shop/config.yml" in host.recipes.last(), host.recipes.last())
+    assertSaid("delete .propel/native/dev-world/@plugins/Shop/config.yml")
+
+    round(WATCHING) { press('r') }
+    assertTrue("src = \"config.yml\"" in host.recipes.last(), host.recipes.last())
+  }
+
+  @Test
+  fun `it is also said of a file that the recipe did not have before`() {
+    beginWithTrains()
+    write("trains.yml", "from the project")
+    round(WATCHING) {
+      write("propel.toml", RECIPE + copies("trains.yml", "plugins/Trains/trains.yml"))
+    }
+    assertEquals("a train", serverHas()["plugins/Trains/trains.yml"])
+    assertSaid("trains.yml is not copied")
+  }
+
+  private fun copies(src: String, dest: String) =
+      "[[files]]\nsrc = \"$src\"\ndest = \"$dest\"\nif_missing = true\n"
+
+  @Test
   fun `natively, their data is in the next snapshot, until d`() {
     write("build/libs/shop-1.0.jar", "a jar")
     host.behavior = FakeCompanion.Behavior(dependencies = listOf("Trains"))

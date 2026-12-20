@@ -27,7 +27,14 @@ object PropelTomlWriter {
                       .toMap() + recipe.server.velocity,
               ),
               *recipe.files
-                  .map { section("[files]", "src" to it.src, "dest" to it.dest) }
+                  .map {
+                    section(
+                        "[files]",
+                        "src" to it.src,
+                        "dest" to it.dest,
+                        "if_missing" to it.ifMissing,
+                    )
+                  }
                   .toTypedArray(),
               section("world", "path" to recipe.world),
               section(

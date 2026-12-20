@@ -46,8 +46,7 @@ natively, and there the world starts over with every change.
 The plugins that yours builds on (its `depend` and `softdepend`), and those that build on yours, start
 with it in every fresh server, and what they keep in `plugins/<name>` comes along. Their own start is
 part of every reload that is not a patch. When one of them is stuck with bad data, `d` + Enter gives it
-new data and keeps your world. A file that `propel.toml` copies there always wins over what the last
-server left.
+new data and keeps your world.
 
 The server's other plugins are in the snapshot already, which makes a reload faster, but starts their data
 over with every fresh server. The session tells you when one of them has saved something that is lost this
@@ -68,6 +67,36 @@ game, and it is kept.
 The world is kept in `.propel/`, which belongs in `.gitignore`. Without a `propel.toml` the session asks
 once about the Minecraft EULA; `propel dev init` writes a recipe instead. `propel dev clean` deletes the
 world and all data, and refuses while a session runs, where `r` + Enter does the same.
+
+### Files from your project
+
+A file that `propel.toml` copies to the server is yours: every fresh server gets it again, whatever has been
+made of it in the game. For one that only gives the server something to start with, say `if_missing`:
+
+```toml
+[[files]]
+src = "dev/shops.yml"
+dest = "plugins/Shop/shops.yml"
+if_missing = true
+```
+
+With it, the file is copied only where the server has none yet, and what becomes of it there stays. That
+works for `plugins/<name>/` of your plugin and of those that start with it, or of any plugin in native mode.
+Every other file is copied each time, and on Folia and Fabric all of them are, as nothing is kept there.
+Operators are kept without it, but in native mode a copied `ops.json` needs it for that. They all have
+level 4 then.
+
+When you change such a file, the server still keeps its own, and a session that is running says so. To start
+from yours:
+
+- `d` + Enter gives the plugins that start with yours new data. The world stays.
+- `r` + Enter or `--fresh-world` starts the world and the data of all plugins over.
+- For this file alone, end the session and delete the server's copy, below `.propel/dev-world/@plugins/`
+  (in native mode `.propel/native/dev-world/@plugins/`, and for the operators `.propel/native/ops.json`).
+
+With `propel box`, and wherever else Propel makes a server from your `propel.toml`, it starts with your
+file. Propel and Propel Box know `if_missing` from the first release after 0.2.0 on. `propel dev` also works
+with an older Propel.
 
 ### The dev world elsewhere
 

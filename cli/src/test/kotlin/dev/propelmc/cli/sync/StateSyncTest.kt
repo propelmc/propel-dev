@@ -1,6 +1,7 @@
 package dev.propelmc.cli.sync
 
 import dev.propelmc.cli.config.DevWorld
+import dev.propelmc.cli.config.FileCopy
 import dev.propelmc.cli.ipc.CompanionClient
 import dev.propelmc.cli.ipc.TransferResult
 import dev.propelmc.cli.testing.FakeCompanionSocket
@@ -49,6 +50,10 @@ class StateSyncTest {
     Files.createDirectories(file.parent)
     return Files.writeString(file, text)
   }
+
+  /** A file of the project's with [text] that the recipe copies to [dest]. */
+  private fun copied(dest: String, text: String, ifMissing: Boolean? = null) =
+      mapOf(FileCopy("dev/$dest", dest, ifMissing) to write("dev/$dest", text))
 
   private fun requestId() =
       Regex("\"requestId\":\"([^\"]+)\"").find(companion.received[1])!!.groupValues[1]
@@ -99,12 +104,30 @@ class StateSyncTest {
     write("dev-world/@plugins/Shop/config.yml", "from the last server")
     write("dev-world/@plugins/Shop/data.yml", "data")
     val config = "plugins/Shop/config.yml"
-    val declared = mapOf(config to write("dev/config.yml", "from the project"))
+    val ofRecipe = copied(config, "from the project")
 
-    answering({ sync.push(scope, declared = declared) }, pushOk, after = 3)
+    answering({ sync.push(scope, ofRecipe = ofRecipe) }, pushOk, after = 3)
 
     assertEquals(
         mapOf(config to "from the project", "plugins/Shop/data.yml" to "data"),
+        pushed(),
+    )
+  }
+
+  @Test
+  fun `with if_missing, only where the last server left none`() {
+    write("dev-world/@plugins/Shop/config.yml", "from the last server")
+    val ofRecipe =
+        copied("plugins/Shop/config.yml", "from the project", ifMissing = true) +
+            copied("plugins/Shop/lines.yml", "from the project", ifMissing = true)
+
+    answering({ sync.push(scope, ofRecipe = ofRecipe) }, pushOk, after = 3)
+
+    assertEquals(
+        mapOf(
+            "plugins/Shop/config.yml" to "from the last server",
+            "plugins/Shop/lines.yml" to "from the project",
+        ),
         pushed(),
     )
   }
@@ -123,13 +146,9 @@ class StateSyncTest {
   @Test
   fun `what the recipe copies stays with the server as long as the state has nothing there`() {
     write("dev-world/@plugins/Shop/data.yml", "data")
-    val config = write("dev/vault.yml", "from the project")
+    val config = copied("plugins/Vault/config.yml", "from the project")
 
-    answering(
-        { sync.push(scope, declared = mapOf("plugins/Vault/config.yml" to config)) },
-        pushOk,
-        after = 3,
-    )
+    answering({ sync.push(scope, ofRecipe = config) }, pushOk, after = 3)
 
     // Alone, it would replace all that the plugin made beside it in the snapshot.
     assertEquals(mapOf("plugins/Shop/data.yml" to "data"), pushed())
@@ -139,12 +158,10 @@ class StateSyncTest {
   fun `a server that has none of what the recipe copies gets it all`() {
     write("dev-world/@plugins/Shop/config.yml", "theirs")
     val files =
-        mapOf(
-            "plugins/Shop/config.yml" to write("c.yml", "declared"),
-            "plugins/Trains/trains.yml" to write("t.yml", "a train"),
-        )
+        copied("plugins/Shop/config.yml", "declared") +
+            copied("plugins/Trains/trains.yml", "a train")
     val trains = scope.copy(dependencies = listOf("Trains"))
-    answering({ sync.push(trains, declared = files, isBare = true) }, pushOk, after = 3)
+    answering({ sync.push(trains, ofRecipe = files, isBare = true) }, pushOk, after = 3)
     assertEquals(
         mapOf("plugins/Shop/config.yml" to "declared", "plugins/Trains/trains.yml" to "a train"),
         pushed(),

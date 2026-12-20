@@ -113,8 +113,12 @@ sealed interface PluginSource {
   data class Path(val path: String) : PluginSource
 }
 
-/** Copies a project file into the server directory. */
-data class FileCopy(val src: String, val dest: String)
+/**
+ * Copies a project file into the server directory; with [ifMissing], only where the server has none
+ * yet. That matters in a dev session, which brings data from server to server. Propel itself starts
+ * every server from an empty directory.
+ */
+data class FileCopy(val src: String, val dest: String, val ifMissing: Boolean? = null)
 
 data class VmSpec(
     val memoryMib: Long? = null,

@@ -6,6 +6,7 @@ import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.ReloadMode
 import dev.propelmc.cli.config.ServerSource
 import dev.propelmc.cli.config.ServerSpec
+import dev.propelmc.cli.server.LocalInputException
 import dev.propelmc.cli.world.SeedWorldTracker.State
 import java.io.File
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 
 class DevStateTest {
@@ -88,6 +90,68 @@ class DevStateTest {
         built.files.toSet(),
     )
     assertEquals(3, built.files.size)
+  }
+
+  private fun ifMissing(dest: String) = FileCopy("dev/$dest", dest, ifMissing = true)
+
+  @Test
+  fun `but not where they are only for where there is none`() {
+    val own = ".propel/native/dev-world/@plugins/Shop/config.yml"
+    write(own)
+    write(".propel/native/ops.json", "[]")
+    write("dev/plugins/Shop/config.yml")
+    write("dev/ops.json")
+    val lines = ifMissing("plugins/Shop/lines.yml")
+    val server = ifMissing("bukkit.yml")
+    val config = FileCopy("dev/plugins/Shop/config.yml", "./plugins/Shop//config.yml", true)
+    val seeded = recipe.copy(files = listOf(config, lines, server, ifMissing("ops.json")))
+
+    assertEquals(
+        setOf(
+            FileCopy(own, "plugins/Shop/config.yml"),
+            lines,
+            server,
+            FileCopy(".propel/native/ops.json", "ops.json"),
+        ),
+        state(ReloadMode.NATIVE).builtInto(seeded).files.toSet(),
+    )
+  }
+
+  @Test
+  fun `and one of those that is gone is missed although it is not needed`() {
+    write(".propel/native/dev-world/@plugins/Shop/config.yml")
+    val seeded = recipe.copy(files = listOf(ifMissing("plugins/Shop/config.yml")))
+    assertThrows<LocalInputException> { state(ReloadMode.NATIVE).builtInto(seeded) }
+  }
+
+  @Test
+  fun `what is kept over the recipe's is what goes into the next server`() {
+    val shop = ifMissing("plugins/Shop/config.yml")
+    val vault = ifMissing("plugins/Vault/config.yml")
+    val ops = ifMissing("ops.json")
+    // The server's own world, which is not the dev world.
+    val pack = ifMissing("world/datapacks/pack.zip")
+    for (root in listOf(".propel", ".propel/native")) {
+      write("$root/ops.json", "[]")
+      write("$root/dev-world/@plugins/Shop/config.yml")
+      write("$root/dev-world/@plugins/Vault/config.yml")
+      write("$root/dev-world/world/datapacks/pack.zip")
+    }
+    val files = listOf(shop, vault, ops, pack)
+    val dynamic = state(ReloadMode.DYNAMIC)
+
+    assertEquals(
+        mapOf(
+            shop to ".propel/dev-world/@plugins/Shop/config.yml",
+            ops to ".propel/ops.json",
+        ),
+        dynamic.keptOver(files, emptyList()),
+    )
+    assertEquals(setOf(shop, vault, ops), dynamic.keptOver(files, listOf("Vault")).keys)
+    val native = state(ReloadMode.NATIVE).keptOver(files, emptyList())
+    assertEquals(setOf(shop, vault, ops), native.keys)
+    assertEquals(".propel/native/ops.json", native[ops])
+    assertTrue(dynamic.keptOver(files.map { it.copy(ifMissing = null) }, emptyList()).isEmpty())
   }
 
   @Test

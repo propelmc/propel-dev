@@ -1,8 +1,8 @@
 package dev.propelmc.cli.server
 
 import dev.propelmc.cli.config.Layering
-import dev.propelmc.cli.config.RecipePaths
 import dev.propelmc.cli.config.RecipeSynthesizer
+import dev.propelmc.cli.config.path
 import dev.propelmc.cli.ipc.CompanionClient
 import dev.propelmc.cli.ipc.CompanionClient.ConnectOutcome
 import dev.propelmc.cli.ipc.CompanionEndpoint
@@ -109,10 +109,7 @@ internal class LayeredSnapshotPreparer(
           "${InstallPluginsRequest.NOW}/${it.fileName}" to inputs.jarOf(it)
         } +
             layers.files
-                .associate {
-                  val dest = checkNotNull(RecipePaths.normalize(it.dest))
-                  "${InstallPluginsRequest.FILES}/$dest" to inputs.fileOf(it)
-                }
+                .associate { "${InstallPluginsRequest.FILES}/${it.path}" to inputs.fileOf(it) }
                 .toSortedMap()
 
     /** Whether there is a layer 1. If not, layer 0 is the snapshot. */
