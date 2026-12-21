@@ -106,7 +106,10 @@ class BuildJdkTest {
     assertEquals(fromHome to "JAVA_HOME", home(choose()).let { it.path to it.source })
 
     env = mapOf("JAVA_HOME" to "${temp.resolve("nothing")}", "PATH" to "${onPath.resolve("bin")}")
-    assertEquals(onPath to "java on the PATH", home(choose()).let { it.path to it.source })
+    assertEquals(
+        onPath.toRealPath() to "java on the PATH",
+        home(choose()).let { it.path to it.source },
+    )
   }
 
   @Test
@@ -159,7 +162,7 @@ class BuildJdkTest {
     env = mapOf("PATH" to "${temp.resolve("none")};${onPath.resolve("bin")}")
     assertSame(BuildJdk.Choice.Missing, choose())
     Files.copy(onPath.resolve("bin/java"), onPath.resolve("bin/java.exe"))
-    assertEquals(onPath, home(choose(os = "Windows 11")).path)
+    assertEquals(onPath.toRealPath(), home(choose(os = "Windows 11")).path)
   }
 
   @Test

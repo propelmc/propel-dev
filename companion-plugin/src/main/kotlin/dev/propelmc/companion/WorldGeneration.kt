@@ -14,10 +14,29 @@ internal object WorldGeneration {
     val creator = WorldCreator(name)
     properties["level-seed"]?.trim()?.takeIf { it.isNotEmpty() }?.let { creator.seed(seed(it)) }
     properties["level-type"]?.let { creator.type(type(it)) }
-    properties["generator-settings"]?.let { creator.generatorSettings(it) }
+    val settings = properties["generator-settings"]?.takeUnless(::isEmpty)
+    when {
+      settings != null -> creator.generatorSettings(settings)
+      creator.type() == WorldType.FLAT -> creator.generatorSettings(DEFAULT_FLAT)
+    }
     properties["generate-structures"]?.let { creator.generateStructures(it.toBoolean()) }
     return creator
   }
+
+  /**
+   * Minecraft's own flat world, which it falls back to when a flat world's settings are empty (as
+   * `server.properties` has them by default), but only after it logs `No key layers in MapLike[{}]`
+   * as an ERROR. Spelled out, the same world comes without it.
+   */
+  internal const val DEFAULT_FLAT =
+      """{"layers":[{"block":"minecraft:bedrock","height":1},""" +
+          """{"block":"minecraft:dirt","height":2},{"block":"minecraft:grass_block","height":1}],""" +
+          """"biome":"minecraft:plains",""" +
+          """"structure_overrides":["minecraft:strongholds","minecraft:villages"],""" +
+          """"lakes":false,"features":false}"""
+
+  /** Blank, or `{}` with any spacing: no settings at all. */
+  private fun isEmpty(settings: String) = settings.filterNot(Char::isWhitespace) in setOf("", "{}")
 
   /** As Minecraft reads a seed: a number, or any other text by its hash. */
   private fun seed(text: String): Long = text.toLongOrNull() ?: text.hashCode().toLong()
