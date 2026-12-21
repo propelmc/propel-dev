@@ -52,6 +52,30 @@ class WorldGenerationTest {
     assertTrue(creator.generateStructures())
   }
 
+  @ParameterizedTest
+  @CsvSource(value = ["NULL", "''", "{}", "' { } '"], nullValues = ["NULL"])
+  fun `spells out Minecraft's own flat world where the settings are empty`(settings: String?) {
+    val properties =
+        mapOf("level-type" to "minecraft:flat") +
+            listOfNotNull(settings?.let { "generator-settings" to it })
+
+    assertEquals(
+        WorldGeneration.DEFAULT_FLAT,
+        WorldGeneration.creator("dev", properties).generatorSettings(),
+    )
+  }
+
+  @Test
+  fun `gives no settings to a world that is not flat`() {
+    val creator =
+        WorldGeneration.creator(
+            "dev",
+            mapOf("level-type" to "minecraft:normal", "generator-settings" to "{}"),
+        )
+
+    assertEquals("", creator.generatorSettings())
+  }
+
   @Test
   fun `reads a seed as Minecraft does`() {
     fun seed(text: String) = WorldGeneration.creator("dev", mapOf("level-seed" to text)).seed()
