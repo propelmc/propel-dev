@@ -123,7 +123,7 @@ class GradleBridgeTest {
     }
     assertEquals(
         1,
-        terminal.writes.count { "Downloading Gradle 9.4.1" in it },
+        terminal.writes.count { "downloads Gradle 9.4.1" in it },
         "${terminal.writes}",
     )
 
