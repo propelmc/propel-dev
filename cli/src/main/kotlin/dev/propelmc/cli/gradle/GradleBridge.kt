@@ -180,7 +180,8 @@ internal constructor(
     val uri = (event.descriptor as? FileDownloadOperationDescriptor)?.uri ?: return
     val version = DISTRIBUTION.find(uri.path.orEmpty())?.groupValues?.get(1) ?: return
     when (event) {
-      is StartEvent -> ui.status("The first build downloads Gradle $version, which this project uses")
+      is StartEvent ->
+          ui.status("The first build downloads Gradle $version, which this project uses")
       is StatusEvent ->
           if (event.total > 0) {
             ui.spinSubstatus("${event.progress / MB} of ${event.total / MB} MB")
