@@ -42,6 +42,9 @@ internal class MinimalEnableManager(mock: PluginManager) : PluginManager by mock
   /** Resolved by the probe via generic signature — same shape as Paper's instance manager. */
   val lookupNames: MutableMap<String, Plugin> = mutableMapOf()
 
+  /** What `getPlugins()` returns, found the same way. */
+  val plugins: MutableList<Plugin> = mutableListOf()
+
   /** One level deeper, as Paper has it on its instance manager. */
   val parts = Parts()
 
@@ -75,7 +78,8 @@ internal class MinimalEnableManager(mock: PluginManager) : PluginManager by mock
    * `paperPluginManager` — which is this object — so inheriting the `by spm` delegation would
    * bounce the two off each other until the stack overflows.
    */
-  override fun getPlugins(): Array<Plugin> = lookupNames.values.distinct().toTypedArray()
+  override fun getPlugins(): Array<Plugin> =
+      (plugins + lookupNames.values).distinct().toTypedArray()
 
   companion object {
     /** Puts a new one where Paper's [SimplePluginManager] keeps the manager it delegates to. */

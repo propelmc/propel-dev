@@ -2,14 +2,16 @@ package dev.propelmc.cli.ui
 
 import dev.propelmc.cli.util.Platform
 import java.io.IOError
+import java.io.PrintStream
 import org.jline.terminal.Attributes
 import org.jline.terminal.Terminal as JlineTerminal
 import org.jline.terminal.TerminalBuilder
 import org.jline.utils.NonBlockingReader
 
 /**
- * Production [Terminal] implementation — writes to `System.out`, reads from a lazily-built JLine
- * terminal.
+ * Production [Terminal] implementation — writes to what `System.out` is when it is made, reads from
+ * a lazily-built JLine terminal. A library's own prints can so be kept off the screen
+ * ([dev.propelmc.cli.gradle.GradleBridge]) while the CLI's still get there.
  *
  * Exactly one instance exists in a running CLI process, constructed in `main` and threaded through
  * every command and helper. Single-writer by convention: [TerminalUI] and [InteractivePrompts] each
@@ -28,6 +30,8 @@ class AnsiTerminal : Terminal {
     /** Fallback column count if JLine can't report a real size (dumb terminal, pre-init, etc.). */
     private const val DEFAULT_WIDTH = 80
   }
+
+  private val out: PrintStream = System.out
 
   override val isTty: Boolean = Platform.isTerminal
 
@@ -53,15 +57,15 @@ class AnsiTerminal : Terminal {
       }
 
   override fun write(text: String) {
-    print(text)
+    out.print(text)
   }
 
   override fun writeLine(text: String) {
-    println(text)
+    out.println(text)
   }
 
   override fun flush() {
-    System.out.flush()
+    out.flush()
   }
 
   override fun enterRawMode(): AutoCloseable {

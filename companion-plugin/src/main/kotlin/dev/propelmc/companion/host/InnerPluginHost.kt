@@ -25,8 +25,8 @@ import org.bukkit.plugin.java.JavaPlugin
  *    visibility that carries a [PluginInitContext].
  * 3. Instantiate the plugin. Paper's `JavaPlugin` constructor sees the loader and calls back into
  *    its `init(plugin)`, which wires the plugin's state.
- * 4. Register it with the plugin manager, so that another plugin's `getPlugin(name)` works, and so
- *    that Paper loads one which depends on it.
+ * 4. Register it with the plugin manager, so that another plugin's `getPlugin(name)` works, so that
+ *    Paper loads one which depends on it, and so that it is in `getPlugins()` and `/plugins`.
  * 5. Register its commands and permissions through public API.
  * 6. Enable it through the plugin manager, so `PluginEnableEvent` fires.
  * 7. Start the plugins that build on it, and have all of them hear the `ServerLoadEvent` that they
@@ -88,7 +88,8 @@ open class InnerPluginHost(
 
   /**
    * Disables the loaded plugin, so its `onDisable` runs and saves its state when the server stops.
-   * Paper does not know the plugin, so it would not. Idempotent.
+   * Paper has done so already where the plugin is in its list ([ReflectionProbe.pluginList]).
+   * Idempotent.
    */
   open fun shutdown() {
     val plugin = active ?: return
@@ -127,7 +128,7 @@ open class InnerPluginHost(
       // Before its first class is defined: a patch is verified against what is recorded from here.
       recordPackages(request.recordedPackages)
       val plugin = instantiate(classLoader, description)
-      register(plugin, description)
+      register(plugin, description, request.jarPath)
       server.pluginManager.enablePlugin(plugin)
       // The plugin manager logs what onEnable throws and disables the plugin instead of throwing.
       if (!plugin.isEnabled) {
@@ -158,12 +159,18 @@ open class InnerPluginHost(
     return instance
   }
 
-  private fun register(plugin: JavaPlugin, description: PluginDescriptionFile) {
+  private fun register(plugin: JavaPlugin, description: PluginDescriptionFile, jarPath: String) {
     addToLookupNames(description.name, plugin)
     for (other in description.provides) {
       if (server.pluginManager.getPlugin(other) == null) addToLookupNames(other, plugin)
     }
     probe.paperDependencies?.add(description)
+    probe.pluginList?.add(plugin)
+    try {
+      probe.pluginListing?.add(description, File(jarPath).toPath())
+    } catch (e: ReflectiveOperationException) {
+      logger.warning("'${description.name}' runs, but /plugins does not show it: ${e.cause ?: e}")
+    }
     if (server.pluginManager.getPlugin(description.name) == null) {
       logger.warning(
           "Other plugins cannot find '${description.name}': getPlugin(name) returns null"

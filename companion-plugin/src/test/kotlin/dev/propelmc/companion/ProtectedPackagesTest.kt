@@ -34,7 +34,8 @@ class ProtectedPackagesTest {
             // First two segments are the language+sourceset (e.g. "kotlin/main/..."); strip them.
             .mapNotNull {
               val parts = it.split("/")
-              if (parts.size > 2) parts.drop(2).joinToString("/") else null
+              // The tests may stand in for a server's own classes.
+              if (parts.size > 2 && parts[1] == "main") parts.drop(2).joinToString("/") else null
             }
             .filter { rel ->
               rel.startsWith("org/bukkit/") ||
