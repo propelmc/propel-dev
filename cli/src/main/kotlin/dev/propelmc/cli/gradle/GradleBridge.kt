@@ -9,12 +9,19 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
+import java.io.PrintStream
 import java.net.URLDecoder
 import org.gradle.tooling.BuildCancelledException
 import org.gradle.tooling.CancellationTokenSource
 import org.gradle.tooling.GradleConnectionException
 import org.gradle.tooling.GradleConnector
 import org.gradle.tooling.ProjectConnection
+import org.gradle.tooling.events.FinishEvent
+import org.gradle.tooling.events.OperationType
+import org.gradle.tooling.events.ProgressEvent
+import org.gradle.tooling.events.StartEvent
+import org.gradle.tooling.events.StatusEvent
+import org.gradle.tooling.events.download.FileDownloadOperationDescriptor
 
 /** A build's `metadata.json`, written by the Gradle plugin's `propelMetadata*` tasks. */
 data class ProjectMetadata(
@@ -103,6 +110,10 @@ internal constructor(
     private const val MAX_DISPLAYED_ERRORS = 5
     private const val MAX_FALLBACK_LINES = 10
     private const val METADATA_FILE = "build/propel/metadata.json"
+    private const val MB = 1_000_000
+
+    /** `/distributions/gradle-9.4.1-bin.zip`, of a mirror too. */
+    private val DISTRIBUTION = Regex("""/gradle-([^/]+)-(?:bin|all)\.zip$""")
 
     /** javac: `/path/Main.java:42: error: cannot find symbol`. */
     private val JAVAC_ERROR = Regex("""^\s*(.+\.java):(\d+): error: (.+)$""", RegexOption.MULTILINE)
@@ -161,6 +172,24 @@ internal constructor(
   /** What Gradle runs on: decided once, as it is the same for every build of a session. */
   private val jdk by lazy(chooseJdk)
 
+  /**
+   * Says that Gradle itself is downloaded, as it is for the first build with the version that the
+   * project's wrapper names, and how far it is.
+   */
+  internal fun onDownload(event: ProgressEvent) {
+    val uri = (event.descriptor as? FileDownloadOperationDescriptor)?.uri ?: return
+    val version = DISTRIBUTION.find(uri.path.orEmpty())?.groupValues?.get(1) ?: return
+    when (event) {
+      is StartEvent ->
+          ui.status("The first build downloads Gradle $version, which this project uses")
+      is StatusEvent ->
+          if (event.total > 0) {
+            ui.spinSubstatus("${event.progress / MB} of ${event.total / MB} MB")
+          }
+      is FinishEvent -> ui.spinSubstatus("starting Gradle $version")
+    }
+  }
+
   private fun connect(): ProjectConnection {
     if (connection == null) {
       connection = GradleConnector.newConnector().forProjectDirectory(projectDir).connect()
@@ -180,12 +209,17 @@ internal constructor(
   private fun run(taskName: String, stdout: OutputStream, stderr: OutputStream) {
     val source = GradleConnector.newCancellationTokenSource()
     cancellation = source
+    // The Tooling API prints the address and a row of dots when it downloads Gradle, right into the
+    // spinner. The build's own output goes to the streams given.
+    val screen = System.out
+    System.setOut(PrintStream(OutputStream.nullOutputStream()))
     try {
       connect()
           .newBuild()
           .apply { (jdk as? BuildJdk.Choice.Home)?.let { setJavaHome(it.path.toFile()) } }
           .forTasks(taskName)
           .withCancellationToken(source.token())
+          .addProgressListener(::onDownload, OperationType.FILE_DOWNLOAD)
           .setStandardOutput(stdout)
           .setStandardError(stderr)
           .run()
@@ -201,6 +235,7 @@ internal constructor(
       source.cancel()
       throw InterruptedException().initCause(e)
     } finally {
+      System.setOut(screen)
       cancellation = null
     }
   }

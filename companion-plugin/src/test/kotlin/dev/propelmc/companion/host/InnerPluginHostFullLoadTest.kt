@@ -9,6 +9,9 @@ import dev.propelmc.companion.testing.classBytes
 import dev.propelmc.companion.testing.listAsWaiting
 import dev.propelmc.companion.testing.noDependencies
 import dev.propelmc.companion.testing.pluginJar
+import io.papermc.paper.plugin.entrypoint.LaunchEntryPointHandler
+import io.papermc.paper.plugin.provider.ProviderStatus
+import io.papermc.paper.plugin.provider.type.spigot.SpigotPluginProvider
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.jar.JarEntry
@@ -74,6 +77,7 @@ class InnerPluginHostFullLoadTest {
             recordPackages = { recorded += it to TestInnerPluginCounters.constructed.get() },
         )
     TestInnerPluginCounters.reset()
+    LaunchEntryPointHandler.INSTANCE.registered.clear()
   }
 
   @AfterEach
@@ -146,6 +150,16 @@ class InnerPluginHostFullLoadTest {
     assertSame(host.current(), fakeServer.pluginManager.getPlugin("market"))
     assertSame(other, fakeServer.pluginManager.getPlugin("Taken"), "it was here first")
     assertEquals(listOf("Known"), paperManager.parts.dependencyTree.added)
+  }
+
+  @Test
+  fun `the plugin is listed once, as one that Paper loaded`() {
+    host.handleRequest(makeLoadRequest("Listed", extraYml = "provides: [Other]\n"))
+
+    assertEquals(listOf(host.current()), paperManager.plugins)
+    val provider = LaunchEntryPointHandler.INSTANCE.registered.single() as SpigotPluginProvider
+    assertEquals("Listed", provider.description.name)
+    assertEquals(ProviderStatus.INITIALIZED, provider.status)
   }
 
   @Test

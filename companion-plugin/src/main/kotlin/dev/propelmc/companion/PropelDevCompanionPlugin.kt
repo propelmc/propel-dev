@@ -125,8 +125,8 @@ open class PropelDevCompanionPlugin : JavaPlugin() {
       if (args.size == 1 && WARMUP_WORLD.startsWith(args[0])) listOf(WARMUP_WORLD) else emptyList()
 
   override fun onDisable() {
-    // The developer's plugin first: its onDisable is where it saves. Paper disables only plugins it
-    // loaded itself.
+    // The developer's plugin first: its onDisable is where it saves. Paper disables the plugins in
+    // its list, last first, so this one is done, except where the list could not be found.
     try {
       messageHandler?.hostOrNull?.shutdown()
     } finally {

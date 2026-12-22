@@ -37,7 +37,8 @@ import org.bukkit.plugin.java.JavaPlugin
  * 2. **The plugin lookup maps** — `Map<String, Plugin>` consulted by `getPlugin(name)`, so that
  *    other plugins find the host-loaded one.
  *
- * Two more are optional: [paperDependencies] and [lifecycleCommandSync].
+ * The rest is optional: [pluginList], [pluginListing], [paperDependencies] and
+ * [lifecycleCommandSync].
  */
 class ReflectionProbe
 private constructor(
@@ -50,6 +51,14 @@ private constructor(
      * manager keeps its own map.
      */
     val paperLookupNames: MutableMap<String, Plugin>?,
+    /**
+     * What `getPlugins()` returns, and what the server disables when it stops: Paper's own list, or
+     * SPM's where that is authoritative. `null` where it is not to be found, and the plugin is then
+     * only missing from that.
+     */
+    val pluginList: MutableList<Plugin>?,
+    /** What `/plugins` shows, or `null` where Paper has no such list. */
+    val pluginListing: PaperPluginListing?,
     /**
      * What Paper knows of who depends on whom, or `null` where it keeps no such record, or keeps it
      * in another way. A plugin that is not in there is missing to those with a `depend` on it,
@@ -122,6 +131,8 @@ private constructor(
       return ReflectionProbe(
           lookupField,
           paperLookupNames,
+          resolvePluginList(server),
+          PaperPluginListing.of(server.javaClass.classLoader),
           paperDependencies,
           lifecycleCommandSync,
       )
@@ -264,6 +275,22 @@ private constructor(
         )
       }
       return map
+    }
+
+    /** Resolved like the lookup map, by its generic signature: a `List<Plugin>`. */
+    private fun resolvePluginList(server: Server): MutableList<Plugin>? {
+      val manager = paperManagerOf(server) ?: unwrapSpm(server.pluginManager) ?: return null
+      return withParts(manager).firstNotNullOfOrNull { owner ->
+        val field = fieldsOf(owner).firstOrNull(::isPluginList)
+        @Suppress("UNCHECKED_CAST")
+        if (field?.trySetAccessible() == true) field.get(owner) as? MutableList<Plugin> else null
+      }
+    }
+
+    private fun isPluginList(field: Field): Boolean {
+      val type = field.genericType as? ParameterizedType ?: return false
+      return List::class.java.isAssignableFrom(field.type) &&
+          type.actualTypeArguments.contentEquals(arrayOf(Plugin::class.java))
     }
 
     private fun paperManagerOf(server: Server): Any? =

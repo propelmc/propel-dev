@@ -4,6 +4,7 @@ package dev.propelmc.companion.host
 
 import dev.propelmc.companion.DevPluginClassLoader
 import dev.propelmc.companion.testing.FakeServerWithSpm
+import dev.propelmc.companion.testing.MinimalEnableManager
 import org.bukkit.Server
 import org.bukkit.command.SimpleCommandMap
 import org.bukkit.plugin.PluginManager
@@ -12,6 +13,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -163,6 +165,33 @@ class ReflectionProbeTest {
         ex.message!!.contains("no Map<String, Plugin>"),
         "Error must point at the missing lookup map, got: ${ex.message}",
     )
+  }
+
+  // ── The lists of plugins ────────────────────────────────────────────
+
+  @Test
+  fun `the list of plugins is Paper's own, else SPM's`() {
+    val spm = SimplePluginManager(server, SimpleCommandMap(server, mutableMapOf()))
+    val own = SimplePluginManager::class.java.getDeclaredField("plugins")
+    own.isAccessible = true
+    val alone = ReflectionProbe.probe(FakeServerWithSpm(server, spm))
+    assertSame(own.get(spm), alone.pluginList, "without a Paper manager")
+
+    val paperManager = MinimalEnableManager.plantIn(spm, server.pluginManager)
+    val probe = ReflectionProbe.probe(FakeServerWithSpm(server, spm))
+    assertSame(paperManager.plugins, probe.pluginList)
+  }
+
+  @Test
+  fun `a server without Paper's list of providers has none`() {
+    assertNull(PaperPluginListing.of(ClassLoader.getPlatformClassLoader()))
+  }
+
+  @Test
+  fun `a manager without a list only leaves the plugin out of it`() {
+    val spm = SimplePluginManager(server, SimpleCommandMap(server, mutableMapOf()))
+    plantPaperManager(spm, FakePaperManagerWithMap(spm))
+    assertNull(ReflectionProbe.probe(FakeServerWithSpm(server, spm)).pluginList)
   }
 
   // ── Brigadier lifecycle-command resolution ──────────────────────────
