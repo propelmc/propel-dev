@@ -1,9 +1,11 @@
 package dev.propelmc.cli.session
 
+import dev.propelmc.cli.config.PropelTomlRules
+import dev.propelmc.cli.config.RecipeSynthesizer
 import dev.propelmc.cli.testing.SessionTestBase
 import dev.propelmc.cli.testing.freePort
+import dev.propelmc.cli.testing.loopbackServer
 import java.io.IOException
-import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -20,9 +22,10 @@ internal class ExtraPortsTest : SessionTestBase() {
 
   private fun serversOwn(port: Int = number) = host.live!!.extraPorts.getValue(port)
 
-  private fun assertReachable(port: Int = number) {
+  /** Whoever connects to [port] here gets to [behind] on the server. */
+  private fun assertReachable(port: Int = number, behind: ServerSocket = serversOwn(port)) {
     Socket("127.0.0.1", port).use { browser ->
-      serversOwn(port).accept().use { server ->
+      behind.accept().use { server ->
         server.getOutputStream().write(PAGE)
         assertEquals(PAGE, browser.getInputStream().read())
       }
@@ -40,14 +43,14 @@ internal class ExtraPortsTest : SessionTestBase() {
     assertTrue("reset" in eventsOf { save(1, "added") })
     assertReachable()
     assertEquals(before, timesSaid("Port $number:"), "the second time it is no news")
-    assertNotSaid("Port $COMPANION:")
-    assertNotSaid("Port $GAME:")
+    assertNotSaid("Port ${RecipeSynthesizer.COMPANION_PORT}:")
+    assertNotSaid("Port ${PropelTomlRules.GAME_PORT}:")
   }
 
   @Test
   fun `the session does without a number that is taken, until a server finds it free`() {
     recipeWith(number)
-    ServerSocket(number, 1, InetAddress.getLoopbackAddress()).use {
+    loopbackServer(number).use {
       beginAndWatch()
       val own = "127.0.0.1:${serversOwn().localPort}"
       assertSaid("Port $number is taken on this machine, so the server's is at $own")
@@ -72,12 +75,7 @@ internal class ExtraPortsTest : SessionTestBase() {
   fun `--port comes first where both are the same`() {
     recipeWith(number)
     beginAndWatch(port = number)
-    Socket("127.0.0.1", number).use { player ->
-      host.live!!.gamePort.accept().use { server ->
-        server.getOutputStream().write(PAGE)
-        assertEquals(PAGE, player.getInputStream().read())
-      }
-    }
+    assertReachable(behind = host.live!!.gamePort)
     assertSaid("Port $number is where players join (--port)")
   }
 
@@ -85,12 +83,10 @@ internal class ExtraPortsTest : SessionTestBase() {
   fun `the end of the session frees the number`() {
     recipeWith(number)
     beginAndWatch().stop()
-    ServerSocket(number, 1, InetAddress.getLoopbackAddress()).close()
+    loopbackServer(number).close()
   }
 
   private companion object {
     const val PAGE = 7
-    const val GAME = 25_565
-    const val COMPANION = 7_173
   }
 }

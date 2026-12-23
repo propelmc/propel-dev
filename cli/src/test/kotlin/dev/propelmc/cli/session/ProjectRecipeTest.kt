@@ -121,7 +121,7 @@ class ProjectRecipeTest {
     write("build/libs/shop-1.0.jar", "a jar")
     write("propel.toml", "plugins = [\"build/libs/shop-1.0.jar\"]\n$RECIPE")
     val recipe = recipe()
-    recipe.plugin = metadata
+    recipe.built(metadata)
 
     for (change in
         listOf<() -> Unit>(
@@ -146,7 +146,7 @@ class ProjectRecipeTest {
     writePlugin("plugins/shop-0.9.jar", "Shop")
     write("propel.toml", "plugins = [\"plugins\"]\n$RECIPE")
     val recipe = recipe()
-    recipe.plugin = metadata
+    recipe.built(metadata)
 
     File(project, "plugins/shop-0.9.jar").delete()
     assertFalse(recipe.changes(pathOf("plugins/shop-0.9.jar")))
@@ -165,31 +165,72 @@ class ProjectRecipeTest {
 
   // ── What a build makes of it ────────────────────────────────────────
 
+  /** What the last build has come to for the server. */
+  private fun ProjectRecipe.made() = built(metadata).forServer
+
   @Test
   fun `what a build has made is told once more until it is taken, and is no news after that`() {
     val jar = "build/plugins/boats.jar"
     write("propel.toml", "plugins = [\"$jar\", \"build/libs/shop-1.0.jar\"]\n$RECIPE")
     val recipe = recipe()
-    recipe.plugin = metadata
-    assertEquals(emptySet<String>(), recipe.remade())
+    assertEquals(emptySet<String>(), recipe.made())
 
     write("build/libs/shop-1.0.jar", "the project's own")
     writePlugin(jar, "Boats")
     write("propel.toml", File(project, "propel.toml").readText() + "# saved meanwhile")
-    assertEquals(setOf(pathOf(jar)), recipe.remade())
+    assertEquals(setOf(pathOf(jar)), recipe.built(null).forServer, "of a build that failed too")
     assertFalse(recipe.changes(pathOf(jar)))
     assertTrue(recipe.changes(pathOf("propel.toml")))
-    assertEquals(setOf(pathOf(jar)), recipe.remade(), "nobody has taken it yet")
+    assertEquals(setOf(pathOf(jar)), recipe.made(), "nobody has taken it yet")
 
     write(jar, "somebody else's")
     assertTrue(recipe.changes(pathOf(jar)), "it is another one by now")
     recipe.reload()
     assertFalse(recipe.changes(pathOf(jar)))
-    assertEquals(emptySet<String>(), recipe.remade())
+    assertEquals(emptySet<String>(), recipe.made())
 
     File(project, jar).delete()
-    assertEquals(setOf(pathOf(jar)), recipe.remade())
+    assertEquals(setOf(pathOf(jar)), recipe.made())
     assertFalse(recipe.changes(pathOf(jar)))
+  }
+
+  @Test
+  fun `a jar that a build renames in a directory of plugins is no news under its old name`() {
+    writePlugin("build/plugins/boats-1.jar", "Boats")
+    write("propel.toml", "plugins = [\"build/plugins\"]\n$RECIPE")
+    val recipe = recipe()
+    val (before, after) = pathOf("build/plugins/boats-1.jar") to pathOf("build/plugins/boats-2.jar")
+
+    File(project, "build/plugins/boats-1.jar").delete()
+    writePlugin("build/plugins/boats-2.jar", "Boats")
+    assertEquals(setOf(before, after), recipe.made())
+    for (taken in listOf(false, true)) {
+      if (taken) recipe.reload()
+      assertEquals(emptySet<String>(), recipe.sort(listOf(before, after)).news, "taken: $taken")
+    }
+
+    writePlugin("build/plugins/boats-1.jar", "Boats")
+    assertTrue(recipe.changes(before), "somebody has brought it back")
+  }
+
+  @Test
+  fun `what changes during a build is somebody's save, unless it is in a build directory`() {
+    val (library, own) = "libs/economy.jar" to "build/plugins/boats.jar"
+    for (jar in listOf(library, own)) writePlugin(jar, "One")
+    write("propel.toml", "plugins = [\"$library\", \"$own\"]\n$RECIPE")
+    val recipe = recipe()
+    assertEquals(emptySet<String>(), recipe.built(metadata).savedMeanwhile)
+
+    for (jar in listOf(library, own)) writePlugin(jar, "Another")
+    val built = recipe.built(null)
+    assertEquals(setOf(pathOf(library), pathOf(own)), built.forServer)
+    assertEquals(setOf(pathOf(library)), built.savedMeanwhile)
+    val next = recipe.built(metadata)
+    assertEquals(built.forServer, next.forServer)
+    assertEquals(emptySet<String>(), next.savedMeanwhile, "that build has seen it")
+
+    File(project, library).delete()
+    assertEquals(setOf(pathOf(library)), recipe.built(metadata).savedMeanwhile)
   }
 
   private companion object {

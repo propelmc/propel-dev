@@ -118,7 +118,8 @@ to join at:
 
 If something else on your machine has that number, or `--port` does, the session goes on. It says so and
 shows the address at which Propel has the port instead, and tries the number again with each fresh server.
-Only your own machine can reach these numbers. 7173 is taken by Propel Dev itself.
+Only your own machine can reach these numbers. Below 1024 your system may want administrator rights for
+them. Except on Folia and Fabric, Propel Dev needs one port of its own, 7173, which leaves 18 for you.
 
 ### Builds of more than one project
 
@@ -142,9 +143,15 @@ tasks.matching { it.name in listOf("propelMetadata", "propelMetadataFast") }.con
 plugins = ["build/server-plugins/Boats.jar"]
 ```
 
-A save in `boats/src` then builds both, and the next server has the new jar. The projects of an included
-build (`includeBuild`) and `buildSrc` are not watched: after a change there, `s` + Enter takes a fresh
-server with it.
+A save in `boats/src` then builds both, and the next server has the new jar. The build files of the projects
+above those count too, such as the root's. If Gradle can't even start because one of the build files is
+wrong, all of them are watched until it can.
+
+If a jar that `propel.toml` names from outside a `build` directory changes while Gradle runs, Gradle runs
+once more, so that your plugin is built against what its server gets.
+
+The projects of an included build (`includeBuild`) and `buildSrc` are not watched: after a change there,
+`s` + Enter takes a fresh server with it.
 
 ### The dev world elsewhere
 

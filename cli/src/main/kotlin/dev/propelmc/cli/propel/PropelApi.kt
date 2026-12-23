@@ -186,7 +186,7 @@ internal data class Instance(
 
   /** The address on this machine that reaches [guestPort], or null when it isn't forwarded. */
   fun forwarded(guestPort: Long): HostAddress? =
-      ports.firstOrNull { it.guest.toLong() == guestPort }?.host?.let(HostAddress::parse)
+      ports.firstOrNull { it.guest.toLong() == guestPort }?.address
 
   companion object {
     private val UP = setOf("starting", "ready")
@@ -198,7 +198,11 @@ internal data class InstancePort(
     val role: String? = null,
     /** `address:port` on the daemon's host. */
     val host: String? = null,
-)
+) {
+  /** [host], if there is one. */
+  val address: HostAddress?
+    get() = host?.let(HostAddress::parse)
+}
 
 internal data class HostAddress(val host: String, val port: Int) {
   override fun toString() = if (':' in host) "[$host]:$port" else "$host:$port"

@@ -1,6 +1,7 @@
 package dev.propelmc.cli.session
 
 import dev.propelmc.cli.propel.HostAddress
+import dev.propelmc.cli.testing.freePort
 import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -9,6 +10,7 @@ import java.net.SocketException
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 
 class PortRelayTest {
@@ -150,15 +152,26 @@ class PortRelayTest {
 
   @Test
   fun `a port that is taken is refused`() {
-    assertThrows(IOException::class.java) { PortRelay(relay.address.port) }
+    assertThrows(PortTakenException::class.java) { PortRelay(relay.address.port) }
   }
 
   @Test
   fun `a port that somebody has on every address is taken too`() {
     // macOS would let the relay have it on the loopback, in front of the one that was there.
     ServerSocket(0).use { wildcard ->
-      val e = assertThrows(IOException::class.java) { PortRelay(wildcard.localPort) }
-      assertEquals("Address already in use", e.message)
+      assertThrows(PortTakenException::class.java) { PortRelay(wildcard.localPort) }
     }
+  }
+
+  @Test
+  fun `so is one that somebody has on the IPv6 loopback, where localhost may lead`() {
+    val server =
+        try {
+          ServerSocket(freePort(), 1, InetAddress.getByName("::1"))
+        } catch (e: IOException) {
+          assumeTrue(false, "no IPv6 here: $e")
+          return
+        }
+    server.use { assertThrows(PortTakenException::class.java) { PortRelay(it.localPort) } }
   }
 }

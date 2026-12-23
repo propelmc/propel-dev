@@ -18,7 +18,8 @@ import java.util.concurrent.ConcurrentHashMap
  * who is handed over in a reset stays on this port, because Propel sends players back to the
  * address they came in by.
  *
- * Throws an [IOException] when the port is taken.
+ * Throws a [PortTakenException] when somebody else has the port, and another [IOException] when it
+ * cannot be had at all.
  */
 internal class PortRelay(port: Int) : AutoCloseable {
   /** Where connections go. Null refuses them, as a port that nobody listens on would. */
@@ -28,14 +29,16 @@ internal class PortRelay(port: Int) : AutoCloseable {
       ServerSocket().apply {
         if (port != ANY && isTaken(port)) {
           close()
-          throw BindException(TAKEN)
+          throw PortTakenException()
         }
         reuseAddress = true
         try {
           bind(InetSocketAddress(InetAddress.getByName(LOOPBACK), port))
         } catch (e: IOException) {
           close()
-          throw e
+          // As every system words it. The other reasons, such as missing rights, are told as they
+          // are.
+          throw if ("already in use" in e.message.orEmpty()) PortTakenException() else e
         }
       }
 
@@ -119,22 +122,24 @@ internal class PortRelay(port: Int) : AutoCloseable {
     private const val PROBE_TIMEOUT_MS = 500
     private const val CONNECT_TIMEOUT_MS = 5_000
 
-    /** As the system words it too. */
-    private const val TAKEN = "Address already in use"
-
-    /** Whether [e], from the constructor, says that somebody else has the port. */
-    fun isAboutTaken(e: IOException): Boolean = e.message.orEmpty().startsWith(TAKEN)
+    /** Of both kinds: `localhost` is either, and a browser tries the second one first. */
+    private val LOOPBACKS = listOf(LOOPBACK, "::1")
 
     /**
      * Whether somebody answers on [port]. One that listens on every address leaves the loopback
-     * free to bind on macOS, and would lose its local clients to the relay without a word.
+     * free to bind on macOS, and would lose its local clients to the relay without a word. One that
+     * listens on the other kind of loopback would keep those that come by name.
      */
-    private fun isTaken(port: Int): Boolean =
-        try {
-          Socket().use { it.connect(InetSocketAddress(LOOPBACK, port), PROBE_TIMEOUT_MS) }
-          true
-        } catch (_: IOException) {
-          false
-        }
+    private fun isTaken(port: Int): Boolean = LOOPBACKS.any { host ->
+      try {
+        Socket().use { it.connect(InetSocketAddress(host, port), PROBE_TIMEOUT_MS) }
+        true
+      } catch (_: IOException) {
+        false
+      }
+    }
   }
 }
+
+/** Somebody else listens on the port. */
+internal class PortTakenException : BindException("Address already in use")

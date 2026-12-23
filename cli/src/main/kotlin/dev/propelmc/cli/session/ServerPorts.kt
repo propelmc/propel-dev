@@ -35,32 +35,48 @@ internal class ServerPorts(private val game: PortRelay?) : AutoCloseable {
   fun addressOf(server: DevServer): HostAddress = game?.address ?: server.game
 
   /**
-   * Where Propel runs in a virtual machine, its ports are only passed on to this one, and nothing
-   * stopped the relay for [game] from taking one of them. It would then connect to itself, so this
-   * throws a [SessionFailedException].
+   * For a server that is about to be connected to. Where Propel runs in a virtual machine, its
+   * ports are only passed on to this one, and nothing stopped a relay from taking one of them. It
+   * would then connect to itself, so the extra ones make way, and for [game] this throws a
+   * [SessionFailedException].
    */
   fun check(instance: Instance) {
+    val own = instance.ownPorts()
+    keepRelays { it !in own }
     val port = game?.address?.port ?: return
-    if (port !in instance.ownPorts()) return
+    if (port !in own) return
     throw SessionFailedException(
         "Port $port is one that Propel uses itself",
         listOf("Choose another one with --port"),
     )
   }
 
-  /** Leads everything to [instance], which has its game port at [gameAddress]. */
-  fun leadTo(instance: Instance, gameAddress: HostAddress) {
+  /**
+   * Leads everything to [instance], which has its game port at [gameAddress]. [withCompanion]: the
+   * session has a port of its own there, which is none of the plugin's.
+   */
+  fun leadTo(instance: Instance, gameAddress: HostAddress, withCompanion: Boolean) {
     game?.target = gameAddress
+    val notExtra =
+        setOfNotNull(
+            PropelTomlRules.GAME_PORT,
+            RecipeSynthesizer.COMPANION_PORT.takeIf { withCompanion },
+        )
     val forwarded =
         instance.ports
-            .filter { it.guest.toLong() !in NOT_EXTRA }
-            .mapNotNull { port -> port.host?.let(HostAddress::parse)?.let { port.guest to it } }
+            .filter { it.guest.toLong() !in notExtra }
+            .mapNotNull { port -> port.address?.let { port.guest to it } }
             .toMap()
     val own = instance.ownPorts()
-    val (staying, leaving) = relays.entries.partition { it.key in forwarded && it.key !in own }
+    keepRelays { it in forwarded && it !in own }
+    extra = forwarded.map { (number, address) -> open(number, address, own) }
+  }
+
+  /** Closes the relays at all other numbers than those that are [wanted]. */
+  private fun keepRelays(wanted: (Int) -> Boolean) {
+    val (staying, leaving) = relays.entries.partition { wanted(it.key) }
     leaving.forEach { it.value.close() }
     relays = staying.associate { it.toPair() }
-    extra = forwarded.map { (number, address) -> open(number, address, own) }
   }
 
   private fun open(number: Int, address: HostAddress, own: Set<Int>): ExtraPort {
@@ -74,9 +90,10 @@ internal class ServerPorts(private val game: PortRelay?) : AutoCloseable {
                 val relay = relays[number] ?: PortRelay(number).also { relays += number to it }
                 relay.target = address
                 return ExtraPort(number, relay.address)
+              } catch (_: PortTakenException) {
+                "is taken on this machine"
               } catch (e: IOException) {
-                if (PortRelay.isAboutTaken(e)) "is taken on this machine"
-                else "cannot be used on this machine (${e.message})"
+                "cannot be used on this machine (${e.message})"
               }
         }
     return ExtraPort(number, address, "Port $number $why, so the server's is at $address")
@@ -94,9 +111,6 @@ internal class ServerPorts(private val game: PortRelay?) : AutoCloseable {
   }
 
   private companion object {
-    /** Players have the one, and the session itself the other. */
-    val NOT_EXTRA = setOf(PropelTomlRules.GAME_PORT, RecipeSynthesizer.COMPANION_PORT)
-
-    fun Instance.ownPorts() = ports.mapNotNull { it.host?.let(HostAddress::parse)?.port }.toSet()
+    fun Instance.ownPorts() = ports.mapNotNull { it.address?.port }.toSet()
   }
 }

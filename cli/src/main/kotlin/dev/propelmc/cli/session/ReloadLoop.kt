@@ -48,7 +48,8 @@ internal fun shownPaths(projectDir: File, paths: Set<String>): String {
  * Keeps one server in step with the project. Everything here runs on the session's thread and
  * inside a [TerminalUI.phase], and each round says how its phase ends.
  *
- * Every round compiles once. Then a change takes the cheapest way that is certain to be right:
+ * Every round compiles, usually once ([BuildRuns]). Then a change takes the cheapest way that is
+ * certain to be right:
  * 1. **Patch**: only method bodies changed, so [InstantLane] replaces them in the running server.
  * 2. **Swap**: the base snapshot is restored again in the place of the old server. Also where the
  *    recipe or a file that it names has changed, if that is nothing that the snapshot knows of.
@@ -66,7 +67,8 @@ internal class ReloadLoop(
     private val host: ServerHost,
     private val limits: SessionLimits,
 ) {
-  private val planner = Planner(ui, options.mode, recipe, build)
+  private val planner = Planner(options.mode, recipe, build)
+  private val runs = BuildRuns(ui, build, recipe)
   private val notices = PluginNotices(ui, host::split)
   private val states =
       StateKeeper(
@@ -164,19 +166,16 @@ internal class ReloadLoop(
   /** Null when it failed, which has been said by then. */
   private fun compile(current: DevServer?, began: Long): ProjectMetadata? {
     current?.link?.sendStatus(CompanionWire.STATE_BUILDING)
-    val result = ui.spin("Building the plugin...") { build.compile() }
+    val built = runs.compile()
     val isFirst = isFirstRound
     isFirstRound = false
-    when (result) {
+    when (val result = built.result) {
       is MetadataResult.Success -> {
         ui.success("Build succeeded", since(began))
-        takeWhatWasMade(result.metadata, current)
+        takeAlong(built.made, current)
         return result.metadata
       }
-      MetadataResult.TaskFailed -> {
-        recipe.remade() // The next build that succeeds takes them along.
-        buildFailed(current, began)
-      }
+      MetadataResult.TaskFailed -> buildFailed(current, began)
       MetadataResult.PluginNotApplied -> {
         if (isFirst) {
           throw SessionFailedException(
@@ -195,25 +194,33 @@ internal class ReloadLoop(
   }
 
   /**
-   * A build can also make what `propel.toml` names, such as the jar of a sibling project. That goes
-   * to the server in the round of the build, or the watcher would start another one for it. True if
-   * there was any.
+   * A build can also have [made] what `propel.toml` names, such as the jar of a sibling project.
+   * That goes to the server in the round of the build, and is nothing to start another one for.
    */
-  private fun takeWhatWasMade(metadata: ProjectMetadata, current: DevServer?): Boolean {
-    recipe.plugin = metadata // Its own jar is not one of them.
-    val made = recipe.remade()
-    if (made.isEmpty()) return false
+  private fun takeAlong(made: Set<String>, current: DevServer?) {
+    if (made.isEmpty()) return
     if (current != null) {
       ui.status("Also new for the server: ${shownPaths(options.projectDir, made)}")
     }
     take(Changes(made, server = true, force = false))
-    return true
   }
 
-  private fun buildFailed(current: DevServer?, began: Long): PhaseEnd {
+  /** What the build made for the server stays for the next one that succeeds. */
+  private fun buildFailed(current: DevServer?, began: Long) {
     ui.error("Build failed", since(began))
     current?.link?.sendStatus(CompanionWire.STATE_ERROR, message = "Build failed")
-    return PhaseEnd.Waiting
+  }
+
+  /** The plan with the plugin's jar, for a server that takes it. Null as [compile] does it. */
+  private fun packed(current: DevServer?, began: Long): Plan? {
+    val built = runs.pack()
+    val metadata = built.result.metadataOrNull
+    if (metadata == null) {
+      buildFailed(current, began)
+      return null
+    }
+    takeAlong(built.made, current)
+    return planner.plan(metadata)
   }
 
   /** Brings [next] into the running server, or returns null when it takes another server. */
@@ -228,9 +235,7 @@ internal class ReloadLoop(
   /** Puts a server with [plan] in the place of [current], if there is one. */
   private fun update(current: DevServer?, plan: Plan, began: Long): PhaseEnd {
     val output = lane.capture(plan.metadata)
-    val packed = planner.packed(plan) ?: return buildFailed(current, began)
-    val isOutdated = packed !== plan && takeWhatWasMade(packed.metadata, current)
-    val next = if (isOutdated) planner.plan(packed.metadata) else packed
+    val next = if (plan.isNative) packed(current, began) ?: return PhaseEnd.Waiting else plan
     val delivery = Delivery(next, output, began)
     val made = base?.takeIf { next.canStartFromBaseOf(it.plan) && host.canRepeat(it.snapshot) }
     return if (current != null && made != null) swap(current, made.snapshot, delivery)

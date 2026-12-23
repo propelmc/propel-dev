@@ -1,11 +1,13 @@
 package dev.propelmc.cli.session
 
+import dev.propelmc.cli.config.PropelTomlRules
+import dev.propelmc.cli.config.RecipeSynthesizer
 import dev.propelmc.cli.propel.HostAddress
 import dev.propelmc.cli.propel.Instance
 import dev.propelmc.cli.propel.InstancePort
 import dev.propelmc.cli.testing.freePort
+import dev.propelmc.cli.testing.loopbackServer
 import java.io.IOException
-import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import org.junit.jupiter.api.AfterEach
@@ -24,20 +26,23 @@ class ServerPortsTest {
   private fun ports(game: PortRelay? = null) = ServerPorts(game).also { opened += it }
 
   /** A web server on a port of Propel's choice, or on [port]. */
-  private fun web(port: Int = 0) =
-      ServerSocket(port, 5, InetAddress.getLoopbackAddress()).also { opened += it }
+  private fun web(port: Int = 0) = loopbackServer(port).also { opened += it }
 
   private fun address(port: Int) = HostAddress("127.0.0.1", port)
 
-  /** Leads to a server whose ports are forwarded in this way, besides what every one has. */
-  private fun lead(vararg extra: Pair<Int, Int>): List<ExtraPort> {
+  /** A server whose ports are forwarded in this way, besides what every one has. */
+  private fun server(vararg extra: Pair<Int, Int>): Instance {
     val forwarded = listOf(GAME to GAME_HERE, COMPANION to COMPANION_HERE) + extra
-    val instance =
-        Instance(
-            ports = forwarded.map { (guest, host) -> InstancePort(guest, null, "127.0.0.1:$host") }
-        )
+    return Instance(
+        ports = forwarded.map { (guest, host) -> InstancePort(guest, null, "127.0.0.1:$host") }
+    )
+  }
+
+  /** Leads to such a [server]. */
+  private fun lead(vararg extra: Pair<Int, Int>, withCompanion: Boolean = true): List<ExtraPort> {
+    val instance = server(*extra)
     ports.check(instance)
-    ports.leadTo(instance, address(GAME_HERE))
+    ports.leadTo(instance, address(GAME_HERE), withCompanion)
     return ports.extra
   }
 
@@ -121,6 +126,19 @@ class ServerPortsTest {
   }
 
   @Test
+  fun `a number that the next server is reached at is free before anybody connects to it`() {
+    lead(number to web().localPort)
+    ports.check(server(OTHER to number))
+    assertRefused()
+  }
+
+  @Test
+  fun `without a companion, its port is one like any other`() {
+    val extra = lead(withCompanion = false).single()
+    assertEquals(COMPANION, extra.number)
+  }
+
+  @Test
   fun `the number that players join at stays theirs`() {
     val game = PortRelay(number)
     ports = ports(game)
@@ -132,8 +150,8 @@ class ServerPortsTest {
   }
 
   private companion object {
-    const val GAME = 25_565
-    const val COMPANION = 7_173
+    const val GAME = PropelTomlRules.GAME_PORT.toInt()
+    const val COMPANION = RecipeSynthesizer.COMPANION_PORT.toInt()
     const val OTHER = 8_123
     const val PING = 42
     const val PATIENCE_MS = 5_000

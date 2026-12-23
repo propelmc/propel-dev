@@ -7,7 +7,6 @@ import dev.propelmc.cli.config.ReloadMode
 import dev.propelmc.cli.config.RequestedMode
 import dev.propelmc.cli.config.UnsupportedRecipeException
 import dev.propelmc.cli.gradle.ProjectMetadata
-import dev.propelmc.cli.ui.TerminalUI
 
 /** One build of the plugin, and the server it needs. */
 internal class Plan(
@@ -47,7 +46,6 @@ internal class Plan(
 
 /** Works out the [Plan] for the project as it is. */
 internal class Planner(
-    private val ui: TerminalUI,
     private val requested: RequestedMode,
     private val recipe: ProjectRecipe,
     private val build: ProjectBuild,
@@ -71,14 +69,4 @@ internal class Planner(
       } catch (_: UnsupportedRecipeException) {
         null // The round that follows says so.
       }
-
-  /**
-   * [plan] with the jar that its server takes, if it takes one. Null when that could not be made,
-   * which Gradle's own output has explained by then.
-   */
-  fun packed(plan: Plan): Plan? {
-    if (!plan.isNative) return plan
-    val jar = ui.spin("Packaging the plugin...") { build.pack() }.metadataOrNull ?: return null
-    return Plan(jar, plan.selection, plan.recipe, plan.state)
-  }
 }

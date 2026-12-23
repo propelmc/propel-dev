@@ -32,6 +32,9 @@ internal class FakePropelHost : AutoCloseable {
   /** The recipe of every build, also of one that only found its snapshot. */
   val recipes = CopyOnWriteArrayList<String>()
 
+  /** The digests of the local files that came with each, as JSON, or an empty one. */
+  val inputs = CopyOnWriteArrayList<String>()
+
   /** The lock that came with each, or an empty one. */
   val locks = CopyOnWriteArrayList<String>()
 
@@ -254,6 +257,7 @@ internal class FakePropelHost : AutoCloseable {
   private fun build(request: JsonObject): Reply {
     val recipe = request.get("recipe").asString
     recipes += recipe
+    inputs += request.get("inputs")?.toString().orEmpty()
     locks += request.get("lock")?.takeUnless { it.isJsonNull }?.asString.orEmpty()
     val input = recipe + request.get("inputs")
     return ndjson { write ->

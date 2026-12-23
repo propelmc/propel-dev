@@ -52,7 +52,9 @@ logic in `buildSrc/`.
     `SnapshotTuning` is what the recipe leaves open.
   - `gradle/`: `GradleBridge` runs the user's build through the Gradle Tooling API and reads
     `build/propel/metadata.json`. Its `siblings` are the other projects of the build whose tasks ran,
-    from Gradle's progress events and one look at the build's settings per connection. `BuildJdk`
+    from Gradle's progress events and one look at the build's settings per connection, and for their
+    scripts alone those above them. After a build that got to no task, they are all projects, as the
+    script to put right may be any of theirs. `BuildJdk`
     picks the JDK that Gradle runs on: the bundled runtime is no JDK, so `JAVA_HOME`, `java` on the
     `PATH` or macOS's `java_home`.
   - `instant/`: decides whether a rebuild can be patched into the running server.
@@ -89,8 +91,8 @@ logic in `buildSrc/`.
   - `world/`: the dev world on the developer's disk, and the seed it started from. `StoreLayout`
     knows what is where in it.
   - `watch/`: `WatchRoots` is what a session watches, of the project, its siblings and the server, and
-    `FileWatcher` polls it. A sibling is only known once it was built, so what is in it by then is no
-    change.
+    `FileWatcher` polls it. A sibling is only known once it was built, so what is older than the
+    beginning of that build is no change.
   - `ui/`, `commands/`: terminal output, the Clikt commands. `DevCommand` is the root (`propel dev`),
     with `new`, `init`, `clean`, `exec` and `warm` below it. `ExecCommand` **mirrors `propel box
     exec`**: its JSON and exit codes are the same. `failureOf` is how an error of Propel's reaches the
@@ -123,8 +125,9 @@ logic in `buildSrc/`.
 
 A change to a library on the runtime classpath, a sibling project's output included, is never patched.
 A build can also make a file that `propel.toml` names, such as the jar of a sibling plugin. The round of
-that build takes it to the server (`ProjectRecipe.remade`), and what the watcher says of it later is no
-news.
+that build takes it to the server (`ProjectRecipe.built`), and what the watcher says of it later is no
+news. If such a file outside `build/` changed while Gradle ran, nobody can tell whether the build saw it, so
+Gradle runs once more. Never a third time, as it may be a task that writes there each time.
 A snapshot that Propel no longer takes (expired, removed, from before an update) is made again in
 the same round.
 

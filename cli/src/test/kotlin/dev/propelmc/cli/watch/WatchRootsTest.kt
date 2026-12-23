@@ -18,7 +18,9 @@ class WatchRootsTest {
   private val server = ServerSpec("paper", ServerSource.Managed("26.3"), eula = true)
 
   private fun roots(recipe: PropelToml?) =
-      WatchRoots.of(project, recipe).map { it.file.relativeTo(project).invariantSeparatorsPath }
+      WatchRoots.of(project, recipe, emptyList()).map {
+        it.file.relativeTo(project).invariantSeparatorsPath
+      }
 
   @Test
   fun `the sources, the build and the recipe are always watched`() {
@@ -41,6 +43,14 @@ class WatchRootsTest {
       assertTrue(WatchRoot(File(nested.dir, path), 9) in roots, path)
     }
     assertTrue(roots.none { it.file == File(api.dir, "propel.toml") })
+  }
+
+  @Test
+  fun `of a project that builds nothing, only the scripts are`() {
+    val root = SiblingProject(File("/all"), builtSince = 7, onlyScripts = true)
+    val files = WatchRoots.of(project, null, listOf(root)).map { it.file }
+    assertTrue(File(root.dir, "build.gradle.kts") in files)
+    assertTrue(File(root.dir, "src") !in files)
   }
 
   @Test

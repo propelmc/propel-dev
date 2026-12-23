@@ -2,19 +2,30 @@ package dev.propelmc.cli.watch
 
 import dev.propelmc.cli.util.Platform
 import java.io.File
+import java.io.IOException
+import java.nio.file.FileVisitOption
+import java.nio.file.FileVisitResult
+import java.nio.file.Files
+import java.nio.file.InvalidPathException
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
+import java.util.EnumSet
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
  * A [file] to watch, or a directory with everything below it. One that joins a watch is a change
- * with all that is in it, but for what was last modified before [knownUntil].
+ * with all that is in it, but for what was last modified before [knownUntil]. What was deleted
+ * since then shows in the directory that it was in, so that is reported.
  */
 data class WatchRoot(val file: File, val knownUntil: Long = 0)
 
 /**
  * Polls [roots] and calls [onChange] with the changed paths once nothing has changed for
  * [debounceMs]. Polling, because file events differ across platforms and editors, and a plugin
- * project is small.
+ * project is small. In a build of many projects it looks less often, so that it never takes more
+ * than a tenth of one CPU.
  *
  * [roots] is asked on every poll, so a session can follow a `propel.toml` that names other files,
  * and a build that turns out to be of more than one project.
@@ -27,6 +38,7 @@ open class FileWatcher(
   companion object {
     const val DEFAULT_DEBOUNCE_MS = 300L
     private const val POLL_INTERVAL_MS = 100L
+    private const val PAUSE_PER_LOOK = 9
     private const val STOP_JOIN_TIMEOUT_MS = 2_000L
 
     private val IGNORED_DIRS = setOf("build", ".gradle", ".git", ".propel", "node_modules")
@@ -62,9 +74,13 @@ open class FileWatcher(
   private fun poll(baseline: Snapshot) {
     var last = baseline
     var quietSince = 0L
+    var pause = POLL_INTERVAL_MS
     val changed = linkedSetOf<String>()
-    while (!stopped.await(POLL_INTERVAL_MS, TimeUnit.MILLISECONDS)) {
+    while (!stopped.await(pause, TimeUnit.MILLISECONDS)) {
+      val began = System.nanoTime()
       val current = snapshot()
+      val took = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began)
+      pause = maxOf(POLL_INTERVAL_MS, took * PAUSE_PER_LOOK)
       val fresh = diff(last, current)
       last = current
       if (fresh.isNotEmpty()) {
@@ -84,30 +100,69 @@ open class FileWatcher(
   private fun diff(before: Snapshot, after: Snapshot): Set<String> {
     val paths = before.files.keys + after.files.keys
     val changed = paths.filterTo(linkedSetOf()) { before.files[it] != after.files[it] }
-    val joined = after.byRoot - before.byRoot.keys
-    return changed - joined.flatMap { (root, files) -> files.knownTo(root) - before.files.keys }
+    val watched = before.byRoot.keys.mapTo(mutableSetOf()) { it.file }
+    for ((root, found) in after.byRoot) {
+      if (root.file in watched) continue
+      changed -= found.files.filterValues { it.modified < root.knownUntil }.keys - before.files.keys
+      changed += found.touched
+    }
+    return changed
   }
-
-  private fun Map<String, Stamp>.knownTo(root: WatchRoot) =
-      filterValues { it.modified < root.knownUntil }.keys
 
   /** Time and size: a save within the clock's resolution usually changes the size. */
   private data class Stamp(val modified: Long, val size: Long)
 
-  private class Snapshot(val byRoot: Map<WatchRoot, Map<String, Stamp>>) {
+  /** What is in a root: its [files], and the directories that are newer than it is known for. */
+  private class Found(val files: Map<String, Stamp>, val touched: List<String>)
+
+  private class Snapshot(val byRoot: Map<WatchRoot, Found>) {
     val files: Map<String, Stamp> =
-        HashMap<String, Stamp>().apply { byRoot.values.forEach(::putAll) }
+        HashMap<String, Stamp>().apply { byRoot.values.forEach { putAll(it.files) } }
   }
 
-  private fun snapshot() = Snapshot(roots().associateWith(::filesOf))
+  private fun snapshot() = Snapshot(roots().associateWith { Look(it).found() })
 
-  private fun filesOf(root: WatchRoot): Map<String, Stamp> =
+  /** One look at everything in [root], which the walk tells the times and sizes of as it goes. */
+  private class Look(private val root: WatchRoot) : SimpleFileVisitor<Path>() {
+    private val start by lazy { root.file.absoluteFile.toPath() }
+    private val files = HashMap<String, Stamp>()
+    private val touched = mutableListOf<String>()
+
+    fun found(): Found {
+      try {
+        val links = EnumSet.of(FileVisitOption.FOLLOW_LINKS)
+        Files.walkFileTree(start, links, Int.MAX_VALUE, this)
+      } catch (_: InvalidPathException) {
+        // No file of this system can be called that, so there is none.
+      }
+      return Found(files, touched)
+    }
+
+    override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
+      if (dir.fileName?.toString() in IGNORED_DIRS && dir != start) {
+        return FileVisitResult.SKIP_SUBTREE
+      }
+      if (root.knownUntil in 1..attrs.lastModifiedTime().toMillis()) {
+        touched += normalizePath(dir.toString())
+      }
+      return FileVisitResult.CONTINUE
+    }
+
+    override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
       // A file named as a root is watched whatever it is called.
-      root.file
-          .walkTopDown()
-          .onEnter { it == root.file || it.name !in IGNORED_DIRS }
-          .filter { it.isFile && (it == root.file || !isIgnored(it.name)) }
-          .associate { normalizePath(it.absolutePath) to Stamp(it.lastModified(), it.length()) }
+      if (attrs.isRegularFile && (!isIgnored(file) || file == start)) {
+        val stamp = Stamp(attrs.lastModifiedTime().toMillis(), attrs.size())
+        files[normalizePath(file.toString())] = stamp
+      }
+      return FileVisitResult.CONTINUE
+    }
 
-  private fun isIgnored(name: String): Boolean = IGNORED_SUFFIXES.any(name::endsWith)
+    private fun isIgnored(file: Path) =
+        file.fileName.toString().let { name -> IGNORED_SUFFIXES.any(name::endsWith) }
+
+    /** It is not there, or not any more, or nobody may read it: nothing to watch. */
+    override fun visitFileFailed(file: Path, exc: IOException) = FileVisitResult.CONTINUE
+
+    override fun postVisitDirectory(dir: Path, exc: IOException?) = FileVisitResult.CONTINUE
+  }
 }

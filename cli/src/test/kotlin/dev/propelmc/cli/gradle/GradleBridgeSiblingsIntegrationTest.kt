@@ -54,6 +54,9 @@ class GradleBridgeSiblingsIntegrationTest {
 
   private fun GradleBridge.dirs() = siblings.map { it.dir }
 
+  /** Those of which nothing but the scripts matters. */
+  private fun GradleBridge.scriptsOnly() = siblings.filter { it.onlyScripts }.map { it.dir }
+
   @Test
   fun `those whose tasks ran, whether the plugin has them on its classpath or only copies them`() {
     writePlugin()
@@ -102,6 +105,53 @@ class GradleBridgeSiblingsIntegrationTest {
     bridge(File(link, "plugin")).use { bridge ->
       bridge.metadataFast()
       assertEquals(listOf(link, File(link, "api"), File(link, "boats")), bridge.dirs())
+      assertEquals(listOf(link), bridge.scriptsOnly(), "nothing of the root's own was built")
+    }
+  }
+
+  @Test
+  fun `a directory of projects may have a script for them`() {
+    writePlugin()
+    write("settings.gradle.kts", """include("api", "boats", "libs:late")""")
+    write("libs/late/build.gradle.kts", "plugins { java }")
+    write("libs/build.gradle.kts", "")
+    write(
+        "api/build.gradle.kts",
+        "plugins { java }\ndependencies { implementation(project(\":libs:late\")) }",
+    )
+    bridge(root).use { bridge ->
+      bridge.metadataFast()
+      val found = listOf("api", "boats", "libs", "libs/late").map { File(root, it) }
+      assertEquals(found, bridge.dirs())
+      assertEquals(listOf(File(root, "libs")), bridge.scriptsOnly())
+    }
+  }
+
+  @Test
+  fun `where a script is wrong, those of all projects matter until one build gets to its tasks`() {
+    writePlugin("plugin")
+    write("api/build.gradle.kts", "plugins { java")
+    bridge(File(root, "plugin")).use { bridge ->
+      assertEquals(MetadataResult.TaskFailed, bridge.metadataFast())
+      val others = listOf(".", "api", "boats", "unused").map { File(root, it).normalize() }
+      assertEquals(others, bridge.dirs())
+      assertEquals(others, bridge.scriptsOnly())
+
+      write("api/build.gradle.kts", "plugins { java }")
+      bridge.close()
+      bridge.metadataFast()
+      assertEquals(listOf(root, File(root, "api"), File(root, "boats")), bridge.dirs())
+      assertEquals(listOf(root), bridge.scriptsOnly())
+    }
+  }
+
+  @Test
+  fun `where the settings are wrong, they are found`() {
+    writePlugin("plugin")
+    write("settings.gradle.kts", "include(")
+    bridge(File(root, "plugin")).use { bridge ->
+      assertEquals(MetadataResult.TaskFailed, bridge.metadataFast())
+      assertEquals(listOf(root), bridge.scriptsOnly())
     }
   }
 

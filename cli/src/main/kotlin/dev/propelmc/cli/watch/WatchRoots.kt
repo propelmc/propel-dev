@@ -27,11 +27,12 @@ internal object WatchRoots {
   fun of(
       projectDir: File,
       recipe: PropelToml?,
-      siblings: List<SiblingProject> = emptyList(),
+      siblings: List<SiblingProject>,
   ): List<WatchRoot> {
     val own = (ofBuild(projectDir) + ofServer(projectDir, recipe)).distinct().map(::WatchRoot)
     val others = siblings.flatMap { project ->
-      ofBuild(project.dir).map { WatchRoot(it, project.builtSince) }
+      val files = if (project.onlyScripts) buildFilesOf(project.dir) else ofBuild(project.dir)
+      files.map { WatchRoot(it, project.builtSince) }
     }
     return (own + others).distinctBy { it.file }
   }
@@ -59,13 +60,18 @@ internal object WatchRoots {
             .filterIsInstance<PluginSource.Path>()
             .flatMap { jars.inDirectory(it.path) ?: listOf(it.path) }
     val paths =
-        listOf(PropelToml.FILE_NAME, ProjectServers.LOCK_FILE) +
-            recipe?.files.orEmpty().map { it.src } +
+        recipe?.files.orEmpty().map { it.src } +
             plugins +
             listOfNotNull(
                 (recipe?.server?.source as? ServerSource.Jar)?.path,
                 recipe?.server?.forwardingSecretFile,
             )
-    return paths.map { File(projectDir, it).normalize() }.distinct()
+    return (recipeFilesOf(projectDir) + paths.map { File(projectDir, it).normalize() }).distinct()
   }
+
+  /** `propel.toml` and its lock, whether they exist or not. */
+  fun recipeFilesOf(projectDir: File): List<File> =
+      listOf(PropelToml.FILE_NAME, ProjectServers.LOCK_FILE).map {
+        File(projectDir, it).normalize()
+      }
 }

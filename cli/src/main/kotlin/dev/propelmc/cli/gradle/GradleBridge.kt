@@ -100,9 +100,10 @@ sealed class MetadataResult {
 /**
  * Another project of the same Gradle build that has a part in building the plugin, or something
  * else that the server takes. [builtSince] is when the first build began that it was seen in: what
- * is older than that is in what came of it.
+ * is older than that is in what came of it. With [onlyScripts], it is a project whose scripts can
+ * change what others build, but nothing is made of its sources.
  */
-data class SiblingProject(val dir: File, val builtSince: Long)
+data class SiblingProject(val dir: File, val builtSince: Long, val onlyScripts: Boolean = false)
 
 internal data class CompileError(val file: String, val line: Int, val message: String)
 
@@ -125,6 +126,7 @@ internal constructor(
 
     /** The path of the build's root project. */
     private const val ROOT = ":"
+    private val SETTINGS = listOf("settings.gradle.kts", "settings.gradle")
 
     /** `/distributions/gradle-9.4.1-bin.zip`, of a mirror too. */
     private val DISTRIBUTION = Regex("""/gradle-([^/]+)-(?:bin|all)\.zip$""")
@@ -187,8 +189,15 @@ internal constructor(
   private var directories: Map<String, File>? = null
 
   /**
-   * The other projects that had a part in the builds so far. Whoever leaves the build stays, as
-   * that is no reason to tell of its files. Any thread may read it.
+   * The projects that had a part in the builds so far, and those above them, by their directories.
+   */
+  private val involved = mutableMapOf<File, SiblingProject>()
+
+  /**
+   * The other projects whose files make a difference: those that had a part in the builds so far,
+   * and for their scripts those above them. Whoever leaves the build stays, as that is no reason to
+   * tell of its files. After a build that got to no task, all the others are there for their
+   * scripts as well, since one of those has to be put right. Any thread may read it.
    */
   @Volatile
   open var siblings: List<SiblingProject> = emptyList()
@@ -256,23 +265,56 @@ internal constructor(
 
   /**
    * Remembers whose [tasks] were part of a build that [began] then. Gradle tells of those that had
-   * nothing to do as well. The root project always has a part: its scripts are about all others.
+   * nothing to do as well.
    */
   private fun learnSiblings(tasks: Set<String>, began: Long) {
-    // One that came to no task has nothing to tell, and may fail over its settings once more.
-    if (tasks.isEmpty()) return
-    val projects = tasks.mapTo(mutableSetOf(ROOT)) { it.substringBeforeLast(':').ifEmpty { ROOT } }
+    if (tasks.isEmpty()) {
+      val others = scriptDirectories().map { SiblingProject(it, began, onlyScripts = true) }
+      siblings = merged(others + involved.values)
+      return
+    }
+    val parts = tasks.mapTo(mutableSetOf()) { it.substringBeforeLast(':').ifEmpty { ROOT } }
+    // Their scripts can be about everything below them, as those of the root usually are.
+    val above = parts.flatMapTo(mutableSetOf(), ::projectsAbove) - parts
     // The root alone is this one, as it is this one that was built.
-    if (projects.size < 2) return
-    val dirs = directories ?: readDirectories()?.also { directories = it } ?: return
-    val known = siblings.mapTo(mutableSetOf(projectDir.normalize())) { it.dir }
-    // An included build's projects are not found, as their paths are none of this build's.
-    siblings +=
-        projects
-            .mapNotNull(dirs::get)
-            .filter { it !in known }
-            .sorted()
-            .map { SiblingProject(it, began) }
+    if (parts.size + above.size > 1) {
+      val dirs = directories ?: readDirectories()?.also { directories = it } ?: return
+      // An included build's projects are not found, as their paths are none of this build's.
+      val seen =
+          above.mapNotNull(dirs::get).map { SiblingProject(it, began, onlyScripts = true) } +
+              parts.mapNotNull(dirs::get).map { SiblingProject(it, began) }
+      merged(seen + involved.values).associateByTo(involved) { it.dir }
+    }
+    siblings = involved.values.sortedBy { it.dir }
+  }
+
+  /** [projects] but this one, each once: as the one that was seen first, but for its sources. */
+  private fun merged(projects: List<SiblingProject>): List<SiblingProject> =
+      projects
+          .filter { it.dir != projectDir.normalize() }
+          .groupBy { it.dir }
+          .map { (_, same) ->
+            val withSources = same.filterNot { it.onlyScripts }
+            withSources.ifEmpty { same }.minBy { it.builtSince }
+          }
+          .sortedBy { it.dir }
+
+  /** `:libs` and the root for `:libs:api`. */
+  private fun projectsAbove(path: String): List<String> =
+      generateSequence(path) { it.substringBeforeLast(':', "").ifEmpty { null } }.drop(1).toList() +
+          ROOT
+
+  /**
+   * Where the scripts are that a build runs before its tasks: in every project, or if not even the
+   * settings can be read, in the directories up to the one that has them.
+   */
+  private fun scriptDirectories(): Collection<File> {
+    readDirectories()?.let {
+      return it.values
+    }
+    val here = generateSequence(projectDir.absoluteFile.normalize()) { it.parentFile }.toList()
+    val root = here.indexOfFirst { dir -> SETTINGS.any { File(dir, it).isFile } }
+    return here.take(root + 1)
   }
 
   /**

@@ -364,7 +364,7 @@ internal class ServerHost(
     try {
       val companion = if (withCompanion) connectTo(instance, log) else null
       attached = true
-      ports.leadTo(instance, game)
+      ports.leadTo(instance, game, withCompanion)
       return DevServer(instance.id, game, log, companion)
     } finally {
       if (!attached) log.close()
