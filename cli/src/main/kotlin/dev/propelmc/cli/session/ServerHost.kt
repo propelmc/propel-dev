@@ -9,7 +9,6 @@ import dev.propelmc.cli.ipc.CompanionClient.ConnectOutcome
 import dev.propelmc.cli.ipc.CompanionEndpoint
 import dev.propelmc.cli.propel.Blob
 import dev.propelmc.cli.propel.BuildProgress
-import dev.propelmc.cli.propel.HostAddress
 import dev.propelmc.cli.propel.Instance
 import dev.propelmc.cli.propel.PropelApiException
 import dev.propelmc.cli.propel.PropelClient
@@ -68,7 +67,8 @@ internal class ServerHost(
     private val ui: TerminalUI,
     private val limits: SessionLimits,
     private val snapshots: BaseSnapshots,
-    private val relay: PortRelay?,
+    /** Where its servers are reached. Closed with this. */
+    val ports: ServerPorts,
     private val connect: () -> PropelClient,
 ) : AutoCloseable {
   private val names = nameOf(projectDir).let { listOf(it, "$it-next") }
@@ -114,9 +114,6 @@ internal class ServerHost(
    * wants it.
    */
   private val loaded = mutableSetOf<String>()
-
-  /** Where players join [server]. */
-  fun addressOf(server: DevServer) = relay?.address ?: server.game
 
   // ── The early server ────────────────────────────────────────────────
 
@@ -296,7 +293,7 @@ internal class ServerHost(
 
   private fun restore(base: BaseSnapshot, plan: Plan): DevServer = reconnecting {
     warmer.cancel()
-    relay?.target = null
+    ports.leadNowhere()
     // Their room goes to this one, and so does that of their snapshot.
     names.forEach(it::killInstance)
     val id = base.snapshot.id
@@ -358,7 +355,7 @@ internal class ServerHost(
       withCompanion: Boolean,
       logFrom: Long? = null,
   ): DevServer {
-    relay?.let { requireOther(it.address.port, instance) }
+    ports.check(instance)
     val game =
         instance.forwarded(PropelTomlRules.GAME_PORT)
             ?: throw ServerStartException("Propel does not forward the game port")
@@ -367,7 +364,7 @@ internal class ServerHost(
     try {
       val companion = if (withCompanion) connectTo(instance, log) else null
       attached = true
-      relay?.target = game
+      ports.leadTo(instance, game)
       return DevServer(instance.id, game, log, companion)
     } finally {
       if (!attached) log.close()
@@ -464,7 +461,7 @@ internal class ServerHost(
   }
 
   private fun end(server: DevServer?, others: List<String>): Boolean {
-    relay?.target = null
+    ports.leadNowhere()
     server?.close()
     early?.cancel() // Or it would still come after this.
     early = null
@@ -506,7 +503,7 @@ internal class ServerHost(
 
   /** Comes after [killAll]. */
   override fun close() {
-    relay?.close()
+    ports.close()
     dispose(except = worthKeeping)
     client.close()
   }
@@ -520,16 +517,4 @@ internal class ServerHost(
     fun nameOf(projectDir: File): String =
         "dev-${Blob.of(projectDir.canonicalPath.toByteArray()).sha256.take(HASH_CHARS)}"
   }
-}
-
-/**
- * Where Propel runs in a virtual machine, its ports are only passed on to this one, and nothing
- * stopped a relay from taking one of them as its [port]. It would then connect to itself.
- */
-private fun requireOther(port: Int, instance: Instance) {
-  if (instance.ports.none { it.host?.let(HostAddress::parse)?.port == port }) return
-  throw SessionFailedException(
-      "Port $port is one that Propel uses itself",
-      listOf("Choose another one with --port"),
-  )
 }

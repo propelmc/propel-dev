@@ -80,6 +80,53 @@ class PortRelayTest {
   }
 
   @Test
+  fun `whoever has nothing more to say still gets the answer, and the other way round`() {
+    server().use { server ->
+      relay.target = server.address()
+      join().use { client ->
+        server.accept().use { connection ->
+          connection.soTimeout = 5_000
+          client.getOutputStream().write(1)
+          client.shutdownOutput()
+          assertEquals(listOf(1, -1), List(2) { connection.readByte() })
+          connection.getOutputStream().write(2)
+          connection.shutdownOutput()
+          assertEquals(listOf(2, -1), List(2) { client.readByte() })
+        }
+      }
+      join().use { client ->
+        server.accept().use { connection ->
+          connection.soTimeout = 5_000
+          connection.shutdownOutput()
+          assertEquals(-1, client.readByte())
+          client.getOutputStream().write(3)
+          assertEquals(3, connection.readByte())
+        }
+      }
+    }
+  }
+
+  @Test
+  fun `a server that breaks off ends its client, which may still be talking`() {
+    server().use { server ->
+      relay.target = server.address()
+      join().use { client ->
+        server.accept().run {
+          setSoLinger(true, 0) // Ends with a reset, as a process that was killed may.
+          close()
+        }
+        assertEquals(-1, client.readByte())
+        assertThrows(IOException::class.java) {
+          repeat(100) {
+            client.getOutputStream().write(1)
+            Thread.sleep(10)
+          }
+        }
+      }
+    }
+  }
+
+  @Test
   fun `without a server, or with one that is gone, nobody gets in`() {
     join().use { assertEquals(-1, it.readByte()) }
 

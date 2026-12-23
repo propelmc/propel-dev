@@ -69,9 +69,10 @@ logic in `buildSrc/`.
     by a name that only this project uses), `StateKeeper` fetches the state from the old server and
     makes it ready for the next, `Deployer` brings state and plugin into that one. `PluginNotices`
     says once per session whose data is lost, and who cannot run.
-    `PortRelay` is `--port`, for which Propel has no field. `SessionRecord` (`.propel/session.json`)
-    tells `propel dev exec`, another process, which server has the plugin and whether a round is under
-    way; `RunningServer` is that side of it.
+    `ServerPorts` is where the server is on this machine: Propel picks the numbers that it forwards to,
+    so `--port` and each of the recipe's `network.ports` have a `PortRelay` that outlives the servers.
+    `SessionRecord` (`.propel/session.json`) tells `propel dev exec`, another process, which server
+    has the plugin and whether a round is under way; `RunningServer` is that side of it.
   - `server/`: `BaseSnapshots` comes to the snapshot every server of a session starts from:
     `LayeredSnapshotPreparer` makes it in layers, `BaseSnapshotPreparer` as a whole.
     `LayerZero` is the one place that asks for layer 0, looks for it and remembers it, and

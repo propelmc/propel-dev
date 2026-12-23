@@ -466,19 +466,22 @@ internal class ReloadLoop(
   private fun announce(fresh: DevServer, plan: Plan) {
     val banner = lane.bannerState(fresh.link)
     val mode = plan.selection.mode.name.lowercase()
+    val extra = host.ports.extra
     val lines =
-        listOf(
-            "Server:" to host.addressOf(fresh).toString(),
-            "Plugin:" to "${plan.metadata.pluginName} ${plan.metadata.version}",
-            "Mode:" to
-                mode +
-                    (if (banner == InstantBanner.Armed) " + instant" else "") +
-                    plan.selection.reason?.let { " ($it)" }.orEmpty(),
-        )
+        listOf("Server:" to host.ports.addressOf(fresh).toString()) +
+            extra.map { "Port ${it.number}:" to it.address.toString() } +
+            listOf(
+                "Plugin:" to "${plan.metadata.pluginName} ${plan.metadata.version}",
+                "Mode:" to
+                    mode +
+                        (if (banner == InstantBanner.Armed) " + instant" else "") +
+                        plan.selection.reason?.let { " ($it)" }.orEmpty(),
+            )
     if (lines == announced) return
     announced = lines
     ui.nextSection()
     for ((label, value) in lines) ui.info(label, value)
+    extra.mapNotNull { it.problem }.forEach(ui::warning)
     if (plan.hasCompanion && banner is InstantBanner.Unavailable) {
       ui.warning("Instant is not available: ${banner.reason}. Every change takes a full reload")
     }

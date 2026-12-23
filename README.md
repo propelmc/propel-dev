@@ -98,6 +98,28 @@ With `propel box`, and wherever else Propel makes a server from your `propel.tom
 file. Propel and Propel Box know `if_missing` from the first release after 0.2.0 on. `propel dev` also works
 with an older Propel.
 
+### Ports of your plugin
+
+A plugin that listens on a port of its own, such as one with a web map, gets it from `propel.toml`:
+
+```toml
+[network]
+ports = [8110]
+```
+
+The port is then at the same number on your machine, for as long as the session runs and whichever server
+is behind it. So the links that the plugin makes itself work too. The session shows it below the address
+to join at:
+
+```text
+➜  Server:  127.0.0.1:25600
+➜  Port 8110:  127.0.0.1:8110
+```
+
+If something else on your machine has that number, or `--port` does, the session goes on. It says so and
+shows the address at which Propel has the port instead, and tries the number again with each fresh server.
+Only your own machine can reach these numbers. 7173 is taken by Propel Dev itself.
+
 ### The dev world elsewhere
 
 `.propel/dev-world/<name>` is a complete Minecraft world, with the nether, the end and the players in it.
