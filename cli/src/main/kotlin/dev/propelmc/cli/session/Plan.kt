@@ -54,8 +54,11 @@ internal class Planner(
 ) {
   /** Plans for what was just [compiled]. Costs nothing, so every round can ask. */
   fun plan(compiled: ProjectMetadata): Plan {
-    recipe.plugin = compiled
-    return planFor(compiled)
+    val wanted = recipe.effective(compiled)
+    val selection = ModeSelection.of(requested, wanted.server, compiled)
+    val world = RecipeSynthesizer.devWorld(wanted)
+    val state = DevState(build.projectDir.toPath(), selection.mode, world, compiled.pluginName)
+    return Plan(compiled, selection, wanted, state)
   }
 
   /**
@@ -64,18 +67,10 @@ internal class Planner(
    */
   fun foresee(): Plan? =
       try {
-        build.last()?.let(::planFor)?.takeUnless { it.isNative }
+        build.last()?.let(::plan)?.takeUnless { it.isNative }
       } catch (_: UnsupportedRecipeException) {
         null // The round that follows says so.
       }
-
-  private fun planFor(compiled: ProjectMetadata): Plan {
-    val wanted = recipe.effective(compiled)
-    val selection = ModeSelection.of(requested, wanted.server, compiled)
-    val world = RecipeSynthesizer.devWorld(wanted)
-    val state = DevState(build.projectDir.toPath(), selection.mode, world, compiled.pluginName)
-    return Plan(compiled, selection, wanted, state)
-  }
 
   /**
    * [plan] with the jar that its server takes, if it takes one. Null when that could not be made,

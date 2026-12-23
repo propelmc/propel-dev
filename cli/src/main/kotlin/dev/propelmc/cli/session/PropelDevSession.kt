@@ -15,7 +15,6 @@ import dev.propelmc.cli.ui.TerminalUI
 import dev.propelmc.cli.util.rethrowInterrupt
 import dev.propelmc.cli.watch.FileWatcher
 import dev.propelmc.cli.watch.WatchRoots
-import java.io.File
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
@@ -178,12 +177,12 @@ internal class PropelDevSession(
     val paths = batch.filterIsInstance<Event.Saved>().flatMap { it.paths }.toSet()
     val keys = batch.filterIsInstance<Event.Pressed>().map { it.key }.toSet()
     val sorted = recipe.sort(paths)
-    val isChange = sorted.changesServer || sorted.ofPlugin.isNotEmpty()
-    if (keys.isEmpty() && !isChange) return
+    val news = sorted.news
+    if (keys.isEmpty() && news.isEmpty()) return
 
-    val changes = Changes(paths, sorted.changesServer, force = Key.SWAP in keys)
+    val changes = Changes(news, sorted.changesServer, force = Key.SWAP in keys)
     round(loop) {
-      if (isChange) change("Change detected: ${shown(paths)}")
+      if (news.isNotEmpty()) change("Change detected: ${shownPaths(options.projectDir, news)}")
       when {
         Key.RESET_WORLD in keys -> {
           change("Starting the world over")
@@ -199,12 +198,6 @@ internal class PropelDevSession(
         }
       }
     }
-  }
-
-  private fun shown(paths: Set<String>): String {
-    val project = FileWatcher.pathOf(options.projectDir)
-    val first = File(paths.first()).relativeToOrSelf(File(project)).invariantSeparatorsPath
-    return if (paths.size == 1) first else "$first (+${paths.size - 1} more)"
   }
 
   // ── What a session needs ────────────────────────────────────────────

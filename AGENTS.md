@@ -122,6 +122,9 @@ logic in `buildSrc/`.
    not handed over.
 
 A change to a library on the runtime classpath, a sibling project's output included, is never patched.
+A build can also make a file that `propel.toml` names, such as the jar of a sibling plugin. The round of
+that build takes it to the server (`ProjectRecipe.remade`), and what the watcher says of it later is no
+news.
 A snapshot that Propel no longer takes (expired, removed, from before an update) is made again in
 the same round.
 

@@ -9,6 +9,7 @@ import dev.propelmc.cli.config.PropelTomlException
 import dev.propelmc.cli.config.PropelTomlReader
 import dev.propelmc.cli.config.isOwnPlugin
 import dev.propelmc.cli.gradle.ProjectMetadata
+import dev.propelmc.cli.server.ProjectServers
 import dev.propelmc.cli.watch.FileWatcher
 import dev.propelmc.cli.watch.WatchRoots
 import java.io.File
@@ -56,10 +57,18 @@ internal class ProjectRecipe(private val projectDir: File, initial: PropelToml?)
       if (isNews) noteOwnJars(known)
     }
 
+  private val recipeItself =
+      listOf(PropelToml.FILE_NAME, ProjectServers.LOCK_FILE)
+          .map { FileWatcher.pathOf(File(projectDir, it)) }
+          .toSet()
+
   private data class ServerFile(val file: File, val modified: Long, val size: Long)
 
   /** What the last [reload] found, by the path that the watcher reports each file by. */
   private var known = serverFiles()
+
+  /** What a build has changed since then, as [remade] found it. Null for a file that is gone. */
+  private val made = mutableMapOf<String, ServerFile?>()
   private val ownJars = mutableSetOf<String>()
 
   /**
@@ -82,16 +91,36 @@ internal class ProjectRecipe(private val projectDir: File, initial: PropelToml?)
     }
     declared = recipe
     known = serverFiles()
+    made.clear()
     noteOwnJars(known)
+  }
+
+  /**
+   * The server's files, by their paths, that are other ones than at the last [reload]. For whoever
+   * has just run a build, which may have made them, such as the jar of a sibling project. They are
+   * no news to [sort] from now on: whoever asks takes them along, or asks again after the next
+   * build. Not `propel.toml` and its lock, which no build makes.
+   */
+  fun remade(): Set<String> {
+    val now = serverFiles()
+    noteOwnJars(now)
+    val changed = (now.keys + known.keys - ownJars - recipeItself).filter { now[it] != known[it] }
+    changed.associateWithTo(made, now::get)
+    return changed.toSet()
   }
 
   /** What a batch of changes is about. */
   class Sorted(
-      /** Whether a file that the server is made from is another one than at the last [reload]. */
-      val changesServer: Boolean,
+      /** The files that the server is made from and that are other ones than it knows. */
+      val ofServer: List<String>,
       /** The files that are none of the server's: the plugin's sources and its build. */
       val ofPlugin: List<String>,
-  )
+  ) {
+    val changesServer = ofServer.isNotEmpty()
+
+    /** All that a round is for. */
+    val news: Set<String> = (ofPlugin + ofServer).toSet()
+  }
 
   /**
    * Sorts the changed [paths]. The project's own jar counts for nothing, as the session makes it.
@@ -101,7 +130,10 @@ internal class ProjectRecipe(private val projectDir: File, initial: PropelToml?)
     val now = serverFiles()
     val (ofServer, ofPlugin) = paths.partition { it in now || it in known || it in ownJars }
     noteOwnJars(now.filterKeys { it in ofServer })
-    return Sorted(ofServer.any { it !in ownJars && now[it] != known[it] }, ofPlugin)
+    val news = ofServer.filter {
+      it !in ownJars && now[it] != known[it] && !(it in made && now[it] == made[it])
+    }
+    return Sorted(news, ofPlugin)
   }
 
   private fun noteOwnJars(files: Map<String, ServerFile>) {

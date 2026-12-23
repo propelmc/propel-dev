@@ -163,6 +163,35 @@ class ProjectRecipeTest {
     assertFalse(recipe.changes(pathOf("plugins/economy.jar")))
   }
 
+  // ── What a build makes of it ────────────────────────────────────────
+
+  @Test
+  fun `what a build has made is told once more until it is taken, and is no news after that`() {
+    val jar = "build/plugins/boats.jar"
+    write("propel.toml", "plugins = [\"$jar\", \"build/libs/shop-1.0.jar\"]\n$RECIPE")
+    val recipe = recipe()
+    recipe.plugin = metadata
+    assertEquals(emptySet<String>(), recipe.remade())
+
+    write("build/libs/shop-1.0.jar", "the project's own")
+    writePlugin(jar, "Boats")
+    write("propel.toml", File(project, "propel.toml").readText() + "# saved meanwhile")
+    assertEquals(setOf(pathOf(jar)), recipe.remade())
+    assertFalse(recipe.changes(pathOf(jar)))
+    assertTrue(recipe.changes(pathOf("propel.toml")))
+    assertEquals(setOf(pathOf(jar)), recipe.remade(), "nobody has taken it yet")
+
+    write(jar, "somebody else's")
+    assertTrue(recipe.changes(pathOf(jar)), "it is another one by now")
+    recipe.reload()
+    assertFalse(recipe.changes(pathOf(jar)))
+    assertEquals(emptySet<String>(), recipe.remade())
+
+    File(project, jar).delete()
+    assertEquals(setOf(pathOf(jar)), recipe.remade())
+    assertFalse(recipe.changes(pathOf(jar)))
+  }
+
   private companion object {
     const val RECIPE = "[server]\ntype = \"paper@26.3\"\neula = true\n"
     const val FILES = "[[files]]\nsrc = \"server/config.yml\"\ndest = \"plugins/Shop/config.yml\"\n"

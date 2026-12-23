@@ -20,6 +20,7 @@ import dev.propelmc.cli.ui.TerminalUI.PhaseEnd
 import dev.propelmc.cli.util.formatDurationMs
 import dev.propelmc.cli.util.rethrowInterrupt
 import dev.propelmc.cli.watch.FileWatcher
+import java.io.File
 import java.io.IOException
 
 /** What has happened since the last round of the loop. */
@@ -34,6 +35,13 @@ internal class Changes(
   companion object {
     val NONE = Changes(emptySet(), server = false, force = false)
   }
+}
+
+/** The first of [paths] as it is in [projectDir], and how many more there are. */
+internal fun shownPaths(projectDir: File, paths: Set<String>): String {
+  val project = File(FileWatcher.pathOf(projectDir))
+  val first = File(paths.first()).relativeToOrSelf(project).invariantSeparatorsPath
+  return if (paths.size == 1) first else "$first (+${paths.size - 1} more)"
 }
 
 /**
@@ -162,9 +170,13 @@ internal class ReloadLoop(
     when (result) {
       is MetadataResult.Success -> {
         ui.success("Build succeeded", since(began))
+        takeWhatWasMade(result.metadata, current)
         return result.metadata
       }
-      MetadataResult.TaskFailed -> buildFailed(current, began)
+      MetadataResult.TaskFailed -> {
+        recipe.remade() // The next build that succeeds takes them along.
+        buildFailed(current, began)
+      }
       MetadataResult.PluginNotApplied -> {
         if (isFirst) {
           throw SessionFailedException(
@@ -180,6 +192,22 @@ internal class ReloadLoop(
       }
     }
     return null
+  }
+
+  /**
+   * A build can also make what `propel.toml` names, such as the jar of a sibling project. That goes
+   * to the server in the round of the build, or the watcher would start another one for it. True if
+   * there was any.
+   */
+  private fun takeWhatWasMade(metadata: ProjectMetadata, current: DevServer?): Boolean {
+    recipe.plugin = metadata // Its own jar is not one of them.
+    val made = recipe.remade()
+    if (made.isEmpty()) return false
+    if (current != null) {
+      ui.status("Also new for the server: ${shownPaths(options.projectDir, made)}")
+    }
+    take(Changes(made, server = true, force = false))
+    return true
   }
 
   private fun buildFailed(current: DevServer?, began: Long): PhaseEnd {
@@ -200,7 +228,9 @@ internal class ReloadLoop(
   /** Puts a server with [plan] in the place of [current], if there is one. */
   private fun update(current: DevServer?, plan: Plan, began: Long): PhaseEnd {
     val output = lane.capture(plan.metadata)
-    val next = planner.packed(plan) ?: return buildFailed(current, began)
+    val packed = planner.packed(plan) ?: return buildFailed(current, began)
+    val isOutdated = packed !== plan && takeWhatWasMade(packed.metadata, current)
+    val next = if (isOutdated) planner.plan(packed.metadata) else packed
     val delivery = Delivery(next, output, began)
     val made = base?.takeIf { next.canStartFromBaseOf(it.plan) && host.canRepeat(it.snapshot) }
     return if (current != null && made != null) swap(current, made.snapshot, delivery)
