@@ -51,6 +51,15 @@ class ProjectBuildTest {
     assertEquals(listOf("close"), callsOf { build.forget() })
   }
 
+  @Test
+  fun `so is that of a sibling, as soon as the project is known to be one`() {
+    val script = listOf(pathOf("api/build.gradle"))
+    assertEquals(emptyList<String>(), callsOf { build.changed(script) })
+    gradle.joinedBy(file("api"))
+    assertEquals(listOf("close"), callsOf { build.changed(script) })
+    assertEquals(emptyList<String>(), callsOf { build.changed(listOf(pathOf("api/src/A.java"))) })
+  }
+
   private fun pathOf(path: String) = FileWatcher.pathOf(File(project, path))
 
   // ── What goes to the server ─────────────────────────────────────────

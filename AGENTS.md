@@ -51,8 +51,10 @@ logic in `buildSrc/`.
     server has to start twice for them, and `Layering` whether it can do without them at first.
     `SnapshotTuning` is what the recipe leaves open.
   - `gradle/`: `GradleBridge` runs the user's build through the Gradle Tooling API and reads
-    `build/propel/metadata.json`. `BuildJdk` picks the JDK that Gradle runs on: the bundled
-    runtime is no JDK, so `JAVA_HOME`, `java` on the `PATH` or macOS's `java_home`.
+    `build/propel/metadata.json`. Its `siblings` are the other projects of the build whose tasks ran,
+    from Gradle's progress events and one look at the build's settings per connection. `BuildJdk`
+    picks the JDK that Gradle runs on: the bundled runtime is no JDK, so `JAVA_HOME`, `java` on the
+    `PATH` or macOS's `java_home`.
   - `instant/`: decides whether a rebuild can be patched into the running server.
   - `ipc/`: the client side of the companion's socket. `Framing` is how files cross it.
   - `propel/`: the client for Propel's HTTP API, over TCP or a Unix socket. `PropelConnection` runs
@@ -86,10 +88,13 @@ logic in `buildSrc/`.
     the only way from a received name to a file.
   - `world/`: the dev world on the developer's disk, and the seed it started from. `StoreLayout`
     knows what is where in it.
-  - `watch/`, `ui/`, `commands/`: file watching, terminal output, the Clikt commands. `DevCommand`
-    is the root (`propel dev`), with `new`, `init`, `clean`, `exec` and `warm` below it. `ExecCommand`
-    **mirrors `propel box exec`**: its JSON and exit codes are the same. `failureOf` is how
-    an error of Propel's reaches the user, by its class and error code alone, never its words.
+  - `watch/`: `WatchRoots` is what a session watches, of the project, its siblings and the server, and
+    `FileWatcher` polls it. A sibling is only known once it was built, so what is in it by then is no
+    change.
+  - `ui/`, `commands/`: terminal output, the Clikt commands. `DevCommand` is the root (`propel dev`),
+    with `new`, `init`, `clean`, `exec` and `warm` below it. `ExecCommand` **mirrors `propel box
+    exec`**: its JSON and exit codes are the same. `failureOf` is how an error of Propel's reaches the
+    user, by its class and error code alone, never its words.
 - **`gradle-plugin`** — `id("dev.propelmc")` in a user's build. The `propel { }` block generates
   `plugin.yml`; `propelMetadata` and `propelMetadataFast` write `metadata.json`.
 - **`companion-plugin`** — the Bukkit plugin in the base snapshot. Loads the developer's plugin once

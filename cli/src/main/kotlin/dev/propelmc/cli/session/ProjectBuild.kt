@@ -17,12 +17,11 @@ import java.nio.file.Path
  * any script, and a patch must never be compared against a directory that is no longer written to.
  */
 internal class ProjectBuild(val projectDir: File, private val gradle: GradleBridge) {
-  private val buildFiles =
-      WatchRoots.BUILD_FILES.mapTo(mutableSetOf()) { FileWatcher.pathOf(File(projectDir, it)) }
-
-  /** Looks at the build scripts again if one of [paths] is one. */
+  /** Looks at the build scripts again if one of [paths] is one, of whichever project. */
   fun changed(paths: Collection<String>) {
-    if (paths.any { it in buildFiles }) forget()
+    val projects = gradle.siblings.map { it.dir } + projectDir
+    val scripts = projects.flatMap(WatchRoots::buildFilesOf).map(FileWatcher::pathOf).toSet()
+    if (paths.any(scripts::contains)) forget()
   }
 
   /** Has Gradle read every script again: its connection holds on to them as it evaluated them. */

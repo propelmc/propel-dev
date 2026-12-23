@@ -6,14 +6,21 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * Polls [roots] (files, or directories with everything below them) and calls [onChange] with the
- * changed paths once nothing has changed for [debounceMs]. Polling, because file events differ
- * across platforms and editors, and a plugin project is small.
+ * A [file] to watch, or a directory with everything below it. One that joins a watch is a change
+ * with all that is in it, but for what was last modified before [knownUntil].
+ */
+data class WatchRoot(val file: File, val knownUntil: Long = 0)
+
+/**
+ * Polls [roots] and calls [onChange] with the changed paths once nothing has changed for
+ * [debounceMs]. Polling, because file events differ across platforms and editors, and a plugin
+ * project is small.
  *
- * [roots] is asked on every poll, so a session can follow a `propel.toml` that names other files.
+ * [roots] is asked on every poll, so a session can follow a `propel.toml` that names other files,
+ * and a build that turns out to be of more than one project.
  */
 open class FileWatcher(
-    private val roots: () -> List<File>,
+    private val roots: () -> List<WatchRoot>,
     private val debounceMs: Long = DEFAULT_DEBOUNCE_MS,
     private val onChange: (List<String>) -> Unit,
 ) {
@@ -52,7 +59,7 @@ open class FileWatcher(
     thread?.join(STOP_JOIN_TIMEOUT_MS)
   }
 
-  private fun poll(baseline: Map<String, Stamp>) {
+  private fun poll(baseline: Snapshot) {
     var last = baseline
     var quietSince = 0L
     val changed = linkedSetOf<String>()
@@ -74,26 +81,33 @@ open class FileWatcher(
   }
 
   /** The paths changed, added or deleted between two snapshots. */
-  private fun diff(before: Map<String, Stamp>, after: Map<String, Stamp>): Set<String> =
-      (before.keys + after.keys).filterTo(linkedSetOf()) { before[it] != after[it] }
+  private fun diff(before: Snapshot, after: Snapshot): Set<String> {
+    val paths = before.files.keys + after.files.keys
+    val changed = paths.filterTo(linkedSetOf()) { before.files[it] != after.files[it] }
+    val joined = after.byRoot - before.byRoot.keys
+    return changed - joined.flatMap { (root, files) -> files.knownTo(root) - before.files.keys }
+  }
+
+  private fun Map<String, Stamp>.knownTo(root: WatchRoot) =
+      filterValues { it.modified < root.knownUntil }.keys
 
   /** Time and size: a save within the clock's resolution usually changes the size. */
   private data class Stamp(val modified: Long, val size: Long)
 
-  private fun snapshot(): Map<String, Stamp> {
-    val stamps = HashMap<String, Stamp>()
-    for (root in roots()) {
-      // A file named as a root is watched whatever it is called.
-      root
-          .walkTopDown()
-          .onEnter { it == root || it.name !in IGNORED_DIRS }
-          .filter { it.isFile && (it == root || !isIgnored(it.name)) }
-          .forEach {
-            stamps[normalizePath(it.absolutePath)] = Stamp(it.lastModified(), it.length())
-          }
-    }
-    return stamps
+  private class Snapshot(val byRoot: Map<WatchRoot, Map<String, Stamp>>) {
+    val files: Map<String, Stamp> =
+        HashMap<String, Stamp>().apply { byRoot.values.forEach(::putAll) }
   }
+
+  private fun snapshot() = Snapshot(roots().associateWith(::filesOf))
+
+  private fun filesOf(root: WatchRoot): Map<String, Stamp> =
+      // A file named as a root is watched whatever it is called.
+      root.file
+          .walkTopDown()
+          .onEnter { it == root.file || it.name !in IGNORED_DIRS }
+          .filter { it.isFile && (it == root.file || !isIgnored(it.name)) }
+          .associate { normalizePath(it.absolutePath) to Stamp(it.lastModified(), it.length()) }
 
   private fun isIgnored(name: String): Boolean = IGNORED_SUFFIXES.any(name::endsWith)
 }

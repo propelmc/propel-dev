@@ -271,7 +271,9 @@ internal class PropelDevSession(
   private fun watchFiles() {
     val watcher =
         FileWatcher(
-            roots = { WatchRoots.of(options.projectDir, recipe.declared) },
+            roots = {
+              WatchRoots.of(options.projectDir, recipe.declared, services.gradle.siblings)
+            },
             debounceMs = options.debounceMs,
             onChange = { events += Event.Saved(it) },
         )

@@ -18,6 +18,9 @@ class FileWatcherTest {
   private val reports = LinkedBlockingQueue<List<String>>()
   private var watcher: FileWatcher? = null
 
+  /** What joins the watch later than its other roots. */
+  @Volatile private var late = emptyList<WatchRoot>()
+
   @AfterEach
   fun stop() {
     watcher?.stop()
@@ -37,7 +40,7 @@ class FileWatcherTest {
       onChange: (List<String>) -> Unit = {},
   ) {
     watcher =
-        FileWatcher(roots, debounceMs) {
+        FileWatcher({ roots().map(::WatchRoot) + late }, debounceMs) {
               reports += it
               onChange(it)
             }
@@ -123,6 +126,34 @@ class FileWatcherTest {
     assertEquals(paths("config/a.yml"), nextReport(), "a file new to the watch is a change")
     write("config/a.yml", "changed")
     assertEquals(paths("config/a.yml"), nextReport())
+  }
+
+  @Test
+  fun `a root that is known until some time joins with what is newer than that`() {
+    val known = System.currentTimeMillis()
+    write("api/src/Old.kt", "old").setLastModified(known - 1)
+    write("api/src/New.kt", "new").setLastModified(known)
+    watch()
+
+    late = listOf(WatchRoot(file("api/src"), known))
+    assertEquals(paths("api/src/New.kt"), nextReport())
+
+    write("api/src/Old.kt", "changed").setLastModified(known - 1)
+    assertEquals(paths("api/src/Old.kt"), nextReport(), "from then on it is a root like any other")
+    write("api/src/Copied.kt", "with the time of its original").setLastModified(known - 1)
+    assertEquals(paths("api/src/Copied.kt"), nextReport())
+  }
+
+  @Test
+  fun `a root that joins hides no change to a file that is watched already`() {
+    val known = System.currentTimeMillis() + 60_000
+    write("src/A.kt", "one")
+    watch()
+
+    write("src/A.kt", "one more")
+    late = listOf(WatchRoot(file("src"), known), WatchRoot(file("src/A.kt"), known))
+
+    assertEquals(paths("src/A.kt"), nextReport())
   }
 
   @Test

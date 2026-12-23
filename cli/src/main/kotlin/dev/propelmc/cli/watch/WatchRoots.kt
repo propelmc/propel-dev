@@ -4,13 +4,13 @@ import dev.propelmc.cli.config.PluginSource
 import dev.propelmc.cli.config.ProjectJars
 import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.ServerSource
+import dev.propelmc.cli.gradle.SiblingProject
 import dev.propelmc.cli.server.ProjectServers
 import java.io.File
 
 /** What a dev session watches in a project: everything a save can change the server through. */
 internal object WatchRoots {
-  /** A change to one of these can move the build's layout, not just its output. */
-  val BUILD_FILES =
+  private val BUILD_FILES =
       listOf(
           "build.gradle.kts",
           "build.gradle",
@@ -21,13 +21,28 @@ internal object WatchRoots {
       )
 
   /**
-   * The sources, the build files, and what the server is made from ([ofServer]). Files that do not
-   * exist are listed too: creating one is a change.
+   * The sources and the build files of the project and its [siblings], and what the server is made
+   * from ([ofServer]). Files that do not exist are listed too: creating one is a change.
    */
-  fun of(projectDir: File, recipe: PropelToml?): List<File> =
-      ((listOf("src") + BUILD_FILES).map { File(projectDir, it).normalize() } +
-              ofServer(projectDir, recipe))
-          .distinct()
+  fun of(
+      projectDir: File,
+      recipe: PropelToml?,
+      siblings: List<SiblingProject> = emptyList(),
+  ): List<WatchRoot> {
+    val own = (ofBuild(projectDir) + ofServer(projectDir, recipe)).distinct().map(::WatchRoot)
+    val others = siblings.flatMap { project ->
+      ofBuild(project.dir).map { WatchRoot(it, project.builtSince) }
+    }
+    return (own + others).distinctBy { it.file }
+  }
+
+  private fun ofBuild(projectDir: File) =
+      listOf(File(projectDir, "src").normalize()) + buildFilesOf(projectDir)
+
+  /** A change to one of these can move the build's layout, not just its output. */
+  fun buildFilesOf(projectDir: File): List<File> = BUILD_FILES.map {
+    File(projectDir, it).normalize()
+  }
 
   /**
    * What a change needs a new base snapshot for: `propel.toml`, `propel.lock`, and every file that
