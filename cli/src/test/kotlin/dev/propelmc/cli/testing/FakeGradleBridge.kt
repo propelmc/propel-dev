@@ -3,6 +3,7 @@ package dev.propelmc.cli.testing
 import dev.propelmc.cli.gradle.GradleBridge
 import dev.propelmc.cli.gradle.MetadataResult
 import dev.propelmc.cli.gradle.ProjectMetadata
+import dev.propelmc.cli.gradle.SiblingProject
 import dev.propelmc.cli.ui.TerminalUI
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
@@ -50,6 +51,11 @@ class FakeGradleBridge(
 
   /** Runs while the jar is made, after the [metadata] task has compiled once more. */
   var duringPackaging: () -> Unit = {}
+
+  /** Has the project in [dir] take part from here on, with everything in it as it is now. */
+  fun joinedBy(dir: File, builtSince: Long = System.currentTimeMillis()) {
+    siblings += SiblingProject(dir, builtSince)
+  }
 
   override fun metadata(): MetadataResult {
     calls += "metadata"

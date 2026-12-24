@@ -7,7 +7,6 @@ import dev.propelmc.cli.config.RequestedMode
 import dev.propelmc.cli.config.ServerSource
 import dev.propelmc.cli.config.ServerSpec
 import dev.propelmc.cli.config.UnsupportedRecipeException
-import dev.propelmc.cli.gradle.MetadataResult
 import dev.propelmc.cli.gradle.ProjectMetadata
 import dev.propelmc.cli.testing.FakeGradleBridge
 import dev.propelmc.cli.testing.leaveBuild
@@ -18,7 +17,6 @@ import java.io.File
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -34,7 +32,7 @@ class PlanTest {
   private fun planner(requested: RequestedMode, software: String = "paper"): Planner {
     val server = ServerSpec(software, ServerSource.Managed("26.3"), eula = true)
     val recipe = ProjectRecipe(project, PropelToml(server))
-    return Planner(ui, requested, recipe, ProjectBuild(project, gradle))
+    return Planner(requested, recipe, ProjectBuild(project, gradle))
   }
 
   private fun plan(
@@ -44,25 +42,18 @@ class PlanTest {
   ) = planner(requested, software).plan(compiled)
 
   @Test
-  fun `a server that loads a plugin late is left without a jar`() {
+  fun `a server that loads a plugin late has a companion that does so`() {
     val plan = plan()
     assertEquals(ModeSelection(ReloadMode.DYNAMIC, null, instant = true), plan.selection)
     assertTrue(plan.hasCompanion && !plan.isNative && !plan.isSnapshotOwn)
-    assertSame(plan, planner(RequestedMode.AUTO).packed(plan))
-    assertEquals(emptyList<String>(), gradle.calls.toList())
     assertEquals(plan.recipe, plan.serverRecipe())
   }
 
   @Test
-  fun `natively the jar is made, and the snapshot is this server's alone`() {
+  fun `natively the snapshot is this server's alone`() {
     val plan = plan(RequestedMode.NATIVE)
     assertTrue(plan.isNative && plan.hasCompanion && plan.isSnapshotOwn)
     assertEquals(emptyList<String>(), gradle.calls.toList(), "to plan costs nothing")
-    gradle.nextMetadata = shop.copy(version = "packed")
-    val packed = checkNotNull(planner(RequestedMode.NATIVE).packed(plan))
-    assertEquals(listOf("metadata"), gradle.calls.toList())
-    assertEquals("packed", packed.metadata.version)
-    assertTrue(packed.needsSameServerAs(plan))
   }
 
   @Test
@@ -70,12 +61,6 @@ class PlanTest {
     val plan = plan(software = "folia")
     assertTrue(plan.isNative && !plan.hasCompanion && !plan.isSnapshotOwn)
     assertEquals(plan.recipe, plan.serverRecipe())
-  }
-
-  @Test
-  fun `a jar that cannot be made leaves no plan`() {
-    gradle.nextMetadataResult = MetadataResult.TaskFailed
-    assertNull(planner(RequestedMode.NATIVE).packed(plan(RequestedMode.NATIVE)))
   }
 
   @Test

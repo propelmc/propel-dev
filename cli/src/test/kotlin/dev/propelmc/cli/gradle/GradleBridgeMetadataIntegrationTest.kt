@@ -140,12 +140,16 @@ class GradleBridgeMetadataIntegrationTest {
 
   /** Runs [metadata][GradleBridge.metadata] on a thread of its own, until its task sleeps. */
   private fun startSleeping(bridge: GradleBridge, terminal: RecordingTerminal): Sleeping {
-    File(tempDir, "settings.gradle.kts").writeText("rootProject.name = \"scratch\"\n")
+    File(tempDir, "settings.gradle.kts")
+        .writeText("rootProject.name = \"scratch\"\ninclude(\"lib\")\n")
+    File(tempDir, "lib").mkdirs()
+    File(tempDir, "lib/build.gradle.kts").writeText("plugins { java }\n")
     File(tempDir, "build.gradle.kts")
         .writeText(
             """
             plugins { java }
             tasks.register("propelMetadata") {
+              dependsOn(":lib:classes")
               doLast {
                 file("started").writeText("")
                 Thread.sleep(120_000)
@@ -184,6 +188,7 @@ class GradleBridgeMetadataIntegrationTest {
       bridge.cancel()
 
       assertEquals(MetadataResult.TaskFailed, build.result.get(60, TimeUnit.SECONDS))
+      assertEquals(emptyList<SiblingProject>(), bridge.siblings, "nobody waits to hear of them")
     }
     assertEquals(emptyList<String>(), terminal.writes)
   }
@@ -201,6 +206,7 @@ class GradleBridgeMetadataIntegrationTest {
       val failure =
           assertThrows(ExecutionException::class.java) { build.result.get(60, TimeUnit.SECONDS) }
       assertTrue(failure.cause is InterruptedException, "$failure")
+      assertEquals(emptyList<SiblingProject>(), bridge.siblings)
       thread {
         bridge.close()
         closed.complete(Unit)

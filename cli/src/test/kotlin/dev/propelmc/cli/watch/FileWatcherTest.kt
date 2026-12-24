@@ -1,12 +1,15 @@
 package dev.propelmc.cli.watch
 
 import java.io.File
+import java.io.IOException
+import java.nio.file.Files
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
@@ -17,6 +20,9 @@ class FileWatcherTest {
 
   private val reports = LinkedBlockingQueue<List<String>>()
   private var watcher: FileWatcher? = null
+
+  /** What joins the watch later than its other roots. */
+  @Volatile private var late = emptyList<WatchRoot>()
 
   @AfterEach
   fun stop() {
@@ -37,7 +43,7 @@ class FileWatcherTest {
       onChange: (List<String>) -> Unit = {},
   ) {
     watcher =
-        FileWatcher(roots, debounceMs) {
+        FileWatcher({ roots().map(::WatchRoot) + late }, debounceMs) {
               reports += it
               onChange(it)
             }
@@ -123,6 +129,73 @@ class FileWatcherTest {
     assertEquals(paths("config/a.yml"), nextReport(), "a file new to the watch is a change")
     write("config/a.yml", "changed")
     assertEquals(paths("config/a.yml"), nextReport())
+  }
+
+  @Test
+  fun `a root that is known until some time joins with what is newer than that`() {
+    val known = System.currentTimeMillis()
+    write("api/src/Old.kt", "old").setLastModified(known - 1)
+    write("api/src/New.kt", "new").setLastModified(known)
+    file("api/src").setLastModified(known - 1)
+    watch()
+
+    late = listOf(WatchRoot(file("api/src"), known))
+    assertEquals(paths("api/src/New.kt"), nextReport())
+
+    write("api/src/Old.kt", "changed").setLastModified(known - 1)
+    assertEquals(paths("api/src/Old.kt"), nextReport(), "from then on it is a root like any other")
+    write("api/src/Copied.kt", "with the time of its original").setLastModified(known - 1)
+    assertEquals(paths("api/src/Copied.kt"), nextReport())
+  }
+
+  @Test
+  fun `what was deleted before a root joined shows in the directory that it was in`() {
+    val known = System.currentTimeMillis()
+    for (path in listOf("api/src/kept/A.kt", "api/src/gone/B.kt", "api/src/build/C.kt")) {
+      write(path, "old").setLastModified(known - 1)
+    }
+    file("api/src/gone/B.kt").delete()
+    for (path in listOf("api/src", "api/src/kept")) file(path).setLastModified(known - 1)
+    file("api/src/gone").setLastModified(known)
+    watch()
+
+    late = listOf(WatchRoot(file("api/src"), known))
+    assertEquals(paths("api/src/gone"), nextReport())
+
+    // From then on a directory is no news, nor when the same root is known until another time.
+    file("api/src/kept").setLastModified(known + 5_000)
+    late = listOf(WatchRoot(file("api/src"), known + 1))
+    write("api/src/gone/B.kt", "back")
+    assertEquals(paths("api/src/gone/B.kt"), nextReport())
+  }
+
+  @Test
+  fun `links are followed, but not in a circle`() {
+    write("shared/A.kt", "a")
+    write("src/B.kt", "b")
+    val src = file("src").toPath()
+    try {
+      Files.createSymbolicLink(src.resolve("shared"), file("shared").toPath())
+      Files.createSymbolicLink(src.resolve("itself"), src)
+      Files.createSymbolicLink(src.resolve("nowhere"), file("nothing").toPath())
+    } catch (e: IOException) {
+      assumeTrue(false, "no links here: $e")
+    }
+    watch()
+    write("shared/A.kt", "changed")
+    assertEquals(paths("src/shared/A.kt"), nextReport())
+  }
+
+  @Test
+  fun `a root that joins hides no change to a file that is watched already`() {
+    val known = System.currentTimeMillis() + 60_000
+    write("src/A.kt", "one")
+    watch()
+
+    write("src/A.kt", "one more")
+    late = listOf(WatchRoot(file("src"), known), WatchRoot(file("src/A.kt"), known))
+
+    assertEquals(paths("src/A.kt"), nextReport())
   }
 
   @Test

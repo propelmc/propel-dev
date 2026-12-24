@@ -604,7 +604,7 @@ class RecipeSynthesizerTest {
   fun `a recipe with no room for the companion is refused with the reason`() {
     val fullHouse = PropelToml(paper, network = NetworkSpec(ports = (1L..19L).toList()))
     val error = assertThrows(PropelTomlException::class.java) { synthesize(fullHouse) }
-    assertTrue(error.problems.single().contains("at most 19"), error.message)
+    assertTrue(error.problems.single().contains("at most 18 extra ports"), error.message)
 
     val taken = PropelToml(paper, files = listOf(FileCopy("a", ".propel-dev/propel-dev-agent.jar")))
     val duplicate = assertThrows(PropelTomlException::class.java) { synthesize(taken) }

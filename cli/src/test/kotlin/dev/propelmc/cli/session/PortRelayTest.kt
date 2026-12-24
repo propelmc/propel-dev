@@ -1,6 +1,7 @@
 package dev.propelmc.cli.session
 
 import dev.propelmc.cli.propel.HostAddress
+import dev.propelmc.cli.testing.freePort
 import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -9,6 +10,7 @@ import java.net.SocketException
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 
 class PortRelayTest {
@@ -80,6 +82,53 @@ class PortRelayTest {
   }
 
   @Test
+  fun `whoever has nothing more to say still gets the answer, and the other way round`() {
+    server().use { server ->
+      relay.target = server.address()
+      join().use { client ->
+        server.accept().use { connection ->
+          connection.soTimeout = 5_000
+          client.getOutputStream().write(1)
+          client.shutdownOutput()
+          assertEquals(listOf(1, -1), List(2) { connection.readByte() })
+          connection.getOutputStream().write(2)
+          connection.shutdownOutput()
+          assertEquals(listOf(2, -1), List(2) { client.readByte() })
+        }
+      }
+      join().use { client ->
+        server.accept().use { connection ->
+          connection.soTimeout = 5_000
+          connection.shutdownOutput()
+          assertEquals(-1, client.readByte())
+          client.getOutputStream().write(3)
+          assertEquals(3, connection.readByte())
+        }
+      }
+    }
+  }
+
+  @Test
+  fun `a server that breaks off ends its client, which may still be talking`() {
+    server().use { server ->
+      relay.target = server.address()
+      join().use { client ->
+        server.accept().run {
+          setSoLinger(true, 0) // Ends with a reset, as a process that was killed may.
+          close()
+        }
+        assertEquals(-1, client.readByte())
+        assertThrows(IOException::class.java) {
+          repeat(100) {
+            client.getOutputStream().write(1)
+            Thread.sleep(10)
+          }
+        }
+      }
+    }
+  }
+
+  @Test
   fun `without a server, or with one that is gone, nobody gets in`() {
     join().use { assertEquals(-1, it.readByte()) }
 
@@ -103,15 +152,26 @@ class PortRelayTest {
 
   @Test
   fun `a port that is taken is refused`() {
-    assertThrows(IOException::class.java) { PortRelay(relay.address.port) }
+    assertThrows(PortTakenException::class.java) { PortRelay(relay.address.port) }
   }
 
   @Test
   fun `a port that somebody has on every address is taken too`() {
     // macOS would let the relay have it on the loopback, in front of the one that was there.
     ServerSocket(0).use { wildcard ->
-      val e = assertThrows(IOException::class.java) { PortRelay(wildcard.localPort) }
-      assertEquals("Address already in use", e.message)
+      assertThrows(PortTakenException::class.java) { PortRelay(wildcard.localPort) }
     }
+  }
+
+  @Test
+  fun `so is one that somebody has on the IPv6 loopback, where localhost may lead`() {
+    val server =
+        try {
+          ServerSocket(freePort(), 1, InetAddress.getByName("::1"))
+        } catch (e: IOException) {
+          assumeTrue(false, "no IPv6 here: $e")
+          return
+        }
+    server.use { assertThrows(PortTakenException::class.java) { PortRelay(it.localPort) } }
   }
 }

@@ -98,6 +98,61 @@ With `propel box`, and wherever else Propel makes a server from your `propel.tom
 file. Propel and Propel Box know `if_missing` from the first release after 0.2.0 on. `propel dev` also works
 with an older Propel.
 
+### Ports of your plugin
+
+A plugin that listens on a port of its own, such as one with a web map, gets it from `propel.toml`:
+
+```toml
+[network]
+ports = [8110]
+```
+
+The port is then at the same number on your machine, for as long as the session runs and whichever server
+is behind it. So the links that the plugin makes itself work too. The session shows it below the address
+to join at:
+
+```text
+➜  Server:  127.0.0.1:25600
+➜  Port 8110:  127.0.0.1:8110
+```
+
+If something else on your machine has that number, or `--port` does, the session goes on. It says so and
+shows the address at which Propel has the port instead, and tries the number again with each fresh server.
+Only your own machine can reach these numbers. Below 1024 your system may want administrator rights for
+them. Except on Folia and Fabric, Propel Dev needs one port of its own, 7173, which leaves 18 for you.
+
+### Builds of more than one project
+
+In a Gradle build of several projects, start `propel dev` in the one with your plugin. The session finds
+out which other projects take part in building it, and watches their `src` and build files as well. That
+goes for a library that the plugin compiles against, and just as well for another plugin whose jar a task
+copies to where `propel.toml` names it:
+
+```kotlin
+val copyBoats = tasks.register<Copy>("copyBoats") {
+  from(project(":boats").tasks.named("jar"))
+  into(layout.buildDirectory.dir("server-plugins"))
+  rename { "Boats.jar" }
+}
+tasks.matching { it.name in listOf("propelMetadata", "propelMetadataFast") }.configureEach {
+  dependsOn(copyBoats)
+}
+```
+
+```toml
+plugins = ["build/server-plugins/Boats.jar"]
+```
+
+A save in `boats/src` then builds both, and the next server has the new jar. The build files of the projects
+above those count too, such as the root's. If Gradle can't even start because one of the build files is
+wrong, all of them are watched until it can.
+
+If a jar that `propel.toml` names from outside a `build` directory changes while Gradle runs, Gradle runs
+once more, so that your plugin is built against what its server gets.
+
+The projects of an included build (`includeBuild`) and `buildSrc` are not watched: after a change there,
+`s` + Enter takes a fresh server with it.
+
 ### The dev world elsewhere
 
 `.propel/dev-world/<name>` is a complete Minecraft world, with the nether, the end and the players in it.

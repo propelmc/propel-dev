@@ -51,8 +51,12 @@ logic in `buildSrc/`.
     server has to start twice for them, and `Layering` whether it can do without them at first.
     `SnapshotTuning` is what the recipe leaves open.
   - `gradle/`: `GradleBridge` runs the user's build through the Gradle Tooling API and reads
-    `build/propel/metadata.json`. `BuildJdk` picks the JDK that Gradle runs on: the bundled
-    runtime is no JDK, so `JAVA_HOME`, `java` on the `PATH` or macOS's `java_home`.
+    `build/propel/metadata.json`. Its `siblings` are the other projects of the build whose tasks ran,
+    from Gradle's progress events and one look at the build's settings per connection, and for their
+    scripts alone those above them. After a build that got to no task, they are all projects, as the
+    script to put right may be any of theirs. `BuildJdk`
+    picks the JDK that Gradle runs on: the bundled runtime is no JDK, so `JAVA_HOME`, `java` on the
+    `PATH` or macOS's `java_home`.
   - `instant/`: decides whether a rebuild can be patched into the running server.
   - `ipc/`: the client side of the companion's socket. `Framing` is how files cross it.
   - `propel/`: the client for Propel's HTTP API, over TCP or a Unix socket. `PropelConnection` runs
@@ -69,9 +73,10 @@ logic in `buildSrc/`.
     by a name that only this project uses), `StateKeeper` fetches the state from the old server and
     makes it ready for the next, `Deployer` brings state and plugin into that one. `PluginNotices`
     says once per session whose data is lost, and who cannot run.
-    `PortRelay` is `--port`, for which Propel has no field. `SessionRecord` (`.propel/session.json`)
-    tells `propel dev exec`, another process, which server has the plugin and whether a round is under
-    way; `RunningServer` is that side of it.
+    `ServerPorts` is where the server is on this machine: Propel picks the numbers that it forwards to,
+    so `--port` and each of the recipe's `network.ports` have a `PortRelay` that outlives the servers.
+    `SessionRecord` (`.propel/session.json`) tells `propel dev exec`, another process, which server
+    has the plugin and whether a round is under way; `RunningServer` is that side of it.
   - `server/`: `BaseSnapshots` comes to the snapshot every server of a session starts from:
     `LayeredSnapshotPreparer` makes it in layers, `BaseSnapshotPreparer` as a whole.
     `LayerZero` is the one place that asks for layer 0, looks for it and remembers it, and
@@ -85,10 +90,13 @@ logic in `buildSrc/`.
     the only way from a received name to a file.
   - `world/`: the dev world on the developer's disk, and the seed it started from. `StoreLayout`
     knows what is where in it.
-  - `watch/`, `ui/`, `commands/`: file watching, terminal output, the Clikt commands. `DevCommand`
-    is the root (`propel dev`), with `new`, `init`, `clean`, `exec` and `warm` below it. `ExecCommand`
-    **mirrors `propel box exec`**: its JSON and exit codes are the same. `failureOf` is how
-    an error of Propel's reaches the user, by its class and error code alone, never its words.
+  - `watch/`: `WatchRoots` is what a session watches, of the project, its siblings and the server, and
+    `FileWatcher` polls it. A sibling is only known once it was built, so what is older than the
+    beginning of that build is no change.
+  - `ui/`, `commands/`: terminal output, the Clikt commands. `DevCommand` is the root (`propel dev`),
+    with `new`, `init`, `clean`, `exec` and `warm` below it. `ExecCommand` **mirrors `propel box
+    exec`**: its JSON and exit codes are the same. `failureOf` is how an error of Propel's reaches the
+    user, by its class and error code alone, never its words.
 - **`gradle-plugin`** — `id("dev.propelmc")` in a user's build. The `propel { }` block generates
   `plugin.yml`; `propelMetadata` and `propelMetadataFast` write `metadata.json`.
 - **`companion-plugin`** — the Bukkit plugin in the base snapshot. Loads the developer's plugin once
@@ -116,6 +124,10 @@ logic in `buildSrc/`.
    not handed over.
 
 A change to a library on the runtime classpath, a sibling project's output included, is never patched.
+A build can also make a file that `propel.toml` names, such as the jar of a sibling plugin. The round of
+that build takes it to the server (`ProjectRecipe.built`), and what the watcher says of it later is no
+news. If such a file outside `build/` changed while Gradle ran, nobody can tell whether the build saw it, so
+Gradle runs once more. Never a third time, as it may be a task that writes there each time.
 A snapshot that Propel no longer takes (expired, removed, from before an update) is made again in
 the same round.
 

@@ -48,18 +48,21 @@ internal class ProjectRecipe(private val projectDir: File, initial: PropelToml?)
   var declared: PropelToml? = initial
     private set
 
-  /** The plugin under development, once its build is known. Its own jars are nobody's change. */
-  var plugin: ProjectMetadata? = null
-    set(value) {
-      val isNews = field?.pluginName != value?.pluginName || field?.jarPath != value?.jarPath
-      field = value
-      if (isNews) noteOwnJars(known)
-    }
+  /** The plugin under development, once a build has told. Its own jars are nobody's change. */
+  private var plugin: ProjectMetadata? = null
+
+  private val recipeItself = WatchRoots.recipeFilesOf(projectDir).map(FileWatcher::pathOf).toSet()
 
   private data class ServerFile(val file: File, val modified: Long, val size: Long)
 
   /** What the last [reload] found, by the path that the watcher reports each file by. */
   private var known = serverFiles()
+
+  /** What builds have changed since then, as [built] found it. Null for a file that is gone. */
+  private val made = mutableMapOf<String, ServerFile?>()
+
+  /** What builds took out of a directory of plugins, of which the watcher has yet to tell. */
+  private val removed = mutableSetOf<String>()
   private val ownJars = mutableSetOf<String>()
 
   /**
@@ -82,16 +85,64 @@ internal class ProjectRecipe(private val projectDir: File, initial: PropelToml?)
     }
     declared = recipe
     known = serverFiles()
+    made.clear()
     noteOwnJars(known)
+  }
+
+  /** What the server's files have come to in a build, each by its path. */
+  class Built(
+      /**
+       * Those that are other ones than at the last [reload]. No news to [sort] from now on: whoever
+       * asks takes them along, or asks again after the next build.
+       */
+      val forServer: Set<String>,
+      /**
+       * Those that have changed since the build before, and are in no `build` directory. Somebody
+       * may have saved them while this one ran, which then has seen the old ones or the new ones.
+       */
+      val savedMeanwhile: Set<String>,
+  )
+
+  /**
+   * For whoever has just run a build, which may have made some of the server's files, such as the
+   * jar of a sibling project: what has become of all of them. Not of `propel.toml` and its lock,
+   * which no build makes. [metadata] is what the build said, if it came to that.
+   */
+  fun built(metadata: ProjectMetadata?): Built {
+    val before = plugin
+    if (metadata != null) plugin = metadata
+    if (before?.pluginName != plugin?.pluginName || before?.jarPath != plugin?.jarPath) {
+      noteOwnJars(known)
+    }
+    val now = serverFiles()
+    noteOwnJars(now)
+    val changed = (now.keys + known.keys - ownJars - recipeItself).filter { now[it] != known[it] }
+    val saved = changed.filter { path ->
+      val isNews = path !in made || made[path] != now[path]
+      isNews && !isBuildOutput((now[path] ?: known.getValue(path)).file)
+    }
+    changed.associateWithTo(made, now::get)
+    removed += changed - now.keys
+    return Built(changed.toSet(), saved.toSet())
+  }
+
+  private fun isBuildOutput(file: File): Boolean {
+    val directory = file.relativeToOrSelf(projectDir).parentFile ?: return false
+    return "build" in directory.invariantSeparatorsPath.split('/')
   }
 
   /** What a batch of changes is about. */
   class Sorted(
-      /** Whether a file that the server is made from is another one than at the last [reload]. */
-      val changesServer: Boolean,
+      /** The files that the server is made from and that are other ones than it knows. */
+      val ofServer: List<String>,
       /** The files that are none of the server's: the plugin's sources and its build. */
       val ofPlugin: List<String>,
-  )
+  ) {
+    val changesServer = ofServer.isNotEmpty()
+
+    /** All that a round is for. */
+    val news: Set<String> = (ofPlugin + ofServer).toSet()
+  }
 
   /**
    * Sorts the changed [paths]. The project's own jar counts for nothing, as the session makes it.
@@ -99,9 +150,13 @@ internal class ProjectRecipe(private val projectDir: File, initial: PropelToml?)
    */
   fun sort(paths: Collection<String>): Sorted {
     val now = serverFiles()
-    val (ofServer, ofPlugin) = paths.partition { it in now || it in known || it in ownJars }
+    val (ofServer, ofPlugin) =
+        paths.partition { it in now || it in known || it in ownJars || it in removed }
     noteOwnJars(now.filterKeys { it in ofServer })
-    return Sorted(ofServer.any { it !in ownJars && now[it] != known[it] }, ofPlugin)
+    val news = ofServer.filter {
+      it !in ownJars && now[it] != known[it] && !(it in made && now[it] == made[it])
+    }
+    return Sorted(news, ofPlugin)
   }
 
   private fun noteOwnJars(files: Map<String, ServerFile>) {

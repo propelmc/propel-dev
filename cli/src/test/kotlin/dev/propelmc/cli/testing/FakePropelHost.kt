@@ -32,6 +32,9 @@ internal class FakePropelHost : AutoCloseable {
   /** The recipe of every build, also of one that only found its snapshot. */
   val recipes = CopyOnWriteArrayList<String>()
 
+  /** The digests of the local files that came with each, as JSON, or an empty one. */
+  val inputs = CopyOnWriteArrayList<String>()
+
   /** The lock that came with each, or an empty one. */
   val locks = CopyOnWriteArrayList<String>()
 
@@ -122,6 +125,7 @@ internal class FakePropelHost : AutoCloseable {
       val name: String,
       val snapshot: String,
       metadata: JsonObject?,
+      extraPorts: List<Int>,
   ) {
     @Volatile
     var metadata: JsonObject? = metadata
@@ -132,6 +136,11 @@ internal class FakePropelHost : AutoCloseable {
 
     val companion: FakeCompanion? = token?.let { FakeCompanion(it, events, behavior) }
     val gamePort = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
+
+    /** Where Propel forwards the `network.ports` of its recipe, by their numbers on the server. */
+    val extraPorts = extraPorts.associateWith {
+      ServerSocket(0, 1, InetAddress.getLoopbackAddress())
+    }
     private val log = CopyOnWriteArrayList<String>()
 
     fun tell(metadata: JsonObject) {
@@ -158,6 +167,7 @@ internal class FakePropelHost : AutoCloseable {
       isUp = false
       companion?.close()
       gamePort.close()
+      extraPorts.values.forEach { it.close() }
     }
   }
 
@@ -247,6 +257,7 @@ internal class FakePropelHost : AutoCloseable {
   private fun build(request: JsonObject): Reply {
     val recipe = request.get("recipe").asString
     recipes += recipe
+    inputs += request.get("inputs")?.toString().orEmpty()
     locks += request.get("lock")?.takeUnless { it.isJsonNull }?.asString.orEmpty()
     val input = recipe + request.get("inputs")
     return ndjson { write ->
@@ -372,7 +383,14 @@ internal class FakePropelHost : AutoCloseable {
   }
 
   private fun start(name: String, snapshot: String, metadata: JsonObject?) =
-      Server("ins_${servers.size + 1}", name, snapshot, metadata).also { servers += it }
+      Server("ins_${servers.size + 1}", name, snapshot, metadata, portsOf(snapshot)).also {
+        servers += it
+      }
+
+  private fun portsOf(snapshot: String): List<Int> =
+      PORTS.find(synchronized(snapshots) { snapshots[snapshot] }.orEmpty())
+          ?.let { list -> list.groupValues[1].split(',').map { it.trim().toInt() } }
+          .orEmpty() - COMPANION
 
   private fun reset(id: String): Reply {
     resetProblem?.let {
@@ -398,7 +416,7 @@ internal class FakePropelHost : AutoCloseable {
         synchronized(snapshots) {
           "snp_${snapshots.size + 1}"
               .also {
-                snapshots[it] = "checkpoint $name"
+                snapshots[it] = "checkpoint $name\nports = ${portsOf(old.snapshot) + COMPANION}"
                 namesOfSnapshots[name] = it
               }
         }
@@ -490,6 +508,7 @@ internal class FakePropelHost : AutoCloseable {
         )
     if (!behavior.hidesGamePort) forward(GAME, server.gamePort.localPort)
     server.companion?.port?.let { forward(COMPANION, it) }
+    server.extraPorts.forEach { (guest, socket) -> forward(guest, socket.localPort) }
     alsoForwards?.let { forward(EXTRA, it) }
     return JsonObject()
         .apply {
@@ -522,6 +541,9 @@ internal class FakePropelHost : AutoCloseable {
 
     private const val LOG_POLL_MS = 10L
     private const val KEEPALIVE_MS = 10L
+    /** As the session writes them into a recipe. */
+    private val PORTS = Regex("""(?m)^ports = \[([^\]]+)]""")
+
     private const val GAME = 25_565
     private const val COMPANION = 7_173
     private const val EXTRA = 8_123

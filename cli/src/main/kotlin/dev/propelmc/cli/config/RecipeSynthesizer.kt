@@ -233,6 +233,15 @@ class RecipeSynthesizer(
           ),
       )
     }
+    if (recipe.network.ports.size == PropelTomlRules.MAX_EXTRA_PORTS) {
+      throw PropelTomlException(
+          PropelToml.FILE_NAME,
+          listOf(
+              "network.ports: at most ${PropelTomlRules.MAX_EXTRA_PORTS - 1} extra ports, " +
+                  "as the Propel Dev companion takes one"
+          ),
+      )
+    }
     val agentArg =
         "-javaagent:$GUEST_SERVER_DIR/$AGENT_DEST" + (if (recorded.isEmpty()) "" else "=$recorded")
     return recipe.copy(

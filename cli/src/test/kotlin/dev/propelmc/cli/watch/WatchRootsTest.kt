@@ -5,6 +5,7 @@ import dev.propelmc.cli.config.PluginSource
 import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.ServerSource
 import dev.propelmc.cli.config.ServerSpec
+import dev.propelmc.cli.gradle.SiblingProject
 import java.io.File
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -17,7 +18,9 @@ class WatchRootsTest {
   private val server = ServerSpec("paper", ServerSource.Managed("26.3"), eula = true)
 
   private fun roots(recipe: PropelToml?) =
-      WatchRoots.of(project, recipe).map { it.relativeTo(project).invariantSeparatorsPath }
+      WatchRoots.of(project, recipe, emptyList()).map {
+        it.file.relativeTo(project).invariantSeparatorsPath
+      }
 
   @Test
   fun `the sources, the build and the recipe are always watched`() {
@@ -26,6 +29,28 @@ class WatchRootsTest {
     for (path in listOf("build.gradle.kts", "gradle/libs.versions.toml", "propel.toml")) {
       assertTrue(path in roots, path)
     }
+  }
+
+  @Test
+  fun `so are the sources and the build of each sibling, which are known when they join`() {
+    val api = SiblingProject(File("/api"), builtSince = 7)
+    val nested = SiblingProject(File(project, "boats"), builtSince = 9)
+    val roots = WatchRoots.of(project, null, listOf(api, nested))
+    assertEquals(roots.size, roots.distinctBy { it.file }.size)
+    assertTrue(WatchRoot(File(project, "src")) in roots)
+    for (path in listOf("src", "build.gradle.kts", "gradle/libs.versions.toml")) {
+      assertTrue(WatchRoot(File(api.dir, path), 7) in roots, path)
+      assertTrue(WatchRoot(File(nested.dir, path), 9) in roots, path)
+    }
+    assertTrue(roots.none { it.file == File(api.dir, "propel.toml") })
+  }
+
+  @Test
+  fun `of a project that builds nothing, only the scripts are`() {
+    val root = SiblingProject(File("/all"), builtSince = 7, onlyScripts = true)
+    val files = WatchRoots.of(project, null, listOf(root)).map { it.file }
+    assertTrue(File(root.dir, "build.gradle.kts") in files)
+    assertTrue(File(root.dir, "src") !in files)
   }
 
   @Test

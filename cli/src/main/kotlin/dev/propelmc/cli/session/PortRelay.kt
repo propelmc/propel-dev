@@ -10,15 +10,16 @@ import java.net.Socket
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Makes the server reachable on a port of the developer's choice (`--port`). Propel picks the port
- * it forwards and has no way to ask for one, so this listens on the loopback and passes every
+ * Makes a port of the server reachable on one of the developer's choice. Propel picks the port it
+ * forwards and has no way to ask for one, so this listens on the loopback and passes every
  * connection on to [target].
  *
  * It outlives the servers of a session: a server in another place only changes the target. A player
  * who is handed over in a reset stays on this port, because Propel sends players back to the
  * address they came in by.
  *
- * Throws an [IOException] when the port is taken.
+ * Throws a [PortTakenException] when somebody else has the port, and another [IOException] when it
+ * cannot be had at all.
  */
 internal class PortRelay(port: Int) : AutoCloseable {
   /** Where connections go. Null refuses them, as a port that nobody listens on would. */
@@ -28,18 +29,20 @@ internal class PortRelay(port: Int) : AutoCloseable {
       ServerSocket().apply {
         if (port != ANY && isTaken(port)) {
           close()
-          throw BindException("Address already in use")
+          throw PortTakenException()
         }
         reuseAddress = true
         try {
           bind(InetSocketAddress(InetAddress.getByName(LOOPBACK), port))
         } catch (e: IOException) {
           close()
-          throw e
+          // As every system words it. The other reasons, such as missing rights, are told as they
+          // are.
+          throw if ("already in use" in e.message.orEmpty()) PortTakenException() else e
         }
       }
 
-  /** Where players join. */
+  /** Where to connect to. */
   val address = HostAddress(LOOPBACK, server.localPort)
 
   private val open: MutableSet<Socket> = ConcurrentHashMap.newKeySet()
@@ -51,8 +54,8 @@ internal class PortRelay(port: Int) : AutoCloseable {
   private fun accept() {
     while (!server.isClosed) {
       try {
-        val player = server.accept()
-        daemon("connect") { connect(player) }
+        val client = server.accept()
+        daemon("connect") { connect(client) }
       } catch (_: IOException) {
         // Closed, or out of something that will be there again, such as file descriptors.
         if (!server.isClosed) Thread.sleep(ACCEPT_PAUSE_MS)
@@ -60,29 +63,33 @@ internal class PortRelay(port: Int) : AutoCloseable {
     }
   }
 
-  private fun connect(player: Socket) {
+  private fun connect(client: Socket) {
     val upstream = Socket()
-    open += listOf(player, upstream)
+    open += listOf(client, upstream)
     try {
       val to = target ?: throw IOException("there is no server")
       upstream.connect(InetSocketAddress(to.host, to.port), CONNECT_TIMEOUT_MS)
-      listOf(player, upstream).forEach { it.tcpNoDelay = true }
+      listOf(client, upstream).forEach { it.tcpNoDelay = true }
+      val down = daemon("down") { pump(upstream, client) }
+      pump(client, upstream)
+      down.join()
     } catch (_: IOException) {
-      hangUp(player, upstream)
-      return
+      // Nobody is there, which the client learns from the end of its connection.
+    } finally {
+      hangUp(client, upstream)
     }
-    daemon("down") { pump(upstream, player) }
-    pump(player, upstream)
   }
 
-  /** Passes bytes on until either side ends, and then ends both: Minecraft never half-closes. */
+  /**
+   * Passes bytes on until [from] has said all that it has to say, and tells [to] so. That one may
+   * still be answering: a client can end its request in this way and then wait for the response.
+   */
   private fun pump(from: Socket, to: Socket) {
     try {
       from.getInputStream().transferTo(to.getOutputStream())
+      to.shutdownOutput()
     } catch (_: IOException) {
-      // The other direction ended first, or one side broke off.
-    } finally {
-      hangUp(from, to)
+      hangUp(from, to) // One side broke off, so nobody is left to hear the other.
     }
   }
 
@@ -108,24 +115,31 @@ internal class PortRelay(port: Int) : AutoCloseable {
         start()
       }
 
-  private companion object {
-    const val ANY = 0
-    const val LOOPBACK = "127.0.0.1"
-    const val ACCEPT_PAUSE_MS = 100L
-    const val PROBE_TIMEOUT_MS = 500
+  companion object {
+    private const val ANY = 0
+    private const val LOOPBACK = "127.0.0.1"
+    private const val ACCEPT_PAUSE_MS = 100L
+    private const val PROBE_TIMEOUT_MS = 500
+    private const val CONNECT_TIMEOUT_MS = 5_000
+
+    /** Of both kinds: `localhost` is either, and a browser tries the second one first. */
+    private val LOOPBACKS = listOf(LOOPBACK, "::1")
 
     /**
      * Whether somebody answers on [port]. One that listens on every address leaves the loopback
-     * free to bind on macOS, and would lose its local clients to the relay without a word.
+     * free to bind on macOS, and would lose its local clients to the relay without a word. One that
+     * listens on the other kind of loopback would keep those that come by name.
      */
-    fun isTaken(port: Int): Boolean =
-        try {
-          Socket().use { it.connect(InetSocketAddress(LOOPBACK, port), PROBE_TIMEOUT_MS) }
-          true
-        } catch (_: IOException) {
-          false
-        }
-
-    const val CONNECT_TIMEOUT_MS = 5_000
+    private fun isTaken(port: Int): Boolean = LOOPBACKS.any { host ->
+      try {
+        Socket().use { it.connect(InetSocketAddress(host, port), PROBE_TIMEOUT_MS) }
+        true
+      } catch (_: IOException) {
+        false
+      }
+    }
   }
 }
+
+/** Somebody else listens on the port. */
+internal class PortTakenException : BindException("Address already in use")

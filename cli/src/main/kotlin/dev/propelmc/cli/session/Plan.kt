@@ -7,7 +7,6 @@ import dev.propelmc.cli.config.ReloadMode
 import dev.propelmc.cli.config.RequestedMode
 import dev.propelmc.cli.config.UnsupportedRecipeException
 import dev.propelmc.cli.gradle.ProjectMetadata
-import dev.propelmc.cli.ui.TerminalUI
 
 /** One build of the plugin, and the server it needs. */
 internal class Plan(
@@ -47,29 +46,12 @@ internal class Plan(
 
 /** Works out the [Plan] for the project as it is. */
 internal class Planner(
-    private val ui: TerminalUI,
     private val requested: RequestedMode,
     private val recipe: ProjectRecipe,
     private val build: ProjectBuild,
 ) {
   /** Plans for what was just [compiled]. Costs nothing, so every round can ask. */
   fun plan(compiled: ProjectMetadata): Plan {
-    recipe.plugin = compiled
-    return planFor(compiled)
-  }
-
-  /**
-   * What [plan] is likely to come to, by what the last build left behind, for whoever cannot wait
-   * for this one. Null without a last build, and natively, where the server takes the new jar.
-   */
-  fun foresee(): Plan? =
-      try {
-        build.last()?.let(::planFor)?.takeUnless { it.isNative }
-      } catch (_: UnsupportedRecipeException) {
-        null // The round that follows says so.
-      }
-
-  private fun planFor(compiled: ProjectMetadata): Plan {
     val wanted = recipe.effective(compiled)
     val selection = ModeSelection.of(requested, wanted.server, compiled)
     val world = RecipeSynthesizer.devWorld(wanted)
@@ -78,12 +60,13 @@ internal class Planner(
   }
 
   /**
-   * [plan] with the jar that its server takes, if it takes one. Null when that could not be made,
-   * which Gradle's own output has explained by then.
+   * What [plan] is likely to come to, by what the last build left behind, for whoever cannot wait
+   * for this one. Null without a last build, and natively, where the server takes the new jar.
    */
-  fun packed(plan: Plan): Plan? {
-    if (!plan.isNative) return plan
-    val jar = ui.spin("Packaging the plugin...") { build.pack() }.metadataOrNull ?: return null
-    return Plan(jar, plan.selection, plan.recipe, plan.state)
-  }
+  fun foresee(): Plan? =
+      try {
+        build.last()?.let(::plan)?.takeUnless { it.isNative }
+      } catch (_: UnsupportedRecipeException) {
+        null // The round that follows says so.
+      }
 }

@@ -11,8 +11,10 @@ import java.io.IOException
 import java.io.OutputStream
 import java.io.PrintStream
 import java.net.URLDecoder
+import java.util.concurrent.ConcurrentHashMap
 import org.gradle.tooling.BuildCancelledException
 import org.gradle.tooling.CancellationTokenSource
+import org.gradle.tooling.ConfigurableLauncher
 import org.gradle.tooling.GradleConnectionException
 import org.gradle.tooling.GradleConnector
 import org.gradle.tooling.ProjectConnection
@@ -22,6 +24,8 @@ import org.gradle.tooling.events.ProgressEvent
 import org.gradle.tooling.events.StartEvent
 import org.gradle.tooling.events.StatusEvent
 import org.gradle.tooling.events.download.FileDownloadOperationDescriptor
+import org.gradle.tooling.events.task.TaskOperationDescriptor
+import org.gradle.tooling.model.gradle.GradleBuild
 
 /** A build's `metadata.json`, written by the Gradle plugin's `propelMetadata*` tasks. */
 data class ProjectMetadata(
@@ -93,6 +97,14 @@ sealed class MetadataResult {
     get() = (this as? Success)?.metadata
 }
 
+/**
+ * Another project of the same Gradle build that has a part in building the plugin, or something
+ * else that the server takes. [builtSince] is when the first build began that it was seen in: what
+ * is older than that is in what came of it. With [onlyScripts], it is a project whose scripts can
+ * change what others build, but nothing is made of its sources.
+ */
+data class SiblingProject(val dir: File, val builtSince: Long, val onlyScripts: Boolean = false)
+
 internal data class CompileError(val file: String, val line: Int, val message: String)
 
 open class GradleBridge
@@ -111,6 +123,10 @@ internal constructor(
     private const val MAX_FALLBACK_LINES = 10
     private const val METADATA_FILE = "build/propel/metadata.json"
     private const val MB = 1_000_000
+
+    /** The path of the build's root project. */
+    private const val ROOT = ":"
+    private val SETTINGS = listOf("settings.gradle.kts", "settings.gradle")
 
     /** `/distributions/gradle-9.4.1-bin.zip`, of a mirror too. */
     private val DISTRIBUTION = Regex("""/gradle-([^/]+)-(?:bin|all)\.zip$""")
@@ -169,6 +185,24 @@ internal constructor(
   private var connection: ProjectConnection? = null
   @Volatile private var cancellation: CancellationTokenSource? = null
 
+  /** Where each project of the build is, by its path. Null until somebody has to know. */
+  private var directories: Map<String, File>? = null
+
+  /**
+   * The projects that had a part in the builds so far, and those above them, by their directories.
+   */
+  private val involved = mutableMapOf<File, SiblingProject>()
+
+  /**
+   * The other projects whose files make a difference: those that had a part in the builds so far,
+   * and for their scripts those above them. Whoever leaves the build stays, as that is no reason to
+   * tell of its files. After a build that got to no task, all the others are there for their
+   * scripts as well, since one of those has to be put right. Any thread may read it.
+   */
+  @Volatile
+  open var siblings: List<SiblingProject> = emptyList()
+    protected set
+
   /** What Gradle runs on: decided once, as it is the same for every build of a session. */
   private val jdk by lazy(chooseJdk)
 
@@ -207,6 +241,105 @@ internal constructor(
   }
 
   private fun run(taskName: String, stdout: OutputStream, stderr: OutputStream) {
+    val began = System.currentTimeMillis()
+    val tasks = ConcurrentHashMap.newKeySet<String>()
+    try {
+      connect()
+          .newBuild()
+          .forTasks(taskName)
+          .addProgressListener(::onDownload, OperationType.FILE_DOWNLOAD)
+          .addProgressListener({ tasks += taskOf(it) }, OperationType.TASK)
+          .setStandardOutput(stdout)
+          .setStandardError(stderr)
+          .performing { it.run() }
+    } catch (e: GradleConnectionException) {
+      // What is wrong may be in another project than this one, and is put right there.
+      if (e !is BuildCancelledException) learnSiblings(tasks, began)
+      throw e
+    }
+    learnSiblings(tasks, began)
+  }
+
+  private fun taskOf(event: ProgressEvent) =
+      listOfNotNull((event.descriptor as? TaskOperationDescriptor)?.taskPath)
+
+  /**
+   * Remembers whose [tasks] were part of a build that [began] then. Gradle tells of those that had
+   * nothing to do as well.
+   */
+  private fun learnSiblings(tasks: Set<String>, began: Long) {
+    if (tasks.isEmpty()) {
+      val others = scriptDirectories().map { SiblingProject(it, began, onlyScripts = true) }
+      siblings = merged(others + involved.values)
+      return
+    }
+    val parts = tasks.mapTo(mutableSetOf()) { it.substringBeforeLast(':').ifEmpty { ROOT } }
+    // Their scripts can be about everything below them, as those of the root usually are.
+    val above = parts.flatMapTo(mutableSetOf(), ::projectsAbove) - parts
+    // The root alone is this one, as it is this one that was built.
+    if (parts.size + above.size > 1) {
+      val dirs = directories ?: readDirectories()?.also { directories = it } ?: return
+      // An included build's projects are not found, as their paths are none of this build's.
+      val seen =
+          above.mapNotNull(dirs::get).map { SiblingProject(it, began, onlyScripts = true) } +
+              parts.mapNotNull(dirs::get).map { SiblingProject(it, began) }
+      merged(seen + involved.values).associateByTo(involved) { it.dir }
+    }
+    siblings = involved.values.sortedBy { it.dir }
+  }
+
+  /** [projects] but this one, each once: as the one that was seen first, but for its sources. */
+  private fun merged(projects: List<SiblingProject>): List<SiblingProject> =
+      projects
+          .filter { it.dir != projectDir.normalize() }
+          .groupBy { it.dir }
+          .map { (_, same) ->
+            val withSources = same.filterNot { it.onlyScripts }
+            withSources.ifEmpty { same }.minBy { it.builtSince }
+          }
+          .sortedBy { it.dir }
+
+  /** `:libs` and the root for `:libs:api`. */
+  private fun projectsAbove(path: String): List<String> =
+      generateSequence(path) { it.substringBeforeLast(':', "").ifEmpty { null } }.drop(1).toList() +
+          ROOT
+
+  /**
+   * Where the scripts are that a build runs before its tasks: in every project, or if not even the
+   * settings can be read, in the directories up to the one that has them.
+   */
+  private fun scriptDirectories(): Collection<File> {
+    readDirectories()?.let {
+      return it.values
+    }
+    val here = generateSequence(projectDir.absoluteFile.normalize()) { it.parentFile }.toList()
+    val root = here.indexOfFirst { dir -> SETTINGS.any { File(dir, it).isFile } }
+    return here.take(root + 1)
+  }
+
+  /**
+   * Where every project of the build is, by its path. Runs no script but the settings. Null when
+   * that fails, and the next build asks again.
+   */
+  private fun readDirectories(): Map<String, File>? =
+      try {
+        val projects = connect().model(GradleBuild::class.java).performing { it.get() }.projects
+        projects.associate { it.path to asSeenFromHere(it.projectDirectory.canonicalFile) }
+      } catch (_: GradleConnectionException) {
+        null
+      }
+
+  /**
+   * [dir] by way of this project's directory as the session has it, so that both are told in the
+   * same way where a link leads to them. Not where the link is to this project alone.
+   */
+  private fun asSeenFromHere(dir: File): File =
+      projectDir.resolve(dir.relativeToOrSelf(projectDir.canonicalFile)).normalize().takeIf {
+        it.canonicalFile == dir
+      } ?: dir
+
+  /** Has Gradle do [work], for as long as nobody cancels it, on the JDK of every other build. */
+  private fun <T : ConfigurableLauncher<T>, R> T.performing(work: (T) -> R): R {
     val source = GradleConnector.newCancellationTokenSource()
     cancellation = source
     // The Tooling API prints the address and a row of dots when it downloads Gradle, right into the
@@ -214,15 +347,8 @@ internal constructor(
     val screen = System.out
     System.setOut(PrintStream(OutputStream.nullOutputStream()))
     try {
-      connect()
-          .newBuild()
-          .apply { (jdk as? BuildJdk.Choice.Home)?.let { setJavaHome(it.path.toFile()) } }
-          .forTasks(taskName)
-          .withCancellationToken(source.token())
-          .addProgressListener(::onDownload, OperationType.FILE_DOWNLOAD)
-          .setStandardOutput(stdout)
-          .setStandardError(stderr)
-          .run()
+      (jdk as? BuildJdk.Choice.Home)?.let { setJavaHome(it.path.toFile()) }
+      return work(withCancellationToken(source.token()))
     } catch (
         @Suppress("TooGenericExceptionCaught") // The Tooling API wraps an interrupt, or passes it
         // on although it declares none, and goes on building either way.
@@ -375,5 +501,6 @@ internal constructor(
   protected open fun doClose() {
     connection?.close()
     connection = null
+    directories = null
   }
 }
