@@ -104,7 +104,8 @@ class FailuresTest {
   @Test
   fun `without disk space, it is the disk that needs some`() {
     val macs = "space for a memory dump in /Volumes/x/propel/snapshots"
-    for ((os, space) in listOf("Mac OS X" to macs, "Windows 11" to dumpSpace, "Linux" to dumpSpace)) {
+    for ((os, space) in
+        listOf("Mac OS X" to macs, "Windows 11" to dumpSpace, "Linux" to dumpSpace)) {
       assertEquals(
           listOf("Propel has no room for another server", "Free disk space on this machine"),
           failure(outOf("MiB", space), os),
