@@ -54,6 +54,10 @@ internal class PropelApiException(
   val isOutOfDisk: Boolean
     get() = word("resource")?.startsWith(DUMP_SPACE) == true
 
+  /** [isOutOfDisk], of a Linux system's: on a Mac that is the VM of a runtime before 0.4. */
+  val isOutOfVmDisk: Boolean
+    get() = word("resource")?.startsWith("$DUMP_SPACE/var/lib/propel") == true
+
   /** Whether there is no such thing, or not any more. */
   val isNotFound: Boolean
     get() = code == NOT_FOUND

@@ -86,6 +86,8 @@ private fun runtimeFailure(e: PropelApiException, os: String): Failure? =
               listOf(
                   when {
                     e.isOutOfSlots -> STOP_OTHERS
+                    e.isOutOfVmDisk && isMac(os) ->
+                        "Free disk space in Propel's VM, or run 'propel update', which does without that VM"
                     e.isOutOfDisk -> "Free disk space on this machine"
                     else -> memoryHint(os)
                   }
@@ -103,11 +105,13 @@ private fun runtimeFailure(e: PropelApiException, os: String): Failure? =
 private fun memoryHint(os: String): String =
     when {
       // Only a runtime before 0.4 runs out of it, whose VM nothing sizes any more.
-      os.startsWith("Mac", ignoreCase = true) -> STOP_OTHERS
+      isMac(os) -> "$STOP_OTHERS, or run 'propel update': memory is then the whole Mac's"
       os.startsWith("Windows", ignoreCase = true) ->
           "$STOP_OTHERS, or give WSL more memory in %UserProfile%\\.wslconfig"
       else -> "$STOP_OTHERS, or free memory on this machine"
     }
+
+private fun isMac(os: String) = os.startsWith("Mac", ignoreCase = true)
 
 private const val STOP_OTHERS = "Stop other Propel servers"
 

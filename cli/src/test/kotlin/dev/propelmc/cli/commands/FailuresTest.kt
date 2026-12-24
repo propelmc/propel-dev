@@ -77,7 +77,10 @@ class FailuresTest {
     // It can't be written to the disk either, but RAM is what is short.
     val full = outOf("MiB", "build RAM (nor can the memory be staged on disk: $dumpSpace)")
     assertEquals(
-        listOf("Propel has no room for another server", "Stop other Propel servers"),
+        listOf(
+            "Propel has no room for another server",
+            "Stop other Propel servers, or run 'propel update': memory is then the whole Mac's",
+        ),
         failure(full, "Mac OS X"),
     )
     assertEquals(
@@ -100,13 +103,22 @@ class FailuresTest {
 
   @Test
   fun `without disk space, it is the disk that needs some`() {
-    for (os in listOf("Mac OS X", "Windows 11", "Linux")) {
+    val macs = "space for a memory dump in /Volumes/x/propel/snapshots"
+    for ((os, space) in listOf("Mac OS X" to macs, "Windows 11" to dumpSpace, "Linux" to dumpSpace)) {
       assertEquals(
           listOf("Propel has no room for another server", "Free disk space on this machine"),
-          failure(outOf("MiB", dumpSpace), os),
+          failure(outOf("MiB", space), os),
           os,
       )
     }
+    // The disk of the VM that a runtime before 0.4 has there.
+    assertEquals(
+        listOf(
+            "Propel has no room for another server",
+            "Free disk space in Propel's VM, or run 'propel update', which does without that VM",
+        ),
+        failure(outOf("MiB", dumpSpace), "Mac OS X"),
+    )
   }
 
   @Test
