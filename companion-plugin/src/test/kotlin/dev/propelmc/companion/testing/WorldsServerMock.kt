@@ -89,5 +89,8 @@ internal class WorldsServerMock(val root: File, private val modern: Boolean = fa
 
   companion object {
     const val VOID = "_propel_void"
+
+    /** Whether the server's legacy materials were ever asked for in this JVM. */
+    @Volatile var hasLegacyMaterials = false
   }
 }

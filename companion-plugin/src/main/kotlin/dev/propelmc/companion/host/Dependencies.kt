@@ -73,6 +73,13 @@ class Dependencies(
   var haveStarted = false
     private set
 
+  /**
+   * Whether the companion will load plugins, in this server or in those from its snapshot. Not in
+   * native mode, where Paper has loaded them all once it has [started][serverStarted].
+   */
+  val areToCome: Boolean
+    get() = list.isFile || project.isFile || names.isEmpty()
+
   private val list = File(directory, LIST)
   private val project = File(directory, PROJECT)
   private val late = LatePlugins(server, logger)

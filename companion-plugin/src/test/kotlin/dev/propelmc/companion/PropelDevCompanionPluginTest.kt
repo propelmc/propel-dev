@@ -173,6 +173,13 @@ class PropelDevCompanionPluginTest {
   }
 
   @Test
+  fun `a server that plugins are to come to sets up the legacy materials as it is ready`() {
+    server.pluginManager.callEvent(ServerLoadEvent(ServerLoadEvent.LoadType.STARTUP))
+
+    tickUntil { WorldsServerMock.hasLegacyMaterials }
+  }
+
+  @Test
   fun `the CLI hears whose data it keeps`() {
     metadata.publish(version = 1)
     val directory =

@@ -142,6 +142,7 @@ class DependenciesTest {
     val dependencies = secondStart(*everything)
     assertEquals(listOf("Core", "Chat", "Economy", "Trains", "Coasters"), dependencies.names)
     assertFalse(dependencies.haveStarted)
+    assertTrue(dependencies.areToCome)
     assertNull(server.pluginManager.getPlugin("Trains"), "the snapshot is without them")
     data("Trains", "what the last server had")
     dependencies.startBeforePlugin()
@@ -443,6 +444,19 @@ class DependenciesTest {
     )
   }
 
+  @Test
+  fun `plugins are to come to a server that has none, and to one of a project`() {
+    server.install("Companion")
+    server.start("Companion")
+    assertTrue(dependencies().also { it.serverStarted(companion) }.areToCome)
+
+    nextServer()
+    server.install("Maps")
+    develops("Trains")
+    server.start("Maps", "Companion")
+    assertTrue(dependencies().also { it.serverStarted(companion) }.areToCome)
+  }
+
   // ── Native ──────────────────────────────────────────────────────────
 
   @Test
@@ -457,6 +471,7 @@ class DependenciesTest {
 
     assertEquals(everything.toSet(), dependencies.names.toSet())
     assertTrue(dependencies.haveStarted)
+    assertFalse(dependencies.areToCome)
     assertTrue(dependencies.cameUp("Coasters"))
     assertFalse(dependencies.cameUp("Trains"))
     assertEquals(dependencies.names.reversed(), dependencies.stopOrder("Maps"))

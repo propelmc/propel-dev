@@ -139,7 +139,10 @@ In dynamic mode the snapshot is made in two layers:
   the recipe describes the server: its properties, JVM, VM and network, the files outside `plugins/`,
   and what `propel.lock` pins of it (`lockOfServer`). Every project with the same of these asks for the
   same, to the letter. It is the one time that Paper starts, and that Propel's `warmup_join` is paid:
-  every server from here on has what the first player needs. Its id is in `SnapshotIdCache`, so a
+  every server from here on has what the first player needs. So it has the server's support for
+  materials from before 1.13, which the companion has set up beside that join
+  (`prepareLegacyMaterials`), as the first plugin that wants one would otherwise wait for it in each
+  reload. Its id is in `SnapshotIdCache`, so a
   session that finds it there asks Propel only whether it still has it.
 - **Layer 1** is a server from layer 0 in which the companion has loaded the plugins that don't wait,
   with their files (`installPlugins`), as a checkpoint. Its name, `dev-l1-<hash>`, says all that is in
