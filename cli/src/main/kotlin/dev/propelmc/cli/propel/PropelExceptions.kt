@@ -48,8 +48,11 @@ internal class PropelApiException(
 
   /** Whether servers are what there is no room for, not memory: more memory gives none. */
   val isOutOfSlots: Boolean
-    get() =
-        details?.get("unit")?.takeIf { it.isJsonPrimitive }?.asString in setOf("slots", "instances")
+    get() = word("unit") in setOf("slots", "instances")
+
+  /** Whether disk space is what there is too little of, for a server's memory, not RAM. */
+  val isOutOfDisk: Boolean
+    get() = word("resource")?.startsWith(DUMP_SPACE) == true
 
   /** Whether there is no such thing, or not any more. */
   val isNotFound: Boolean
@@ -65,6 +68,9 @@ internal class PropelApiException(
   /** What the server logged while `expect_not_matched` was waited for. */
   val output: List<String>
     get() = lines("lines")
+
+  private fun word(name: String): String? =
+      details?.get(name)?.takeIf { it.isJsonPrimitive }?.asString
 
   private fun lines(name: String): List<String> =
       details
@@ -95,6 +101,9 @@ internal class PropelApiException(
     /** The snapshot was taken on a host that differs from this one, or by another Propel. */
     private const val SNAPSHOT_STALE = "snapshot_stale"
     private const val UNSUPPORTED_SNAPSHOT = "unsupported_snapshot"
+
+    /** What `details.resource` begins with when a disk is short; its directory follows. */
+    private const val DUMP_SPACE = "space for a memory dump in "
 
     private const val RECIPE_INVALID = "recipe_invalid"
     private const val DOWNLOAD_FAILED = "download_failed"

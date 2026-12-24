@@ -10,8 +10,8 @@ Propel's own CLI, which installs it as its `dev` module: `propel dev ARGS…` ru
 with `PROPEL_BIN`, `PROPEL_ENGINE`, `PROPEL_HOME`, `PROPEL_HOST`, `PROPEL_JSON`, `PROPEL_QUIET` and
 `PROPEL_VERBOSE` set as the user's `propel` has them, and `propel doctor` runs `propel-dev --doctor
 --json` (`commands/Doctor`). The runtime is the engine binary (`propel-engine`), which Propel Dev
-only ever runs as `connect --json`; a user is never told to run it, only `propel doctor`, `propel
-update` or `propel config`.
+only ever runs as `connect --json`; a user is never told to run it, only `propel doctor` or `propel
+update`.
 
 The boundary: **Propel owns servers** (VMs, snapshots, downloading Paper and plugins, ports, logs)
 and **Propel Dev owns the loop** (Gradle, file watching, patching, the dev world, scaffolding, the
