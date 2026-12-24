@@ -36,12 +36,12 @@ internal fun TerminalUI.readRecipe(projectDir: File): PropelToml? =
 internal class Failure(val headline: String, val hints: List<String> = emptyList())
 
 /**
- * What [e] comes to for the user. Decided by the class and Propel's error code alone, never by the
- * runtime's words: those may name its own commands, and a user of Propel Dev has only `propel`. So
- * what is about the runtime itself is said here, with the `propel` command that helps: `propel
- * doctor` when it does not answer, `propel update` when it does not match, `propel config` when it
- * has no room. What is about the user's recipe, server or plugins keeps Propel's words. With `-v`
- * ([verbose]) the runtime's own words follow.
+ * What [e] comes to for the user. Decided by the class, Propel's error code and its details, never
+ * by the runtime's words: those may name its own commands, and a user of Propel Dev has only
+ * `propel`. So what is about the runtime itself is said here, with what helps: `propel doctor` when
+ * it does not answer, `propel update` when it does not match, and what makes room when it has none.
+ * What is about the user's recipe, server or plugins keeps Propel's words. With `-v` ([verbose])
+ * the runtime's own words follow.
  */
 internal fun failureOf(
     e: IOException,
@@ -83,7 +83,15 @@ private fun runtimeFailure(e: PropelApiException, os: String): Failure? =
       PropelApiException.CAPACITY_EXHAUSTED ->
           Failure(
               "Propel has no room for another server",
-              listOf(if (e.isOutOfSlots) STOP_OTHERS else roomHint(os)),
+              listOf(
+                  when {
+                    e.isOutOfSlots -> STOP_OTHERS
+                    e.isOutOfVmDisk && isMac(os) ->
+                        "Free disk space in Propel's VM, or run 'propel update', which does without that VM"
+                    e.isOutOfDisk -> "Free disk space on this machine"
+                    else -> memoryHint(os)
+                  }
+              ),
           )
       PropelApiException.IN_USE ->
           Failure("Propel is still busy with it", listOf("Try again once it is done"))
@@ -92,16 +100,18 @@ private fun runtimeFailure(e: PropelApiException, os: String): Failure? =
 
 /**
  * Where the memory for servers comes from on [os]. **Mirrors `propel config` (`src/commands/
- * config.rs` of `propelmc/propel`)**, which sets it on macOS and says where it is set on Windows.
+ * config.rs` of `propelmc/propel`)**, which says where it is set on Windows.
  */
-private fun roomHint(os: String): String =
+private fun memoryHint(os: String): String =
     when {
-      os.startsWith("Mac", ignoreCase = true) ->
-          "$STOP_OTHERS, or give Propel more memory: 'propel config --memory <GiB>'"
+      // Only a runtime before 0.4 runs out of it, whose VM nothing sizes any more.
+      isMac(os) -> "$STOP_OTHERS, or run 'propel update': memory is then the whole Mac's"
       os.startsWith("Windows", ignoreCase = true) ->
           "$STOP_OTHERS, or give WSL more memory in %UserProfile%\\.wslconfig"
       else -> "$STOP_OTHERS, or free memory on this machine"
     }
+
+private fun isMac(os: String) = os.startsWith("Mac", ignoreCase = true)
 
 private const val STOP_OTHERS = "Stop other Propel servers"
 

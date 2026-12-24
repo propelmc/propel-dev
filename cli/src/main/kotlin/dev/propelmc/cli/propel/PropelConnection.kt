@@ -10,9 +10,9 @@ import java.nio.file.Path
 
 /**
  * Finds the runtime and makes sure that it runs. **Mirrors `propel-engine connect --json` in
- * `docs/api-v1.md` of `propelmc/engine`**, which is the one way to learn where it is: on macOS and
- * Windows it lives in a VM that goes to sleep when nobody uses it, and `connect` wakes that,
- * upgrades it and copies its token out.
+ * `docs/api-v1.md` of `propelmc/engine`**, which is the one way to learn where it is: on Windows it
+ * lives in a WSL distro, on macOS it is a program of the user's on a Unix socket. Both end when
+ * nobody uses them, and `connect` starts and upgrades them, and on Windows copies the token out.
  *
  * What `connect` said, the endpoint and the token's file, is kept for as long as this lives, which
  * is a session. It is asked again only when that endpoint does not answer, is going down or refuses

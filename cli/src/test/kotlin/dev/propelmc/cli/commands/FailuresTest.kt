@@ -1,6 +1,6 @@
 package dev.propelmc.cli.commands
 
-import com.google.gson.JsonParser
+import com.google.gson.JsonObject
 import dev.propelmc.cli.propel.PropelApiException
 import dev.propelmc.cli.propel.PropelProtocolException
 import dev.propelmc.cli.propel.PropelTooOldException
@@ -17,6 +17,20 @@ class FailuresTest {
 
   private fun api(code: String, message: String = engineWords) =
       PropelApiException(503, code, message)
+
+  private val dumpSpace = "space for a memory dump in /var/lib/propel/staging"
+
+  private fun outOf(unit: String, resource: String) =
+      PropelApiException(
+          503,
+          "capacity_exhausted",
+          engineWords,
+          details =
+              JsonObject().apply {
+                addProperty("unit", unit)
+                addProperty("resource", resource)
+              },
+      )
 
   private fun failure(e: IOException, os: String = "Linux", verbose: Boolean = false) =
       failureOf(e, os, verbose).let { listOf(it.headline) + it.hints }
@@ -59,12 +73,13 @@ class FailuresTest {
   }
 
   @Test
-  fun `without room, each system says where room comes from`() {
-    val full = api("capacity_exhausted")
+  fun `without memory, each system says where memory comes from`() {
+    // It can't be written to the disk either, but RAM is what is short.
+    val full = outOf("MiB", "build RAM (nor can the memory be staged on disk: $dumpSpace)")
     assertEquals(
         listOf(
             "Propel has no room for another server",
-            "Stop other Propel servers, or give Propel more memory: 'propel config --memory <GiB>'",
+            "Stop other Propel servers, or run 'propel update': memory is then the whole Mac's",
         ),
         failure(full, "Mac OS X"),
     )
@@ -78,14 +93,33 @@ class FailuresTest {
   @Test
   fun `without a server slot, more memory is no help`() {
     for (unit in listOf("slots", "instances")) {
-      val details = JsonParser.parseString("{\"unit\":\"$unit\"}").asJsonObject
-      val full = PropelApiException(503, "capacity_exhausted", engineWords, details = details)
       assertEquals(
           listOf("Propel has no room for another server", "Stop other Propel servers"),
-          failure(full, "Mac OS X"),
+          failure(outOf(unit, "network slots")),
           unit,
       )
     }
+  }
+
+  @Test
+  fun `without disk space, it is the disk that needs some`() {
+    val macs = "space for a memory dump in /Volumes/x/propel/snapshots"
+    for ((os, space) in
+        listOf("Mac OS X" to macs, "Windows 11" to dumpSpace, "Linux" to dumpSpace)) {
+      assertEquals(
+          listOf("Propel has no room for another server", "Free disk space on this machine"),
+          failure(outOf("MiB", space), os),
+          os,
+      )
+    }
+    // The disk of the VM that a runtime before 0.4 has there.
+    assertEquals(
+        listOf(
+            "Propel has no room for another server",
+            "Free disk space in Propel's VM, or run 'propel update', which does without that VM",
+        ),
+        failure(outOf("MiB", dumpSpace), "Mac OS X"),
+    )
   }
 
   @Test
