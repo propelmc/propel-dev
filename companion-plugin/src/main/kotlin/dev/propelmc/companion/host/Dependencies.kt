@@ -78,7 +78,7 @@ class Dependencies(
    * native mode, where Paper has loaded them all once it has [started][serverStarted].
    */
   val areToCome: Boolean
-    get() = list.isFile || project.isFile || names.isEmpty()
+    get() = !haveStarted || names.isEmpty()
 
   private val list = File(directory, LIST)
   private val project = File(directory, PROJECT)

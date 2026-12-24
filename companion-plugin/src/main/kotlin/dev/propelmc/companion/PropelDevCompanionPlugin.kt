@@ -5,7 +5,6 @@ import dev.propelmc.companion.host.InnerPluginHost
 import dev.propelmc.companion.host.PluginInstaller
 import dev.propelmc.companion.host.ReflectionProbe
 import java.io.File
-import kotlin.concurrent.thread
 import org.bukkit.command.Command
 import org.bukkit.command.CommandSender
 import org.bukkit.event.EventHandler
@@ -76,6 +75,8 @@ open class PropelDevCompanionPlugin : JavaPlugin() {
     server.pluginManager.registerEvents(SaveProtectionListener(handler), this)
     server.pluginManager.registerEvents(loginLatch, this)
     server.pluginManager.registerEvents(otherDimensions, this)
+    val legacyMaterials = LegacyMaterials()
+    server.pluginManager.registerEvents(legacyMaterials, this)
     val router = DevWorldRouter(server) { metadata.current.devWorld }
     for (listener in router.listeners()) server.pluginManager.registerEvents(listener, this)
     // ServerLoadEvent fires once every plugin is loaded and the server is fully started; onEnable
@@ -85,7 +86,7 @@ open class PropelDevCompanionPlugin : JavaPlugin() {
           @EventHandler
           fun onServerLoad(@Suppress("UNUSED_PARAMETER") event: ServerLoadEvent) {
             dependencies.serverStarted(this@PropelDevCompanionPlugin)
-            if (dependencies.areToCome) prepareLegacyMaterials()
+            if (dependencies.areToCome) legacyMaterials.prepare()
             socket.markServerReady()
           }
         },
@@ -97,29 +98,6 @@ open class PropelDevCompanionPlugin : JavaPlugin() {
     // and Paper logs it and disables the companion.
     val port = socket.start()
     logger.info("Listening for the propel-dev CLI on port $port")
-  }
-
-  /**
-   * Has the server set up its support for the materials from before 1.13, which it otherwise does
-   * as the first plugin asks for one: seconds, in the middle of a reload, and again after each.
-   * From here on, every server has it from its snapshot. Paper has no other way to ask for it, and
-   * a server that keeps it elsewhere does it as ever.
-   *
-   * It is one class's initializer, which only reads what the server has set up by now, so a thread
-   * of its own can run it while Propel's warmup player joins. A plugin that wants it meanwhile
-   * waits for it, and what is left of it as the snapshot is taken goes on in each server.
-   */
-  private fun prepareLegacyMaterials() {
-    val name = "${server.javaClass.packageName}.legacy.CraftLegacy"
-    thread(name = "PropelDev legacy materials", isDaemon = true) {
-      try {
-        Class.forName(name, true, server.javaClass.classLoader)
-      } catch (e: ReflectiveOperationException) {
-        logger.fine("No legacy materials: $e")
-      } catch (e: LinkageError) {
-        logger.fine("No legacy materials: $e")
-      }
-    }
   }
 
   /**

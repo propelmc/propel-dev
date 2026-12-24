@@ -53,6 +53,10 @@ over with every fresh server. The session tells you when one of them has saved s
 way. To keep it, name the plugin in your `softdepend`, or use `--mode native`, which keeps the data of all.
 What a plugin saves only as the server stops is lost without a word.
 
+A server gets its support for materials from before 1.13 with the snapshot, so a plugin that asks for one
+doesn't make each reload wait for it. Paper's warning about that (`Initializing Legacy Material Support`)
+is then only in the snapshot's log. A regular server has both, the warning and the wait of a few seconds.
+
 Some plugins can only load as a server starts, so native mode alone keeps their data, and that of the
 plugins they need. These are the ones with a `paper-plugin.yml` that
 

@@ -4,6 +4,7 @@ import com.google.gson.Gson
 import dev.propelmc.companion.testing.JarServer
 import dev.propelmc.companion.testing.SampleLog
 import dev.propelmc.companion.testing.SamplePlugin
+import dev.propelmc.companion.testing.listAsWaiting
 import dev.propelmc.companion.testing.pluginJar
 import dev.propelmc.companion.testing.recordingLogger
 import java.io.File
@@ -445,10 +446,17 @@ class DependenciesTest {
   }
 
   @Test
-  fun `plugins are to come to a server that has none, and to one of a project`() {
+  fun `plugins are to come to a server that has none, one of a project, and one where some wait`() {
     server.install("Companion")
     server.start("Companion")
     assertTrue(dependencies().also { it.serverStarted(companion) }.areToCome)
+
+    nextServer()
+    server.install("Maps")
+    listAsWaiting(waiting, "Trains")
+    server.start("Maps", "Companion")
+    assertTrue(dependencies().also { it.serverStarted(companion) }.areToCome)
+    File(waiting, "plugins.json").delete()
 
     nextServer()
     server.install("Maps")
