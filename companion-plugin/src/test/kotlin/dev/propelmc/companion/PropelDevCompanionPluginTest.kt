@@ -10,12 +10,16 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import org.bukkit.event.player.AsyncPlayerPreLoginEvent
 import org.bukkit.event.server.ServerLoadEvent
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -170,6 +174,41 @@ class PropelDevCompanionPluginTest {
     assertTrue(handshake("secret")!!.contains("\"serverReady\":false"))
     server.pluginManager.callEvent(ServerLoadEvent(ServerLoadEvent.LoadType.STARTUP))
     assertTrue(handshake("secret")!!.contains("\"serverReady\":true"))
+  }
+
+  @Test
+  fun `the warmup player leaves once the server has its legacy materials`() {
+    val mayFinish = CountDownLatch(1)
+    val asked = CountDownLatch(1)
+    var isDone = false
+    server.onLegacyMaterial = {
+      asked.countDown()
+      mayFinish.await()
+      Thread.sleep(50)
+      isDone = true
+    }
+    server.pluginManager.callEvent(ServerLoadEvent(ServerLoadEvent.LoadType.STARTUP))
+    assertTrue(asked.await(5, TimeUnit.SECONDS), "nobody asked for one")
+
+    server.addPlayer("Steve").disconnect()
+    assertFalse(isDone, "somebody else doesn't wait")
+
+    val warmup = server.addPlayer(DeployLoginLatch.WARMUP_PLAYER)
+    mayFinish.countDown()
+    warmup.disconnect()
+    assertTrue(isDone, "the snapshot would be taken without them")
+  }
+
+  @Test
+  fun `a server that has its plugins leaves the legacy materials to them`() {
+    val askedBy = CopyOnWriteArrayList<Thread>()
+    server.onLegacyMaterial = { askedBy += Thread.currentThread() }
+    MockBukkit.createMockPlugin("Trains")
+
+    server.pluginManager.callEvent(ServerLoadEvent(ServerLoadEvent.LoadType.STARTUP))
+    server.addPlayer(DeployLoginLatch.WARMUP_PLAYER).disconnect()
+
+    assertEquals(emptyList<Thread>(), askedBy)
   }
 
   @Test

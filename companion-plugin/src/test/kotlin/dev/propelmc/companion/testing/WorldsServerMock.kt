@@ -1,9 +1,11 @@
 package dev.propelmc.companion.testing
 
 import java.io.File
+import org.bukkit.Material
 import org.bukkit.World
 import org.bukkit.WorldCreator
 import org.bukkit.command.CommandSender
+import org.mockbukkit.mockbukkit.util.UnsafeValuesMock
 import org.mockbukkit.mockbukkit.world.WorldMock
 
 /**
@@ -35,6 +37,21 @@ internal class WorldsServerMock(val root: File, private val modern: Boolean = fa
     commands += commandLine
     return true
   }
+
+  /** Runs as somebody asks for a material from before 1.13, on their thread. */
+  @Volatile var onLegacyMaterial: () -> Unit = {}
+
+  private val unsafe =
+      object : UnsafeValuesMock() {
+        override fun fromLegacy(material: Material?): Material? {
+          onLegacyMaterial()
+          return Material.STONE
+        }
+      }
+
+  // Nullable, as MockBukkit asks for it before this class has its fields.
+  @Suppress("DEPRECATION", "UNNECESSARY_SAFE_CALL", "USELESS_ELVIS")
+  override fun getUnsafe(): UnsafeValuesMock = unsafe ?: super.getUnsafe()
 
   override fun getPluginsFolder() = File(root, "plugins")
 

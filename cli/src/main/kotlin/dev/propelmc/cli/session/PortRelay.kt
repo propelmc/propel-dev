@@ -47,14 +47,13 @@ internal class PortRelay(port: Int) : AutoCloseable {
 
   private val open: MutableSet<Socket> = ConcurrentHashMap.newKeySet()
 
-  init {
-    daemon("accept", ::accept)
-  }
+  private val acceptor = daemon("accept", ::accept)
 
   private fun accept() {
     while (!server.isClosed) {
       try {
         val client = server.accept()
+        open += client
         daemon("connect") { connect(client) }
       } catch (_: IOException) {
         // Closed, or out of something that will be there again, such as file descriptors.
@@ -65,8 +64,9 @@ internal class PortRelay(port: Int) : AutoCloseable {
 
   private fun connect(client: Socket) {
     val upstream = Socket()
-    open += listOf(client, upstream)
+    open += upstream
     try {
+      if (server.isClosed) throw IOException("too late for close() to end this one")
       val to = target ?: throw IOException("there is no server")
       upstream.connect(InetSocketAddress(to.host, to.port), CONNECT_TIMEOUT_MS)
       listOf(client, upstream).forEach { it.tcpNoDelay = true }
@@ -104,8 +104,11 @@ internal class PortRelay(port: Int) : AutoCloseable {
     }
   }
 
+  /** The port is free once this returns. */
   override fun close() {
     server.close()
+    // Linux keeps the port open, and answers there, until nobody waits for a connection any more.
+    acceptor.join(CLOSE_TIMEOUT_MS)
     hangUp(*open.toTypedArray())
   }
 
@@ -121,6 +124,7 @@ internal class PortRelay(port: Int) : AutoCloseable {
     private const val ACCEPT_PAUSE_MS = 100L
     private const val PROBE_TIMEOUT_MS = 500
     private const val CONNECT_TIMEOUT_MS = 5_000
+    private const val CLOSE_TIMEOUT_MS = 1_000L
 
     /** Of both kinds: `localhost` is either, and a browser tries the second one first. */
     private val LOOPBACKS = listOf(LOOPBACK, "::1")

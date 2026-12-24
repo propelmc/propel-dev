@@ -75,6 +75,8 @@ open class PropelDevCompanionPlugin : JavaPlugin() {
     server.pluginManager.registerEvents(SaveProtectionListener(handler), this)
     server.pluginManager.registerEvents(loginLatch, this)
     server.pluginManager.registerEvents(otherDimensions, this)
+    val legacyMaterials = LegacyMaterials()
+    server.pluginManager.registerEvents(legacyMaterials, this)
     val router = DevWorldRouter(server) { metadata.current.devWorld }
     for (listener in router.listeners()) server.pluginManager.registerEvents(listener, this)
     // ServerLoadEvent fires once every plugin is loaded and the server is fully started; onEnable
@@ -84,6 +86,7 @@ open class PropelDevCompanionPlugin : JavaPlugin() {
           @EventHandler
           fun onServerLoad(@Suppress("UNUSED_PARAMETER") event: ServerLoadEvent) {
             dependencies.serverStarted(this@PropelDevCompanionPlugin)
+            if (dependencies.areToCome) legacyMaterials.prepare()
             socket.markServerReady()
           }
         },

@@ -151,6 +151,15 @@ class PortRelayTest {
   }
 
   @Test
+  fun `the port is free as soon as the relay is closed`() {
+    // Linux had it answer for a moment longer, now and then.
+    repeat(300) {
+      val port = PortRelay(0).use { it.address.port }
+      assertThrows(IOException::class.java) { Socket("127.0.0.1", port).close() }
+    }
+  }
+
+  @Test
   fun `a port that is taken is refused`() {
     assertThrows(PortTakenException::class.java) { PortRelay(relay.address.port) }
   }
