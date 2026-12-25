@@ -70,7 +70,7 @@ internal class ReloadLoop(
 ) {
   private val planner = Planner(options.mode, recipe, build)
   private val runs = BuildRuns(ui, build, recipe)
-  private val notices = PluginNotices(ui, host::split)
+  private val notices = PluginNotices(ui, host::split, host::logOf)
   private val problems = Problems(ui)
   private val states =
       StateKeeper(
@@ -168,6 +168,7 @@ internal class ReloadLoop(
   private fun take(changes: Changes) {
     if (changes.force) build.forget() else build.changed(changes.files)
     if (changes.server || recipe.mustReload) {
+      notices.serverChanged()
       undelivered += changes.files
       val before = recipe.declared?.files.orEmpty()
       recipe.reload()

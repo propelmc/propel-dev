@@ -49,7 +49,8 @@ natively, and there the world starts over with every change.
 The plugins that yours builds on (its `depend` and `softdepend`), and those that build on yours, start
 with it in every fresh server, and what they keep in `plugins/<name>` comes along. Their own start is
 part of every reload that is not a patch. When one of them is stuck with bad data, `d` + Enter gives it
-new data and keeps your world.
+new data and keeps your world. A plugin that hands itself to yours in its constructor, as ViaBackwards does
+to ViaVersion, comes too late for that and does not load: it needs `--mode native`.
 
 The server's other plugins are in the snapshot already, which makes a reload faster, but starts their data
 over with every fresh server. The session tells you when one of them has saved something that is lost this

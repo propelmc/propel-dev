@@ -6,6 +6,7 @@ import dev.propelmc.cli.ipc.CompanionClient
 import dev.propelmc.cli.ipc.InstallPluginsRequest
 import dev.propelmc.cli.ipc.LoadRequest
 import dev.propelmc.cli.ipc.LoadWaitResult
+import dev.propelmc.cli.ipc.NotRunning
 import dev.propelmc.cli.ipc.TransferResult
 import dev.propelmc.cli.ipc.WaitingPlugin
 import dev.propelmc.cli.ipc.WorldOpStatus
@@ -42,11 +43,8 @@ internal class Deployer(
   private val plugin = plan.metadata.pluginName
   private val sync = StateSync(state.store, companion, limits.deployMs)
 
-  /**
-   * The other plugins that the server has and does not run, once it was asked to load ours. Without
-   * the one that a [Failure] is about.
-   */
-  var notRunning: List<String> = emptyList()
+  /** The other plugins that the server has and does not run, once it was asked to load ours. */
+  var notRunning: List<NotRunning> = emptyList()
     private set
 
   /** Returns why the plugin does not run, or null when it does. */
@@ -139,10 +137,10 @@ internal class Deployer(
             return null
           }
           is LoadWaitResult.Failed -> {
-            notRunning = result.report.run { notRunning - setOfNotNull(failedDependency) }
+            notRunning = result.report.notRunning
             "$plugin did not load: ${result.message}"
           }
-          LoadWaitResult.TimedOut -> "$plugin did not load in time"
+          LoadWaitResult.TimedOut -> loadTimedOut()
           LoadWaitResult.ServerExited -> "$plugin stopped the server as it loaded"
         }
     val failed = (result as? LoadWaitResult.Failed)?.report?.failedDependency
@@ -150,6 +148,14 @@ internal class Deployer(
       "If its data is the reason, ${Key.RESET_DEPENDENCIES.howTo} starts it over"
     }
     return Failure(problem, hint ?: loadFailureHint(result))
+  }
+
+  /** Those that start with it are enabled in the same step, before it and after it. */
+  private fun loadTimedOut(): String {
+    val others = companion.dependencies - plugin
+    return if (others.isEmpty()) "$plugin did not load in time"
+    else
+        "$plugin, or a plugin that starts with it (${others.joinToString()}), took too long to load"
   }
 
   private companion object {

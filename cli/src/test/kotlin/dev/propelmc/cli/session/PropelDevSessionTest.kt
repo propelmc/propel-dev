@@ -377,6 +377,13 @@ internal class PropelDevSessionTest : SessionTestBase() {
   }
 
   @Test
+  fun `a load that takes too long is told with all that it may be`() {
+    host.behavior = FakeCompanion.Behavior(ignores = "load", dependencies = listOf("Trains"))
+    round(WAITING) { begin() }
+    assertSaid("Shop, or a plugin that starts with it (Trains), took too long to load")
+  }
+
+  @Test
   fun `a stop while the plugin loads waits for nothing`() {
     host.behavior = FakeCompanion.Behavior(ignores = "load")
     val running = begin()

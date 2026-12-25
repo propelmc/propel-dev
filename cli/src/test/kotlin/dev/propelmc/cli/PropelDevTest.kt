@@ -9,6 +9,7 @@ import dev.propelmc.cli.gradle.BuildJdk
 import dev.propelmc.cli.server.EmbeddedJars
 import dev.propelmc.cli.testing.RenderTestBase
 import dev.propelmc.cli.testing.testWarmUp
+import java.io.File
 import java.nio.file.Path
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -52,6 +53,36 @@ class PropelDevTest : RenderTestBase() {
     assertEquals(0, program.exitCode("--fresh-world", "--port", "25570"))
 
     assertEquals(listOf(null, 25570), sessions.map { it.port })
+  }
+
+  /** Whoever reads one types it. So what a text puts in quotes has to be there. */
+  @Test
+  fun `every command that a text names is there`() {
+    val names = Regex("['`]propel ([a-z][^'`\n]*)['`]")
+    val sources = listOf("cli", "companion-plugin", "gradle-plugin").map { File("../$it/src/main") }
+    val named =
+        sources
+            .flatMap { it.walk().filter { file -> file.extension == "kt" } }
+            .flatMap { file ->
+              val code = file.readLines().filterNot(::isComment).joinToString("\n")
+              names.findAll(code.replace(Regex("\" \\+\\s+\""), "")).map { it.groupValues[1] }
+            }
+            .toSet()
+
+    assertTrue("dev exec --help" in named, "$named")
+    assertEquals(emptyList<String>(), named.filterNot { isThere(it.split(' ')) })
+  }
+
+  private fun isComment(line: String) = listOf("//", "/*", "*").any(line.trim()::startsWith)
+
+  private fun isThere(words: List<String>): Boolean {
+    if (words.first() != "dev") return words.first() in PROPELS_OWN
+    val (options, names) = words.drop(1).partition { it.startsWith("--") }
+    val command =
+        if (names.firstOrNull() in listOf(null, "native")) program
+        else program.registeredSubcommands().find { it.commandName == names.first() }
+    val known = command?.registeredOptions()?.flatMap { it.names }.orEmpty() + "--help"
+    return command != null && known.containsAll(options)
   }
 
   @Test
@@ -194,5 +225,10 @@ class PropelDevTest : RenderTestBase() {
   @Test
   fun `there is no completion of its own, which propel has`() {
     assertEquals(1, program.test("--generate-completion bash").statusCode)
+  }
+
+  private companion object {
+    /** The commands of `propel` itself, by its `PLATFORM`, that every release of it has. */
+    val PROPELS_OWN = setOf("install", "update", "uninstall", "config", "doctor", "version")
   }
 }

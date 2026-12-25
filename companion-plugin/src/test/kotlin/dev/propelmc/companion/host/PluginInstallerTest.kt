@@ -15,6 +15,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.lang.reflect.Proxy
 import java.util.jar.JarFile
+import me.lucko.spark.bukkit.BukkitSparkPlugin
 import org.bukkit.WorldCreator
 import org.bukkit.event.HandlerList
 import org.junit.jupiter.api.AfterEach
@@ -250,6 +251,14 @@ class PluginInstallerTest {
         install(now = listOf(jar("Failing", "version: failing\n"))),
     )
     assertTrue(logged.any { "Could not install" in it }, "$logged")
+  }
+
+  @Test
+  fun `a spark that the server passes over for its own is no failure`() {
+    val main = BukkitSparkPlugin::class.java
+    val spark = pluginJar(File(sent, "spark.jar"), "spark", main = main)
+
+    assertEquals(listOf("Fine"), install(now = listOf(spark, jar("Fine"))).loaded)
   }
 
   @Test

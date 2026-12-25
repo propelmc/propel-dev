@@ -24,6 +24,7 @@ import dev.propelmc.cli.ui.TerminalUI
 import dev.propelmc.cli.util.rethrowInterrupt
 import java.io.File
 import java.io.IOException
+import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** How long a session waits for what, in milliseconds. Tests wait less. */
@@ -344,6 +345,20 @@ internal class ServerHost(
     }
   }
 
+  /**
+   * All that the server [id] has logged from its first start on, so also before its snapshot was
+   * taken. Nothing where Propel does not tell: it is only asked for to explain something.
+   */
+  fun logOf(id: String): List<String> {
+    val lines = Collections.synchronizedList(mutableListOf<String>())
+    try {
+      client.streamLogs(id, follow = false, from = 0) { lines += it.text }.use { it.join(LOG_MS) }
+    } catch (e: IOException) {
+      e.rethrowInterrupt()
+    }
+    return lines.toList()
+  }
+
   /** Puts a fresh server in the place of [server], to which its players are handed over. */
   fun reset(server: DevServer): DevServer {
     server.close()
@@ -512,6 +527,7 @@ internal class ServerHost(
     private const val HASH_CHARS = 12
     private const val LOOKS = 3
     private const val LOOK_PAUSE_MS = 200L
+    private const val LOG_MS = 5_000L
 
     /** What the first server of a session in [projectDir] goes by. */
     fun nameOf(projectDir: File): String =

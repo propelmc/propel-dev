@@ -39,8 +39,14 @@ data class HostLoadReport(
     val message: String? = null,
     /** The plugin it builds on that is the reason, as that one did not start. */
     val failedDependency: String? = null,
-    /** The other plugins that this server has and does not run. */
-    val notRunning: List<String> = emptyList(),
+    val notRunning: List<HostNotRunning> = emptyList(),
+)
+
+/** Another plugin that this server has and does not run. Mirror of the CLI's `NotRunning`. */
+data class HostNotRunning(
+    val name: String,
+    /** The file of one that is not even loaded, which is what the log calls it by. */
+    val jar: String? = null,
 )
 
 /** What [InnerPluginHost.handleRequest] came to. */

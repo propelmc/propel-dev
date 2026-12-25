@@ -2,6 +2,7 @@ package dev.propelmc.cli.session
 
 import dev.propelmc.cli.config.RequestedMode
 import dev.propelmc.cli.gradle.MetadataResult
+import dev.propelmc.cli.ipc.NotRunning
 import dev.propelmc.cli.testing.FakeCompanion
 import dev.propelmc.cli.testing.FakePropelHost.Problem
 import dev.propelmc.cli.testing.SessionTestBase
@@ -399,17 +400,23 @@ internal class ReloadLoopTest : SessionTestBase() {
     beginWithTrains()
     val problem = "'Trains', which it depends on, did not start"
     val trains = listOf("Trains")
+    val trainsFail =
+        listOf(
+            "[12:00:01 ERROR]: Error occurred while enabling Trains v2 (Is it up to date?)",
+            "java.lang.IllegalStateException: no tracks",
+        )
     host.behavior =
         FakeCompanion.Behavior(
             dependencies = trains,
             loadProblem = problem,
             failedDependency = "Trains",
-            notRunning = listOf("Trains", "Maps"),
+            notRunning = listOf(NotRunning("Trains")),
+            logged = trainsFail,
         )
     round(WAITING) { press('s') }
     assertSaid("Shop did not load: $problem")
     assertSaid("If its data is the reason, d + Enter starts it over")
-    assertSaid("Not running: Maps. ")
+    assertSaid("Not running: Trains (IllegalStateException: no tracks)")
 
     host.behavior = FakeCompanion.Behavior(dependencies = trains)
     round(WATCHING) { press('d') }

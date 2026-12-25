@@ -84,7 +84,7 @@ class StartOrderTest {
         ),
         SampleLog.events.filter { "hears" !in it },
     )
-    assertEquals(emptyList<String>(), dependencies.notRunning())
+    assertEquals(emptyList<HostNotRunning>(), dependencies.notRunning())
   }
 
   @Test

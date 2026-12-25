@@ -39,6 +39,7 @@ class PluginInstaller(
   private val state = File(serverRoot, PropelDevCompanionPlugin.STATE_DIR)
   private val waitingDirectory = File(state, Dependencies.DIRECTORY)
   private val late = LatePlugins(server, logger)
+  private val spark = BundledSpark(server)
 
   /** Unpacks [bundle] on the calling thread, then has the main thread do the rest. */
   fun handle(request: HostInstallPluginsRequest, bundle: InputStream) {
@@ -167,7 +168,7 @@ class PluginInstaller(
     val plugins = late.load(places)
     val names = plugins.map { it.name }
     places
-        .firstOrNull { JarDescriptor.read(it)?.node?.name !in names }
+        .firstOrNull { JarDescriptor.read(it)?.node?.name !in names && !spark.isIn(it) }
         ?.let { throw IOException("'${it.name}' did not load") }
     // As Paper starts: first those that ask for it, then the worlds, then the others.
     val (early, others) =

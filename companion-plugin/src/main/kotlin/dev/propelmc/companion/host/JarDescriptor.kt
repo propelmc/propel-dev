@@ -20,6 +20,8 @@ import org.yaml.snakeyaml.error.YAMLException
 internal class JarDescriptor(
     /** To a starting server, which goes by a `paper-plugin.yml` where there is one. */
     val node: PluginNode,
+    /** The class that both descriptors have to name, where there are two. */
+    val main: String?,
     /** Paper loads such a plugin only as the server starts. */
     val isPaperPlugin: Boolean,
     /**
@@ -110,14 +112,13 @@ internal class JarDescriptor(
 
     private fun read(jar: JarFile): JarDescriptor? {
       val paper = jar.yaml(PAPER_PLUGIN_YML)
-      val node =
-          if (paper != null) describe(paper, isPaper = true)
-          else jar.yaml(PLUGIN_YML)?.let { describe(it, isPaper = false) }
-      return node?.let {
+      val yml = paper ?: jar.yaml(PLUGIN_YML) ?: return null
+      return describe(yml, isPaper = paper != null)?.let {
         JarDescriptor(
             it,
+            main = yml[MAIN]?.toString(),
             isPaperPlugin = paper != null,
-            forBukkit = paper?.let { yml -> forBukkit(jar, yml, it) },
+            forBukkit = paper?.let { paper -> forBukkit(jar, paper, it) },
         )
       }
     }

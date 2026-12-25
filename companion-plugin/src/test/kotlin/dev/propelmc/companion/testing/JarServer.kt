@@ -3,10 +3,12 @@ package dev.propelmc.companion.testing
 import dev.propelmc.companion.DevPluginClassLoader
 import dev.propelmc.companion.PluginInitContext
 import dev.propelmc.companion.host.Dependencies
+import io.papermc.paper.SparksFly
 import java.io.File
 import java.lang.reflect.InvocationTargetException
 import java.util.jar.JarFile
 import java.util.logging.Logger
+import me.lucko.spark.bukkit.BukkitSparkPlugin
 import org.bukkit.Server
 import org.bukkit.command.PluginCommandYamlParser
 import org.bukkit.command.SimpleCommandMap
@@ -33,6 +35,10 @@ internal class JarServer(
     private val isOld: Boolean = false,
 ) : Server by delegate {
   private val manager = JarPluginManager()
+
+  /** The order that it constructs plugins in, whatever order it is given them in. */
+  var orderOf: (List<File>) -> List<File> = { it }
+
   private val bukkits =
       SimplePluginManager(delegate, SimpleCommandMap(delegate, mutableMapOf())).also {
         MinimalEnableManager.plantIn(it, manager)
@@ -75,7 +81,7 @@ internal class JarServer(
 
     /** What fails is left out: Paper only says so in its log. */
     fun load(jars: List<File>): Array<Plugin> {
-      val constructed = jars.mapNotNull(::construct)
+      val constructed = orderOf(jars).mapNotNull(::construct)
       for (plugin in constructed) {
         try {
           plugin.onLoad()
@@ -92,7 +98,7 @@ internal class JarServer(
 
     private fun construct(jar: File): Plugin? {
       val description = describe(jar)
-      if (description.version == "unloadable") return null
+      if (description.version == "unloadable" || isBundledSpark(description)) return null
       if (description.depend.any { getPlugin(it) == null }) return null
       val data = File(pluginsFolder, description.name)
       val context = PluginInitContext(this@JarServer, description, data, jar)
@@ -108,6 +114,9 @@ internal class JarServer(
       plugin.description.provides.forEach { register(it, plugin) }
       return plugin
     }
+
+    private fun isBundledSpark(description: PluginDescriptionFile) =
+        description.main == BukkitSparkPlugin::class.java.name && !SparksFly.isPreferred
 
     override fun enablePlugin(plugin: Plugin) {
       if (!plugin.isEnabled) {

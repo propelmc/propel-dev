@@ -5,6 +5,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import dev.propelmc.cli.ipc.Chunks
 import dev.propelmc.cli.ipc.CompanionWire
+import dev.propelmc.cli.ipc.NotRunning
 import dev.propelmc.cli.ipc.PullDeltaRequest
 import dev.propelmc.cli.sync.BundleReader
 import dev.propelmc.cli.sync.BundleWriter
@@ -50,7 +51,9 @@ internal class FakeCompanion(
       /** The one of them that [loadProblem] is about. Its files are not given back. */
       val failedDependency: String? = null,
       /** Whom the server has and does not run. */
-      val notRunning: List<String> = emptyList(),
+      val notRunning: List<NotRunning> = emptyList(),
+      /** What the server has logged before its snapshot was taken. */
+      val logged: List<String> = emptyList(),
   )
 
   /** Whether the plugin and its state were in the snapshot: nothing is pushed to such a server. */

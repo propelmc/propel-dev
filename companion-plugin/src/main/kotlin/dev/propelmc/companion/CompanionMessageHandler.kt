@@ -5,6 +5,7 @@ import dev.propelmc.companion.host.HostLoadReport
 import dev.propelmc.companion.host.HostLoadRequest
 import dev.propelmc.companion.host.HostLoadResult
 import dev.propelmc.companion.host.HostLoadStatus
+import dev.propelmc.companion.host.HostNotRunning
 import dev.propelmc.companion.host.InnerPluginHost
 import dev.propelmc.companion.host.UnsupportedPaperVersionException
 import java.io.File
@@ -51,7 +52,7 @@ class CompanionMessageHandler(
     /** Starts the plugins that are there before the dev world is, once all files have come. */
     private val beforeWorld: () -> Unit = {},
     /** Which plugins the server has and does not run. */
-    private val notRunning: () -> List<String> = { emptyList() },
+    private val notRunning: () -> List<HostNotRunning> = { emptyList() },
 ) {
   companion object {
     /** Streamed stage sent when a load request is accepted for dispatch. */
@@ -405,7 +406,8 @@ class CompanionMessageHandler(
             )
       }
 
-  private fun othersNotRunning(request: HostLoadRequest) = notRunning() - request.pluginName
+  private fun othersNotRunning(request: HostLoadRequest) =
+      notRunning().filter { it.name != request.pluginName }
 
   // ── Helpers ────────────────────────────────────────────────────────
 

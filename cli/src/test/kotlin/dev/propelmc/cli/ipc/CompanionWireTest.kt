@@ -174,14 +174,17 @@ class CompanionWireTest {
 
   @Test
   fun `a load names the other plugins that do not run`() {
-    fun namesIn(more: String) =
+    fun pluginsIn(more: String) =
         (CompanionWire.decode("""{"type":"report","requestId":"r1","status":"ok"$more}""")
                 as CompanionEvent.Report)
             .report
             .notRunning
 
-    assertEquals(listOf("Maps", "Chat"), namesIn(""","notRunning":["Maps","Chat"]"""))
-    assertEquals(emptyList<String>(), namesIn(""))
+    assertEquals(
+        listOf(NotRunning("Maps", "maps-1.jar"), NotRunning("Chat")),
+        pluginsIn(""","notRunning":[{"name":"Maps","jar":"maps-1.jar"},{"name":"Chat"}]"""),
+    )
+    assertEquals(emptyList<NotRunning>(), pluginsIn(""))
   }
 
   @Test

@@ -29,6 +29,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.mockbukkit.mockbukkit.MockBukkit
+import org.spigotmc.WatchdogThread
 
 /** The companion as Paper runs it: its own `plugin.yml`, command, listeners and socket. */
 class PropelDevCompanionPluginTest {
@@ -167,7 +168,23 @@ class PropelDevCompanionPluginTest {
 
       assertTrue(lineWhileTicking(reader).contains("\"loadProgress\""))
       val answer = lineWhileTicking(reader)
-      assertTrue(answer.contains("\"notRunning\":[\"Other\"]"), answer)
+      assertTrue(answer.contains("\"notRunning\":[{\"name\":\"Other\"}]"), answer)
+    }
+  }
+
+  @Test
+  fun `the server's watchdog looks away from what the companion is asked for`() {
+    metadata.publish(version = 1)
+    WatchdogThread.ticks.clear()
+    WatchdogThread.hasStarted = true
+    try {
+      connected("secret") { _, socket ->
+        socket.send("""{"type":"load","requestId":"l1","pluginName":"Shop"}""")
+        lineWhileTicking(socket.inputStream.bufferedReader())
+        assertEquals(listOf(true, false), WatchdogThread.ticks)
+      }
+    } finally {
+      WatchdogThread.hasStarted = false
     }
   }
 

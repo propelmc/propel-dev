@@ -3,17 +3,20 @@ package dev.propelmc.cli.session
 import dev.propelmc.cli.config.PluginDescriptor
 import dev.propelmc.cli.config.PluginSplit
 import dev.propelmc.cli.gradle.ProjectMetadata
+import dev.propelmc.cli.ipc.NotRunning
 import dev.propelmc.cli.server.BaseSnapshot
 import dev.propelmc.cli.ui.TerminalUI
 
 /**
  * Says what the server's other plugins go without in dynamic mode, and what to do about it.
  * [splitOf] tells who would wait with a plan if the project's plugin were another, or null where
- * nobody can tell from here. That takes a look at every jar.
+ * nobody can tell from here. That takes a look at every jar. [logOf] has all that the server with
+ * an id has logged, also before its snapshot was taken.
  */
 internal class PluginNotices(
     private val ui: TerminalUI,
     private val splitOf: (Plan, ProjectMetadata) -> PluginSplit?,
+    private val logOf: (id: String) -> List<String>,
 ) {
   private enum class Notice {
     NEVER_STARTS,
@@ -29,6 +32,9 @@ internal class PluginNotices(
   private var lastStarted: Pair<String, PluginDescriptor>? = null
   private var lastMissing: List<String> = emptyList()
 
+  /** Who was off in the last server without an error, and has been told of. */
+  private val silent = mutableSetOf<String>()
+
   /** A snapshot was made for [plan], whose warmup commands only reach who is in it. */
   fun built(plan: Plan) {
     if (plan.isNative || plan.recipe.snapshot.warmup.isEmpty()) return
@@ -41,20 +47,53 @@ internal class PluginNotices(
   }
 
   /**
-   * The server [id] from [base] has started with [plan], and says that it does not run
-   * [notRunning]. Nobody is to take it for one that runs them all, so this is said of every server.
+   * The recipe has changed, or one of its files: whoever is off now may be so for another reason.
    */
-  fun started(id: String, plan: Plan, base: BaseSnapshot, notRunning: List<String>) {
+  fun serverChanged() = silent.clear()
+
+  /**
+   * The server [id] from [base] has started with [plan], and says that it does not run [others].
+   */
+  fun started(id: String, plan: Plan, base: BaseSnapshot, others: List<NotRunning>) {
     val missing = neverStart(plan, base)
     tell(Notice.NEVER_STARTS, missing) {
       "Not loaded: $it. That takes ${plan.metadata.pluginName} to be there as the server starts, " +
           "which it only is with --mode native"
     }
-    val failed = notRunning - missing.toSet()
-    if (failed.isNotEmpty()) {
-      // From the start: those that failed as the base was made did so before the log shown here.
-      ui.warning("Not running: ${failed.joinToString()}. 'propel logs $id --from 0' says why")
+    sayWhy(id, others.filter { it.name !in missing })
+  }
+
+  /**
+   * Names [plugins] with the error that is the reason. It may be nowhere in the terminal: the
+   * session shows a log from the snapshot on, and many of them fail before that.
+   *
+   * Nobody is to take the server for one that runs them all, so this is said of every server. But a
+   * plugin that turns itself off means to, and is no news the second time.
+   */
+  private fun sayWhy(id: String, plugins: List<NotRunning>) {
+    val errors = errorsOf(id, plugins)
+    for (plugin in plugins) {
+      val error = errors[plugin]
+      when {
+        error != null -> ui.warning("Not running: ${plugin.name} ($error)")
+        plugin.jar != null -> ui.warning("Not running: ${plugin.name} (not loaded, $NO_ERROR)")
+        silent.add(plugin.name) -> ui.warning("Not running: ${plugin.name} (turned off, $NO_ERROR)")
+      }
     }
+    silent.retainAll(plugins.filter { it !in errors }.map { it.name }.toSet())
+  }
+
+  private fun errorsOf(id: String, plugins: List<NotRunning>): Map<NotRunning, String> {
+    if (plugins.isEmpty()) return emptyMap()
+    fun look(): Map<NotRunning, String> {
+      val errors = LoggedErrors(logOf(id))
+      return plugins.mapNotNull { plugin -> errors.of(plugin)?.let { plugin to it } }.toMap()
+    }
+    val errors = look()
+    if (plugins.all { it in errors || it.name in silent }) return errors
+    // A server writes its log beside its work, so the last lines may have been on their way.
+    Thread.sleep(LOG_DELAY_MS)
+    return look()
   }
 
   private fun neverStart(plan: Plan, base: BaseSnapshot): List<String> {
@@ -111,4 +150,9 @@ internal class PluginNotices(
       plan.metadata.run { depend + softdepend }.toSortedSet(String.CASE_INSENSITIVE_ORDER)
 
   private fun PluginSplit.waitingNames(): List<String> = waitingJars.map { it.descriptor.name }
+
+  private companion object {
+    const val NO_ERROR = "without an error in the log"
+    const val LOG_DELAY_MS = 300L
+  }
 }

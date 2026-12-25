@@ -25,8 +25,12 @@ internal data class InstalledPlugin(
     val twins: List<File> = emptyList(),
 )
 
-/** Finds the [InstalledPlugin]s of a server that has started. */
+/**
+ * Finds the [InstalledPlugin]s of a server that has started, but for a [BundledSpark]'s, which is
+ * of no use there.
+ */
 internal class InstalledPlugins(private val server: Server) {
+  private val spark = BundledSpark(server)
   private val translated = File(server.pluginsFolder, ".paper-remapped")
 
   /** By file name, without [except]. Each has a name of its own. */
@@ -37,7 +41,7 @@ internal class InstalledPlugins(private val server: Server) {
         server.pluginsFolder
             .listFiles { file -> file.isFile && file.name.endsWith(".jar", ignoreCase = true) }
             .orEmpty()
-            .filter { it.name !in files && !it.name.startsWith('.') }
+            .filter { it.name !in files && !it.name.startsWith('.') && !spark.isIn(it) }
             .mapNotNull(::describeRefused)
             .sortedBy { it.jar?.name }
     val byName = (loaded.map(::describe) + refused).groupBy { it.node.name.lowercase() }

@@ -1,12 +1,11 @@
 package dev.propelmc.cli.session
 
 import dev.propelmc.cli.config.RequestedMode
+import dev.propelmc.cli.ipc.NotRunning
 import dev.propelmc.cli.testing.FakeCompanion
 import dev.propelmc.cli.testing.SessionTestBase
 import dev.propelmc.cli.testing.writeJar
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /** What a session says of plugins whose data it does not keep, or that cannot run. */
@@ -104,30 +103,90 @@ internal class PluginNoticesTest : SessionTestBase() {
     assertSaid("Not loaded: Guide. That takes Shop to be there as the server starts")
   }
 
-  @Test
-  fun `whoever does not run is named, on every server that it does not run on`() {
-    host.behavior = FakeCompanion.Behavior(notRunning = listOf("Maps", "Chat"))
-    fun isSaidOf(server: String, start: () -> Unit): Boolean {
-      val before = screen.writes.size
-      start()
-      val warning = "Not running: Maps, Chat. 'propel logs $server --from 0' says why"
-      return screen.writes.drop(before).any { warning in it }
-    }
+  /** What is said of plugins that do not run while [start] brings up a server. */
+  private fun saidOf(start: () -> Unit): List<String> {
+    val before = screen.writes.size
+    start()
+    val said = screen.writes.drop(before).joinToString("\n")
+    // The screen draws a round again whenever there is something new in it.
+    return Regex("Not running: (.*?\\))")
+        .findAll(said)
+        .map { it.groupValues[1] }
+        .distinct()
+        .toList()
+  }
 
-    assertTrue(isSaidOf("ins_1") { beginAndWatch() })
-    assertTrue(isSaidOf("ins_2") { round(WATCHING) { press('s') } })
+  private fun swap() = round(WATCHING) { press('s') }
+
+  @Test
+  fun `whoever does not run is named with the error, on every server that it does not run on`() {
+    val maps =
+        listOf(
+            "[12:00:01 ERROR]: [ModernPluginLoadingStrategy] Could not load plugin 'maps-1.jar' in " +
+                "folder 'plugins'",
+            "java.lang.NoClassDefFoundError: a/Missing",
+        )
+    host.behavior =
+        FakeCompanion.Behavior(notRunning = listOf(NotRunning("Maps", "maps-1.jar")), logged = maps)
+
+    val said = listOf("Maps (NoClassDefFoundError: a/Missing)")
+    assertEquals(said, saidOf { beginAndWatch() })
+    assertNotSaid("Could not load plugin 'maps-1.jar'") // That was before the log shown here.
+    assertEquals(said, saidOf(::swap))
     host.behavior = FakeCompanion.Behavior()
-    assertFalse(isSaidOf("ins_3") { round(WATCHING) { press('s') } })
+    assertEquals(emptyList<String>(), saidOf(::swap))
+  }
+
+  @Test
+  fun `an error that comes a moment after the plugins is found, too`() {
+    host.behavior = FakeCompanion.Behavior(notRunning = listOf(NotRunning("Maps")))
+    val late = Thread {
+      while (host.calls.none { "follow=false" in it }) Thread.sleep(1)
+      Thread.sleep(50)
+      host.live!!.log("[12:00:01 ERROR]: Error occurred while enabling Maps v1 (Is it up to date?)")
+      host.live!!.log("java.lang.IllegalStateException: no map")
+    }
+    late.start()
+
+    assertEquals(listOf("Maps (IllegalStateException: no map)"), saidOf { beginAndWatch() })
+  }
+
+  @Test
+  fun `one that turns itself off is named once, until something about the server changes`() {
+    val off = FakeCompanion.Behavior(notRunning = listOf(NotRunning("Maps")))
+    host.behavior = off
+    val said = listOf("Maps (turned off, without an error in the log)")
+
+    assertEquals(said, saidOf { beginAndWatch() })
+    assertEquals(emptyList<String>(), saidOf(::swap))
+
+    val changed = saidOf { round(WATCHING) { write("propel.toml", "$RECIPE# another one\n") } }
+    assertEquals(said, changed)
+
+    host.behavior = FakeCompanion.Behavior()
+    swap()
+    host.behavior = off
+    assertEquals(said, saidOf(::swap), "it ran in between")
+  }
+
+  @Test
+  fun `one that is not loaded is named each time, also where the log says nothing`() {
+    host.behavior = FakeCompanion.Behavior(notRunning = listOf(NotRunning("Maps", "maps-1.jar")))
+    val said = listOf("Maps (not loaded, without an error in the log)")
+    assertEquals(said, saidOf { beginAndWatch() })
+    assertEquals(said, saidOf(::swap))
   }
 
   @Test
   fun `but nobody twice in one breath`() {
     val needsShop = "bootstrapper: a.B\ndependencies: { server: { Shop: {} } }\n"
     plugin("Guide", needsShop, file = "paper-plugin.yml")
-    host.behavior = FakeCompanion.Behavior(notRunning = listOf("Guide", "Maps"))
+    host.behavior =
+        FakeCompanion.Behavior(notRunning = listOf(NotRunning("Guide"), NotRunning("Maps")))
     beginAndWatch()
     assertSaid("Not loaded: Guide. ")
-    assertSaid("Not running: Maps. ")
+    assertSaid("Not running: Maps ")
+    assertNotSaid("Not running: Guide")
   }
 
   private val warmup = "[snapshot]\nwarmup = [{ line = \"trains new\" }]\n"

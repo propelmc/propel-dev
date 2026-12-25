@@ -70,8 +70,11 @@ class Dependencies(
   private val loaded = mutableSetOf<LateStart>()
   private val enabled = mutableSetOf<LateStart>()
 
+  /** The [names] that Paper has loaded, in its own order, by which it would enable them, too. */
+  private val inPapersOrder = mutableListOf<String>()
+
   /** Who has a jar in `plugins` that Paper did not load as the server started. */
-  private var refused = emptyList<String>()
+  private var refused = emptyList<HostNotRunning>()
 
   /** Whether the first of them run by now, so that nothing can replace their files any more. */
   var haveStarted = false
@@ -87,6 +90,7 @@ class Dependencies(
   private val list = File(directory, LIST)
   private val project = File(directory, PROJECT)
   private val late = LatePlugins(server, logger)
+  private val spark = BundledSpark(server)
 
   /** The server has started, and has every plugin that it loads itself. */
   fun serverStarted(companion: Plugin) {
@@ -95,7 +99,7 @@ class Dependencies(
         InstalledPlugins(server)
             .find(except = companion)
             .filter { it.plugin == null }
-            .map { it.node.name }
+            .map { HostNotRunning(it.node.name, it.jar?.name) }
     if (list.isFile) {
       takeNoteOfWaiting()
     } else if (!project.isFile) {
@@ -122,7 +126,10 @@ class Dependencies(
   }
 
   private fun takeNoteOfWaiting() {
-    waiting = readList().filter { server.pluginManager.getPlugin(it.name) == null }
+    waiting =
+        readList().filter {
+          server.pluginManager.getPlugin(it.name) == null && !spark.isIn(aside(it.jar))
+        }
     names = waiting.map { it.name }
   }
 
@@ -235,7 +242,7 @@ class Dependencies(
   /** Returns the names of those that were to be enabled. */
   private fun enable(start: LateStart): List<String> {
     if (!enabled.add(start)) return emptyList()
-    val plugins = startingAt(start).map { it.name }
+    val plugins = startingAt(start).map { it.name }.sortedBy(inPapersOrder::indexOf)
     if (plugins.isNotEmpty()) running = running + late.enable(plugins)
     return plugins
   }
@@ -245,7 +252,8 @@ class Dependencies(
   /** Loads all that start at one of [starts], unless they are already. */
   private fun load(vararg starts: LateStart) {
     if (loaded.addAll(starts)) {
-      late.load(waiting.filter { it.start in starts }.mapNotNull(::moveToPlugins))
+      val jars = waiting.filter { it.start in starts }.mapNotNull(::moveToPlugins)
+      inPapersOrder += late.load(jars).map { it.name }
     }
   }
 
@@ -283,13 +291,16 @@ class Dependencies(
   /**
    * Whoever is installed in this server and does not run, but for those whose turn has not come.
    */
-  fun notRunning(): List<String> {
-    val tried = waiting.filter { it.start in enabled }.map { it.name }
-    val disabled = server.pluginManager.plugins.filter { !it.isEnabled }.map { it.name }
-    val toCome = names - tried.toSet()
-    return (tried.filterNot(::isEnabled) + disabled + refused.filterNot(::isEnabled) -
-            toCome.toSet())
-        .distinct()
+  fun notRunning(): List<HostNotRunning> {
+    val (tried, toCome) = waiting.partition { it.start in enabled }
+    val notLoaded =
+        (tried.map { HostNotRunning(it.name, it.jar) } + refused).filter {
+          server.pluginManager.getPlugin(it.name) == null
+        }
+    val loaded = server.pluginManager.plugins.map { HostNotRunning(it.name) }
+    return (notLoaded + loaded)
+        .filter { plugin -> !isEnabled(plugin.name) && toCome.none { it.name == plugin.name } }
+        .distinctBy { it.name }
   }
 
   /**
