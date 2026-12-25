@@ -28,9 +28,10 @@ internal class BuildNoticesTest : SessionTestBase() {
   fun `without any version it is 1_21_11 as ever, and it says how to get another`() {
     val silent = shop.copy(paperVersion = "")
     val said = said(recipe = null, silent, silent)
-    assertEquals(2, said.size, "$said")
+    assertEquals(3, said.size, "$said")
     assertTrue("so the server is 1.21.11" in said[0], said[0])
     assertTrue("'propel dev init'" in said[1] && "type = \"paper@26.3\"" in said[1], said[1])
+    assertTrue("converts the dev world for good" in said[2], said[2])
     val recipe = ProjectRecipe(project, null).effective(silent)
     assertEquals("paper@1.21.11", recipe.server.type, "a newer one would convert its dev world")
     assertEquals(emptyList<String>(), said(recipe = null, shop))

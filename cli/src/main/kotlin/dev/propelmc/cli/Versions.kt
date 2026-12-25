@@ -21,8 +21,8 @@ internal object Versions {
   const val JUNIT = "6.0.3"
   const val FOOJAY = "1.0.0"
 
-  /** The GitHub action that installs Propel, which by itself takes the newest release of all. */
-  const val PROPEL_ACTION = "v0.1.4"
+  /** The GitHub action that installs Propel. This tag moves on with each release. */
+  const val PROPEL_ACTION = "v0"
 
   /** From 26.1 on, Paper versions are calendar years and need Java 25. */
   private const val FIRST_CALENDAR_MAJOR = 26

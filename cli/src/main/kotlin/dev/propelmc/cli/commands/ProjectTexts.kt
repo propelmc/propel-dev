@@ -8,7 +8,7 @@ internal object ProjectTexts {
 
   /** What tries the plugin on a real server. The project's name is safe in a shell and in YAML. */
   private fun check(spec: ProjectSpec) =
-      "propel run --exec \"${spec.name}\" --expect \"$IS_RUNNING\""
+      "propel run --exec \"${spec.command}\" --expect \"$IS_RUNNING\""
 
   fun readme(spec: ProjectSpec): String =
       """
@@ -30,7 +30,8 @@ internal object ProjectTexts {
       |propel box start  # one to join
       |```
       |
-      |`propel.toml` describes the server. Commit it, and everybody gets the same one.
+      |`propel.toml` describes the server. Commit it, and everybody gets the same one. It only starts with
+      |`eula = true` there, by which you accept [Minecraft's EULA]($EULA_URL).
       |"""
           .trimMargin()
 
@@ -39,7 +40,10 @@ internal object ProjectTexts {
       |# Builds the plugin and tries it on a real server.
       |name: test
       |
-      |on: [push, pull_request]
+      |on:
+      |  push:
+      |    branches: [main, master]
+      |  pull_request:
       |
       |jobs:
       |  test:
@@ -54,7 +58,7 @@ internal object ProjectTexts {
       |      # sh, because Git on Windows doesn't record that gradlew can be run.
       |      - run: sh gradlew build
       |      - uses: propelmc/propel@${Versions.PROPEL_ACTION}
-      |      # The server of propel.toml, with the plugin that was just built.
+      |      # The server of propel.toml, with the plugin that was just built. It needs eula = true there.
       |      - run: ${check(spec)}
       |"""
           .trimMargin()
@@ -72,21 +76,24 @@ internal object ProjectTexts {
       |## On a real server
       |
       |```bash
-      |./gradlew build && ${check(spec)} --json
+      |./gradlew -q build && ${check(spec)} --json
       |```
       |
       |starts a new server with the jar, runs the command there and removes the server again. `--expect` is a
-      |regular expression for a line of the answer. Without it nothing is checked. Repeat `--exec` and
-      |`--expect` for more commands on the same server.
+      |regular expression for a line of the answer. Without it, only that the plugin starts is checked. Repeat
+      |`--exec` and `--expect` for more commands on the same server.
       |
       |If `propel dev` runs in this directory, it builds and loads each save by itself. Ask that server:
       |
       |```bash
-      |propel dev exec "${spec.name}" --expect "$IS_RUNNING" --json
+      |propel dev exec "${spec.command}" --expect "$IS_RUNNING" --json
       |```
       |
       |- **Exit codes** of both: 0 passed, 10 the expected answer didn't come, 11 the server failed, 12 the build or
-      |  the plugin failed, 13 Propel isn't there or has no room, 14 a wrong argument or setting.
+      |  the plugin failed, 13 Propel's runtime doesn't answer or has no room, 14 a wrong argument or setting, or
+      |  Propel Box isn't installed (`propel install box`).
+      |- **Minecraft's EULA:** no server starts without `eula = true` in `propel.toml`. If it isn't there, ask the
+      |  user. Never accept it yourself, there or with `--eula`.
       |- **Errors** with `--json`: `propel run` has them in its report on stdout, `propel dev exec` prints them on
       |  stderr.
       |- **`onEnable()`** runs once for `propel run`, while the server's snapshot is made. Later runs with the same

@@ -24,7 +24,7 @@ servers that are thrown away.
 | The plugin              | built by the session after each save          | the jar that your build made last              |
 | `onEnable()` runs       | on each fresh server, once that is up         | once, while the server starts for its snapshot |
 | `Bukkit.getWorlds()[0]` | an empty world; the dev world comes after it  | the world of `propel.toml`                     |
-| Afterwards there is     | the world, its players and the plugin's data  | nothing                                        |
+| Afterwards there is     | the world, its players and the plugin's data  | nothing, once the server is stopped            |
 
 So a plugin can work in one and fail in the other. One that takes the first world for the one with the
 players needs `--mode native` in `propel dev`, which starts the server with the plugin in it, as Box does.
@@ -34,10 +34,11 @@ takes as the start time is the same in each of them. Try a plugin in both before
 ## A new project
 
 `propel dev new shop` makes a plugin in Java (or with `--kotlin`) that builds without Propel. It has a
-command, a test with MockBukkit, a `propel.toml`, and what tries it on a real server without you:
+command (`/shop`, but `/stop-plugin` for a plugin `stop`, as the server has a `/stop` itself), a test with
+MockBukkit, a `propel.toml`, and what tries it on a real server without you:
 
 - `.github/workflows/test.yml` builds it on GitHub, starts it with `propel run` and looks for the answer of
-  its command.
+  its command. In a folder of a larger repository there is none, as GitHub would never run it.
 - `AGENTS.md` tells coding agents how to do the same.
 
 The server only starts with `eula = true` in `propel.toml`, on GitHub too. `--no-ci` leaves these two out.

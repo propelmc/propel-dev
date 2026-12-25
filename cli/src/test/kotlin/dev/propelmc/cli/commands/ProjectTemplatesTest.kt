@@ -182,9 +182,55 @@ class ProjectTemplatesTest : RenderTestBase() {
     )
   }
 
-  private fun part(of: Map<*, *>, name: String) = part(of, name, Map::class.java)
+  @Test
+  fun `it runs once for a pull request, also one from the same repository`() {
+    // To YAML 1.1, the word is a yes. GitHub reads it as a word.
+    val on = part(Yaml().load<Map<Any, Any>>(ProjectTexts.workflow(spec())), true)
+    assertEquals(mapOf("branches" to listOf("main", "master")), on["push"])
+    assertEquals(setOf("push", "pull_request"), on.keys)
+  }
 
-  private fun <T> part(of: Map<*, *>, name: String, type: Class<T>): T = type.cast(of[name])
+  @Test
+  fun `each of the texts says that no server starts without the EULA`() {
+    val texts = listOf(ProjectTexts::readme, ProjectTexts::workflow, ProjectTexts::agents)
+    for (text in texts.map { it(spec()) }) assertTrue("eula = true" in text, text)
+    assertTrue("Never accept it yourself" in ProjectTexts.agents(spec()))
+  }
+
+  @Test
+  fun `a name that is a command of the server's own is none for the plugin`() {
+    for (name in ServerCommands.ALL) {
+      val spec = spec().copy(name = name)
+      val command = "$name-plugin"
+      assertEquals(setOf(command), commandsOf(spec))
+      assertTrue("// /$command," in ProjectTemplates.mainClass(spec))
+      for (text in listOf(ProjectTexts::readme, ProjectTexts::workflow, ProjectTexts::agents)) {
+        assertTrue("--exec \"$command\"" in text(spec), text(spec))
+      }
+      assertTrue("propel dev exec \"$command\"" in ProjectTexts.agents(spec))
+    }
+    assertFalse("shop" in ServerCommands.ALL)
+  }
+
+  @Test
+  fun `a name that is no text in YAML is one all the same`() {
+    val words = "true false yes no on off null".split(' ')
+    assertTrue(words.none { Yaml().load<Any?>(it) is String }, "without the quotes")
+    for (word in words) {
+      val spec = spec().copy(name = word, className = word.replaceFirstChar(Char::uppercase))
+      assertEquals(setOf(word), commandsOf(spec))
+      assertEquals(spec.className, descriptor(spec)["name"])
+    }
+  }
+
+  private fun descriptor(spec: ProjectSpec): Map<String, Any?> =
+      Yaml().load(ProjectTemplates.pluginYml(spec).replace("\${version}", "1.0.0"))
+
+  private fun commandsOf(spec: ProjectSpec) = part(descriptor(spec), "commands").keys
+
+  private fun part(of: Map<*, *>, name: Any) = part(of, name, Map::class.java)
+
+  private fun <T> part(of: Map<*, *>, name: Any, type: Class<T>): T = type.cast(of[name])
 
   @Test
   fun `it has the Java that the server needs`() {
@@ -196,9 +242,7 @@ class ProjectTemplatesTest : RenderTestBase() {
 
   @Test
   fun `the plugin has the command that they send, and gives the answer that they look for`() {
-    val plugin = ProjectTemplates.pluginYml(spec()).replace("\${version}", "1.0.0")
-    val commands = part(Yaml().load<Map<String, Any>>(plugin), "commands")
-    assertEquals(setOf("shop"), commands.keys)
+    assertEquals(setOf("shop"), commandsOf(spec()))
     for (kotlin in listOf(false, true)) {
       val main = ProjectTemplates.mainClass(spec(kotlin, displayName = "The Shop"))
       assertTrue("sender.sendMessage(\"The Shop is running.\")" in main, main)

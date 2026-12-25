@@ -128,6 +128,9 @@ internal class NewCommand(
         val tried = Versions.PAPER.joinToString(" and ")
         warning("New projects were only tried with Paper $tried, so the build may need a change")
       }
+      if (spec.ci && spec.repository != null) {
+        status("It has no GitHub workflow, as those only run from the top of a repository")
+      }
     }
     if (warm) services.warmUp.afterSetup(spec.dir, spec.eula)
     if (ui.quiet && spec.eula) return

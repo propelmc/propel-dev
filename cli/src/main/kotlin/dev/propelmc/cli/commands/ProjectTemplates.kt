@@ -75,17 +75,20 @@ internal object ProjectTemplates {
       |"""
           .trimMargin()
 
-  /** Gradle puts the build's version in, and so reads the rest as a template, too. */
+  /**
+   * Gradle puts the build's version in, and so reads the rest as a template, too. Names are in
+   * quotes, as `on` and `null` are no text in YAML.
+   */
   fun pluginYml(spec: ProjectSpec): String =
       """
-      |name: ${spec.className}
+      |name: '${spec.className}'
       |version: '${'$'}{version}'
       |main: ${spec.packageName}.${spec.className}
       |api-version: '${MINOR_VERSION.find(spec.paper.version)?.value}'
       |authors: [${yamlInTemplate(spec.author)}]
       |
       |commands:
-      |  ${spec.name}:
+      |  '${spec.command}':
       |    description: Says that the plugin runs
       |"""
           .trimMargin()
@@ -114,7 +117,7 @@ internal object ProjectTemplates {
       |        logger.info(${says(spec, "disabled!")})
       |    }
       |
-      |    // /${spec.name}, which plugin.yml declares.
+      |    // /${spec.command}, which plugin.yml declares.
       |    override fun onCommand(
       |        sender: CommandSender,
       |        command: Command,
@@ -148,7 +151,7 @@ internal object ProjectTemplates {
       |        getLogger().info(${says(spec, "disabled!")});
       |    }
       |
-      |    // /${spec.name}, which plugin.yml declares.
+      |    // /${spec.command}, which plugin.yml declares.
       |    @Override
       |    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
       |        sender.sendMessage(${says(spec, "$IS_RUNNING.")});

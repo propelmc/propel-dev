@@ -10,7 +10,7 @@ import dev.propelmc.cli.ui.TerminalUI
  * there. Each is said once, for as long as it stays so.
  */
 internal class BuildNotices(private val ui: TerminalUI, private val recipe: ProjectRecipe) {
-  private class Notice(val what: String, val hint: String? = null)
+  private class Notice(val what: String, vararg val hints: String)
 
   private var said = emptySet<String>()
 
@@ -18,7 +18,7 @@ internal class BuildNotices(private val ui: TerminalUI, private val recipe: Proj
     val now = listOfNotNull(guess(build), missing(build), otherNames(build))
     for (notice in now.filter { it.what !in said }) {
       ui.warning(notice.what)
-      notice.hint?.let(ui::status)
+      notice.hints.forEach(ui::status)
     }
     said = now.map { it.what }.toSet()
   }
@@ -30,6 +30,7 @@ internal class BuildNotices(private val ui: TerminalUI, private val recipe: Proj
               "Nothing says which Paper this is for, so the server is ${Versions.PAPER_UNNAMED}",
               "For another one: 'propel dev init', and then type = \"paper@${Versions.PAPER_DEFAULT}\" " +
                   "under [server] in propel.toml",
+              "A newer Paper converts the dev world for good",
           )
 
   private fun missing(build: ProjectMetadata) =

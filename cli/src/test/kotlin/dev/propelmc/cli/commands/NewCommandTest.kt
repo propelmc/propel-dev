@@ -202,6 +202,26 @@ class NewCommandTest : RenderTestBase() {
   }
 
   @Test
+  fun `in a larger repository there is no workflow, as GitHub would never run it`() {
+    val note = "It has no GitHub workflow"
+    val (alone, told) = newCommand()
+    assertEquals(0, alone.exitCode("alone"))
+    assertFalse(told.raw.contains(note))
+    // In a worktree, it is a file.
+    write("mono/.git", "gitdir: elsewhere")
+
+    val (cmd, t) = newCommand()
+    assertEquals(0, cmd.exitCode("mono/plugins/shop"))
+
+    t.assertEmittedInOrder("Shop is ready", note)
+    assertFalse(file("mono/plugins/shop/.github").exists())
+    assertTrue(file("mono/plugins/shop/AGENTS.md").isFile)
+    val (quiet, without) = newCommand()
+    assertEquals(0, quiet.exitCode("mono/plugins/other", "--no-ci"))
+    assertFalse(without.raw.contains(note), "nobody asked for one")
+  }
+
+  @Test
   fun `where nobody can say which build is the newest, there is a project all the same`() {
     val (cmd, t) = newCommand(newestBuild = { throw IOException("nobody was reached") })
 
