@@ -31,6 +31,7 @@ internal class NewCommand(
   private val kotlin by option("--kotlin", help = "Use Kotlin instead of Java").flag()
   private val eula by eulaOption()
   private val warm by warmOption()
+  private val noCi by option("--no-ci", help = "Leave out the GitHub workflow and AGENTS.md").flag()
 
   private val workingDir = File(System.getProperty("user.dir"))
 
@@ -49,7 +50,7 @@ internal class NewCommand(
       val spec = directory?.let(::fromOptions) ?: ask()
       // Everything is answered, and what follows can take long: Ctrl-C has to end it.
       prompts.endInteractiveView()
-      create(spec.copy(paper = services.forRecipe(ui, spec.paper)))
+      create(spec.copy(paper = services.forRecipe(ui, spec.paper), ci = !noCi))
     } finally {
       prompts.endInteractiveView()
     }
@@ -103,11 +104,8 @@ internal class NewCommand(
     )
   }
 
-  private fun askPaperVersion(): ServerSource.Managed {
-    val default = Versions.PAPER.indexOf(Versions.PAPER_DEFAULT)
-    val version = prompts.select("Paper version", Versions.PAPER, default = default)
-    return ServerSource.Managed(Versions.PAPER[version])
-  }
+  private fun askPaperVersion() =
+      ServerSource.Managed(Versions.PAPER[prompts.select("Paper version", Versions.PAPER)])
 
   /** Asks until [problem] finds nothing wrong. */
   private fun askValid(label: String, default: String, problem: (String) -> String?): String {
@@ -124,7 +122,13 @@ internal class NewCommand(
     } catch (e: IOException) {
       throw CommandFailed(INTERNAL, "Could not create ${spec.dir}: ${e.message}").because(e)
     }
-    ui.block { success("${spec.displayName} is ready") }
+    ui.block {
+      success("${spec.displayName} is ready")
+      if (spec.paper.version !in Versions.PAPER) {
+        val tried = Versions.PAPER.joinToString(" and ")
+        warning("New projects were only tried with Paper $tried, so the build may need a change")
+      }
+    }
     if (warm) services.warmUp.afterSetup(spec.dir, spec.eula)
     if (ui.quiet && spec.eula) return
     ui.block {
@@ -132,6 +136,7 @@ internal class NewCommand(
         val path = spec.dir.relativeToOrSelf(workingDir).path
         info("cd", "$path  ${Ansi.dim("switch to your project")}")
         info("propel", "dev  ${Ansi.dim("start the dev server")}")
+        info("propel", "box start  ${Ansi.dim("a clean server, with what ./gradlew build made")}")
       }
       if (!spec.eula) {
         if (!ui.quiet) blank()
@@ -171,8 +176,10 @@ internal class NewCommand(
   private fun defaultAuthor(): String = System.getProperty("user.name") ?: "author"
 
   private companion object {
-    /** What the first classes import, none of which can then be called the same. */
-    val IMPORTED = setOf("JavaPlugin", "MockBukkit", "Test", "BeforeEach", "AfterEach", "Override")
+    /** What the first classes use, none of which can then be called the same. */
+    val IMPORTED =
+        setOf("JavaPlugin", "Command", "CommandSender", "MockBukkit", "Test") +
+            setOf("BeforeEach", "AfterEach", "Override", "String", "Array", "Boolean")
 
     val PACKAGE = Regex("""[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*""")
 

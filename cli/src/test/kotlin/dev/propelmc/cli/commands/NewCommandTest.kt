@@ -1,5 +1,6 @@
 package dev.propelmc.cli.commands
 
+import dev.propelmc.cli.Versions
 import dev.propelmc.cli.config.PropelTomlReader
 import dev.propelmc.cli.testing.FakePropelHost
 import dev.propelmc.cli.testing.NEWEST_BUILD
@@ -123,9 +124,9 @@ class NewCommandTest : RenderTestBase() {
 
     assertTrue(file("my-plugin/src/main/java/me/alex/myplugin/MyPlugin.java").isFile)
     assertTrue(file("my-plugin/gradlew").canExecute())
-    assertEquals("paper@1.21.11#133", recipe("my-plugin").server.type)
+    assertEquals("paper@26.3#133", recipe("my-plugin").server.type)
     assertEquals(false, recipe("my-plugin").server.eula, "never accepted on the user's behalf")
-    t.assertEmittedInOrder("My Plugin is ready", "my-plugin", "propel", "eula = true")
+    t.assertEmittedInOrder("My Plugin is ready", "my-plugin", "dev", "box start", "eula = true")
     t.assertViewClosed()
   }
 
@@ -179,12 +180,34 @@ class NewCommandTest : RenderTestBase() {
   }
 
   @Test
+  fun `a version that nobody has tried a new project with is said so`() {
+    val (cmd, t) = newCommand()
+    assertEquals(0, cmd.exitCode("old", "--paper", "1.20.4"))
+    t.assertEmittedInOrder("Old is ready", "were only tried with Paper 26.3 and 1.21.11")
+    for (version in Versions.PAPER) {
+      val (known, told) = newCommand()
+      assertEquals(0, known.exitCode("on-$version", "--paper", version))
+      assertFalse(told.writes.any { "only tried" in it }, version)
+    }
+  }
+
+  @Test
+  fun `the workflow and AGENTS_md can be left out`() {
+    assertEquals(0, newCommand().first.exitCode("with"))
+    assertEquals(0, newCommand().first.exitCode("without", "--no-ci"))
+    for (path in listOf("AGENTS.md", ".github/workflows/test.yml")) {
+      assertTrue(file("with/$path").isFile, path)
+      assertFalse(file("without/$path").exists(), path)
+    }
+  }
+
+  @Test
   fun `where nobody can say which build is the newest, there is a project all the same`() {
     val (cmd, t) = newCommand(newestBuild = { throw IOException("nobody was reached") })
 
     assertEquals(0, cmd.exitCode("shop"))
 
-    assertEquals("paper@1.21.11", recipe("shop").server.type)
+    assertEquals("paper@26.3", recipe("shop").server.type)
     t.assertEmittedInOrder(
         "names no build of Paper: nobody was reached",
         "'propel dev warm --refresh' adds it",
@@ -217,8 +240,9 @@ class NewCommandTest : RenderTestBase() {
   }
 
   @Test
-  fun `no class is called as one that its file imports`() {
-    for ((directory, main) in listOf("test" to "TestMain", "java-plugin" to "JavaPluginMain")) {
+  fun `no class is called as one that its file uses`() {
+    val names = listOf("test" to "TestMain", "java-plugin" to "JavaPluginMain")
+    for ((directory, main) in names + ("command" to "CommandMain") + ("string" to "StringMain")) {
       assertEquals(0, newCommand().first.exitCode(directory))
       val source = file("$directory/src/main/java/me/alex/${directory.replace("-", "")}/$main.java")
       assertTrue(source.isFile, "$source")
@@ -279,7 +303,7 @@ class NewCommandTest : RenderTestBase() {
     assertEquals(0, cmd.exitCode())
 
     assertTrue(file("my-plugin/src/main/java/me/alex/myplugin/MyPlugin.java").isFile)
-    assertEquals("paper@1.21.11#133", recipe("my-plugin").server.type)
+    assertEquals("paper@26.3#133", recipe("my-plugin").server.type)
     assertEquals(false, recipe("my-plugin").server.eula)
     assertTrue(t.writes.any { it.contains("My Plugin is ready") })
   }
@@ -299,7 +323,7 @@ class NewCommandTest : RenderTestBase() {
     assertTrue(file("shop-two/src/main/kotlin/com/acme/shop/ShopTwo.kt").isFile)
     assertTrue("Sam" in file("shop-two/src/main/resources/plugin.yml").readText())
     assertEquals(true, recipe("shop-two").server.eula)
-    assertEquals("paper@26.3#133", recipe("shop-two").server.type)
+    assertEquals("paper@1.21.11#133", recipe("shop-two").server.type)
   }
 
   @Test

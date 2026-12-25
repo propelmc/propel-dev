@@ -110,7 +110,7 @@ class PropelDevTest : RenderTestBase() {
     val help = program.test("--help")
     assertEquals(0, help.statusCode)
     assertTrue(help.output.startsWith("Usage: propel dev "), help.output)
-    for (command in listOf("new", "init", "clean", "warm", "--doctor")) {
+    for (command in listOf("new", "init", "clean", "warm", "--doctor", "'propel box'")) {
       assertTrue(help.output.contains(command), command)
     }
     assertTrue(sessions.isEmpty())
@@ -295,7 +295,11 @@ class PropelDevTest : RenderTestBase() {
   }
 
   private companion object {
-    /** The commands of `propel` itself, by its `PLATFORM`, that every release of it has. */
-    val PROPELS_OWN = setOf("install", "update", "uninstall", "config", "doctor", "version")
+    /**
+     * The commands of `propel` itself, by its `PLATFORM`, that every release of it has, and those
+     * of Propel Box.
+     */
+    val PROPELS_OWN =
+        setOf("install", "update", "uninstall", "config", "doctor", "version", "box", "run")
   }
 }

@@ -16,6 +16,8 @@ internal data class ProjectSpec(
     val paper: ServerSource.Managed,
     val kotlin: Boolean,
     val eula: Boolean,
+    /** Whether it gets what tests it without anybody there: the workflow and `AGENTS.md`. */
+    val ci: Boolean = true,
 )
 
 /** Writes a new project, or nothing: whatever stops it half-way, the directory is removed again. */
@@ -56,7 +58,11 @@ internal class ProjectScaffolder(
       put("settings.gradle.kts", ProjectTemplates.settingsGradle(spec.name))
       put(PropelToml.FILE_NAME, StarterRecipe.text(spec.paper, spec.eula))
       put(".gitignore", ProjectTemplates.GITIGNORE)
-      put("README.md", ProjectTemplates.readme(spec.displayName))
+      put("README.md", ProjectTexts.readme(spec))
+      if (spec.ci) {
+        put(".github/workflows/test.yml", ProjectTexts.workflow(spec))
+        put("AGENTS.md", ProjectTexts.agents(spec))
+      }
       put("src/main/resources/plugin.yml", ProjectTemplates.pluginYml(spec))
       put("src/main/resources/config.yml", "# ${spec.displayName} configuration\n")
       put(

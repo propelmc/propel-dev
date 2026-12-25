@@ -2,7 +2,10 @@ package dev.propelmc.cli.commands
 
 import dev.propelmc.cli.Versions
 
+/** The code and the build of a new project. */
 internal object ProjectTemplates {
+  /** How the answer of its command ends, whatever the plugin is called. */
+  const val IS_RUNNING = "is running"
 
   fun buildGradle(spec: ProjectSpec): String {
     val plugins =
@@ -80,52 +83,80 @@ internal object ProjectTemplates {
       |main: ${spec.packageName}.${spec.className}
       |api-version: '${MINOR_VERSION.find(spec.paper.version)?.value}'
       |authors: [${yamlInTemplate(spec.author)}]
+      |
+      |commands:
+      |  ${spec.name}:
+      |    description: Says that the plugin runs
       |"""
           .trimMargin()
 
-  fun mainClass(spec: ProjectSpec): String {
-    val enabled = literal("${spec.displayName} enabled!")
-    val disabled = literal("${spec.displayName} disabled!")
-    return if (spec.kotlin)
-        """
-        |package ${spec.packageName}
-        |
-        |import org.bukkit.plugin.java.JavaPlugin
-        |
-        |// open, because MockBukkit loads the plugin through a subclass in tests.
-        |open class ${spec.className} : JavaPlugin() {
-        |    override fun onEnable() {
-        |        saveDefaultConfig()
-        |        logger.info($enabled)
-        |    }
-        |
-        |    override fun onDisable() {
-        |        logger.info($disabled)
-        |    }
-        |}
-        |"""
-            .trimMargin()
-    else
-        """
-        |package ${spec.packageName};
-        |
-        |import org.bukkit.plugin.java.JavaPlugin;
-        |
-        |public class ${spec.className} extends JavaPlugin {
-        |    @Override
-        |    public void onEnable() {
-        |        saveDefaultConfig();
-        |        getLogger().info($enabled);
-        |    }
-        |
-        |    @Override
-        |    public void onDisable() {
-        |        getLogger().info($disabled);
-        |    }
-        |}
-        |"""
-            .trimMargin()
-  }
+  fun mainClass(spec: ProjectSpec): String = if (spec.kotlin) kotlinMain(spec) else javaMain(spec)
+
+  /** A string of the plugin's code: its name, and [what] it says of itself. */
+  private fun says(spec: ProjectSpec, what: String) = literal("${spec.displayName} $what")
+
+  private fun kotlinMain(spec: ProjectSpec): String =
+      """
+      |package ${spec.packageName}
+      |
+      |import org.bukkit.command.Command
+      |import org.bukkit.command.CommandSender
+      |import org.bukkit.plugin.java.JavaPlugin
+      |
+      |// open, because MockBukkit loads the plugin through a subclass in tests.
+      |open class ${spec.className} : JavaPlugin() {
+      |    override fun onEnable() {
+      |        saveDefaultConfig()
+      |        logger.info(${says(spec, "enabled!")})
+      |    }
+      |
+      |    override fun onDisable() {
+      |        logger.info(${says(spec, "disabled!")})
+      |    }
+      |
+      |    // /${spec.name}, which plugin.yml declares.
+      |    override fun onCommand(
+      |        sender: CommandSender,
+      |        command: Command,
+      |        label: String,
+      |        args: Array<String>,
+      |    ): Boolean {
+      |        sender.sendMessage(${says(spec, "$IS_RUNNING.")})
+      |        return true
+      |    }
+      |}
+      |"""
+          .trimMargin()
+
+  private fun javaMain(spec: ProjectSpec): String =
+      """
+      |package ${spec.packageName};
+      |
+      |import org.bukkit.command.Command;
+      |import org.bukkit.command.CommandSender;
+      |import org.bukkit.plugin.java.JavaPlugin;
+      |
+      |public class ${spec.className} extends JavaPlugin {
+      |    @Override
+      |    public void onEnable() {
+      |        saveDefaultConfig();
+      |        getLogger().info(${says(spec, "enabled!")});
+      |    }
+      |
+      |    @Override
+      |    public void onDisable() {
+      |        getLogger().info(${says(spec, "disabled!")});
+      |    }
+      |
+      |    // /${spec.name}, which plugin.yml declares.
+      |    @Override
+      |    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+      |        sender.sendMessage(${says(spec, "$IS_RUNNING.")});
+      |        return true;
+      |    }
+      |}
+      |"""
+          .trimMargin()
 
   /** Null when there is no MockBukkit for the Paper version, and so no server to test against. */
   fun testClass(spec: ProjectSpec): String? =
@@ -217,30 +248,6 @@ internal object ProjectTemplates {
       |
       |# Propel Dev
       |.propel/
-      |"""
-          .trimMargin()
-
-  fun readme(displayName: String): String =
-      """
-      |# $displayName
-      |
-      |A Paper plugin.
-      |
-      |## Develop
-      |
-      |```bash
-      |propel dev
-      |```
-      |
-      |`propel.toml` describes the server it runs on. Commit it, and everybody gets the same one.
-      |
-      |## Test and build
-      |
-      |```bash
-      |./gradlew build
-      |```
-      |
-      |The plugin's jar is in `build/libs/`.
       |"""
           .trimMargin()
 

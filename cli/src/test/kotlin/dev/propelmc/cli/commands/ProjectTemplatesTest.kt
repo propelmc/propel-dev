@@ -1,5 +1,6 @@
 package dev.propelmc.cli.commands
 
+import dev.propelmc.cli.Versions
 import dev.propelmc.cli.config.PropelTomlReader
 import dev.propelmc.cli.config.ServerSource
 import dev.propelmc.cli.testing.RenderTestBase
@@ -20,6 +21,7 @@ class ProjectTemplatesTest : RenderTestBase() {
       kotlin: Boolean = false,
       paperVersion: String = "1.21.11",
       displayName: String = "Shop",
+      ci: Boolean = true,
   ) =
       ProjectSpec(
           dir = file("shop"),
@@ -31,6 +33,7 @@ class ProjectTemplatesTest : RenderTestBase() {
           paper = ServerSource.Managed(paperVersion),
           kotlin = kotlin,
           eula = true,
+          ci = ci,
       )
 
   private fun created(): Set<String> =
@@ -46,7 +49,9 @@ class ProjectTemplatesTest : RenderTestBase() {
 
     assertEquals(
         setOf(
+            ".github/workflows/test.yml",
             ".gitignore",
+            "AGENTS.md",
             "README.md",
             "build.gradle.kts",
             "gradle/wrapper/gradle-wrapper.jar",
@@ -158,10 +163,64 @@ class ProjectTemplatesTest : RenderTestBase() {
     }
   }
 
+  // ── What tries it on a real server ──────────────────────────────────
+
   @Test
-  fun `the README names commands that exist`() {
-    val readme = ProjectTemplates.readme("Shop")
-    assertTrue(readme.contains("propel dev") && readme.contains("./gradlew build"), readme)
+  fun `the workflow builds it, installs Propel and asks the plugin`() {
+    val yaml = Yaml().load<Map<Any, Any>>(ProjectTexts.workflow(spec()))
+    val steps = part(part(part(yaml, "jobs"), "test"), "steps", List::class.java)
+    val runs = steps.map { (it as Map<*, *>)["run"] ?: it["uses"] }
+    assertEquals(
+        listOf(
+            "actions/checkout@v5",
+            "actions/setup-java@v5",
+            "sh gradlew build",
+            "propelmc/propel@${Versions.PROPEL_ACTION}",
+            "propel run --exec \"shop\" --expect \"is running\"",
+        ),
+        runs,
+    )
+  }
+
+  private fun part(of: Map<*, *>, name: String) = part(of, name, Map::class.java)
+
+  private fun <T> part(of: Map<*, *>, name: String, type: Class<T>): T = type.cast(of[name])
+
+  @Test
+  fun `it has the Java that the server needs`() {
+    for ((paper, java) in listOf("26.3" to 25, "1.21.11" to 21, "1.20.4" to 17)) {
+      val workflow = ProjectTexts.workflow(spec(paperVersion = paper))
+      assertTrue("java-version: $java\n" in workflow, workflow)
+    }
+  }
+
+  @Test
+  fun `the plugin has the command that they send, and gives the answer that they look for`() {
+    val plugin = ProjectTemplates.pluginYml(spec()).replace("\${version}", "1.0.0")
+    val commands = part(Yaml().load<Map<String, Any>>(plugin), "commands")
+    assertEquals(setOf("shop"), commands.keys)
+    for (kotlin in listOf(false, true)) {
+      val main = ProjectTemplates.mainClass(spec(kotlin, displayName = "The Shop"))
+      assertTrue("sender.sendMessage(\"The Shop is running.\")" in main, main)
+    }
+    val check = "--exec \"shop\" --expect \"is running\""
+    for (text in listOf(ProjectTexts.readme(spec()), ProjectTexts.agents(spec()))) {
+      assertTrue("propel run $check" in text, text)
+    }
+    assertTrue("propel dev exec \"shop\" --expect \"is running\"" in ProjectTexts.agents(spec()))
+  }
+
+  @Test
+  fun `whoever wants neither the workflow nor AGENTS_md gets neither`() {
+    ProjectScaffolder().scaffold(spec(ci = false))
+    assertTrue(created().none { "AGENTS" in it || ".github" in it }, "${created()}")
+    assertTrue("README.md" in created())
+  }
+
+  @Test
+  fun `coding agents are told where the code is`() {
+    assertTrue("`src/main/java`" in ProjectTexts.agents(spec()))
+    assertTrue("`src/main/kotlin`" in ProjectTexts.agents(spec(kotlin = true)))
   }
 
   // ── Rollback ────────────────────────────────────────────────────────

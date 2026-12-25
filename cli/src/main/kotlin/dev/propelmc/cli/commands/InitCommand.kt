@@ -66,11 +66,11 @@ internal class InitCommand(
     if (detected == null) {
       ui.block {
         warning(
-            "No Paper version found in the build, so propel.toml uses ${Versions.PAPER_DEFAULT}"
+            "No Paper version found in the build, so propel.toml uses ${Versions.PAPER_UNNAMED}"
         )
       }
     }
-    return services.forRecipe(ui, ServerSource.Managed(detected ?: Versions.PAPER_DEFAULT))
+    return services.forRecipe(ui, ServerSource.Managed(detected ?: Versions.PAPER_UNNAMED))
   }
 
   private fun TerminalUI.writeRecipe(paper: ServerSource.Managed, eula: Boolean) {

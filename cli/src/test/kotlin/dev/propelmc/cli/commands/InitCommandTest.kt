@@ -288,7 +288,7 @@ class InitCommandTest : RenderTestBase() {
   }
 
   @Test
-  fun `an unknown Paper version falls back to the default, and says so`() {
+  fun `a project that names no Paper version stays on 1_21_11, and hears so`() {
     write("build.gradle.kts", "plugins {\n}\n")
     val (cmd, t) = newCommand()
 

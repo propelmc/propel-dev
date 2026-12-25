@@ -144,7 +144,8 @@ internal class DevCommand(
   }
 
   override fun help(context: Context) =
-      "Live development of Minecraft plugins: start the dev server and reload on every save"
+      "Live development of Minecraft plugins: start the dev server and reload on every save. For " +
+          "repeatable runs, CI and clean servers: 'propel box'."
 
   override fun act() {
     if (checkUp) {

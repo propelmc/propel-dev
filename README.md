@@ -13,6 +13,37 @@ propel dev warm        # make the snapshot ahead of the first start
 propel dev exec CMD    # run a console command on the running dev server
 ```
 
+## Dev or Box?
+
+[Propel Box](https://github.com/propelmc/propel-box) (`propel install box`) runs the same `propel.toml` on
+servers that are thrown away.
+
+|                         | `propel dev`                                  | `propel box`, `propel run`                     |
+|-------------------------|-----------------------------------------------|------------------------------------------------|
+| For                     | writing a plugin, with a reload on every save | checks that repeat, CI, a clean server to join |
+| The plugin              | built by the session after each save          | the jar that your build made last              |
+| `onEnable()` runs       | on each fresh server, once that is up         | once, while the server starts for its snapshot |
+| `Bukkit.getWorlds()[0]` | an empty world; the dev world comes after it  | the world of `propel.toml`                     |
+| Afterwards there is     | the world, its players and the plugin's data  | nothing                                        |
+
+So a plugin can work in one and fail in the other. One that takes the first world for the one with the
+players needs `--mode native` in `propel dev`, which starts the server with the plugin in it, as Box does.
+In Box, all servers with the same jar go on from the same snapshot, so what `onEnable()` draws at random or
+takes as the start time is the same in each of them. Try a plugin in both before you release it.
+
+## A new project
+
+`propel dev new shop` makes a plugin in Java (or with `--kotlin`) that builds without Propel. It has a
+command, a test with MockBukkit, a `propel.toml`, and what tries it on a real server without you:
+
+- `.github/workflows/test.yml` builds it on GitHub, starts it with `propel run` and looks for the answer of
+  its command.
+- `AGENTS.md` tells coding agents how to do the same.
+
+The server only starts with `eula = true` in `propel.toml`, on GitHub too. `--no-ci` leaves these two out.
+Without a name, `propel dev new` asks for everything. The server is the newest Paper that Propel Dev is
+tested with; `--paper 1.21.11` is another one.
+
 ## The dev session
 
 `propel dev` builds the plugin, starts a server with it and watches the project. A change inside
@@ -297,11 +328,11 @@ and keeps. From the second session on, it starts while Gradle still compiles. Th
 that is:
 
 ```text
-➜  Server:  paper@1.21.11#69 · 1.5 GiB (dev's default; [vm] memory_mib in propel.toml changes it), 4 CPUs · snapshot from 3h12m ago
+➜  Server:  paper@26.3#278 · 1.5 GiB (dev's default; [vm] memory_mib in propel.toml changes it), 4 CPUs · snapshot from 3h12m ago
 ```
 
 `propel dev new` and `init` write the newest build of Paper into `propel.toml`, as in
-`type = "paper@1.21.11#133"`, so everybody who has the file gets the same server. `propel dev --refresh`
+`type = "paper@26.3#278"`, so everybody who has the file gets the same server. `propel dev --refresh`
 puts the newest one there, and so does `propel dev warm --refresh`. Without a number, or without the file,
 the session takes the newest build that there is when it makes the snapshot. It keeps to that one while the
 snapshot lasts, or until `--refresh`.
@@ -327,7 +358,8 @@ that version, so it needs no project at all. `--paper 26.3#40` asks for a certai
 `propel dev new`. A project whose server was built as a whole gets that one with its next change, or with
 `propel dev --refresh`. The command asks no questions, so it can run unattended, but only with an
 accepted Minecraft EULA: `eula = true` in `propel.toml`, or `--eula`. Without a `propel.toml` it goes by the
-Paper version of the build.
+Paper version of the build. A project that names none there either has a server of 1.21.11, also in a session,
+which says so. It stays with that one, as a newer Paper would convert its dev world for good.
 `propel dev new --warm` and `propel dev init --warm` do the same for the project they set up, which is done
 whatever comes of it. Servers that cannot share this layer are refused: Folia, Fabric, one with a jar of
 its own, with a plugin's jar or an update that `[[files]]` copies into `plugins/`, with `[java]`

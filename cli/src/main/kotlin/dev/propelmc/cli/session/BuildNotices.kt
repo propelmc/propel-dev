@@ -27,8 +27,9 @@ internal class BuildNotices(private val ui: TerminalUI, private val recipe: Proj
       if (!recipe.isGuess(build)) null
       else
           Notice(
-              "Nothing says which Paper this is for, so the server is ${Versions.PAPER_DEFAULT}",
-              "'propel dev init' writes a propel.toml, where you can name another version",
+              "Nothing says which Paper this is for, so the server is ${Versions.PAPER_UNNAMED}",
+              "For another one: 'propel dev init', and then type = \"paper@${Versions.PAPER_DEFAULT}\" " +
+                  "under [server] in propel.toml",
           )
 
   private fun missing(build: ProjectMetadata) =
