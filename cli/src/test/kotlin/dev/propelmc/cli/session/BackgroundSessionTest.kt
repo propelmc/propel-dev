@@ -1,6 +1,10 @@
 package dev.propelmc.cli.session
 
+import dev.propelmc.cli.commands.CommandFailed
+import dev.propelmc.cli.commands.Detach
 import dev.propelmc.cli.testing.BusySession
+import dev.propelmc.cli.testing.LostSession
+import dev.propelmc.cli.testing.RecordQuestion
 import dev.propelmc.cli.testing.SessionOfItsOwn
 import dev.propelmc.cli.testing.SessionOfItsOwn.Thing
 import dev.propelmc.cli.testing.StartOfASession
@@ -59,6 +63,42 @@ internal class BackgroundSessionTest {
 
     assertNull(RunningSession(project).stop())
     process(session).onExit().get(PATIENCE_S, TimeUnit.SECONDS)
+  }
+
+  /** One in a container has the process id of the last one there. */
+  @Test
+  fun `what a killed one has said is not taken for its own`() {
+    File(project, ".propel").mkdirs()
+    val record = File(project, ".propel/session.json")
+    record.writeText("""{"working":false,"server":"ins_0","pid":28}""")
+    assertEquals(0, start(commandOf(RecordQuestion, "$project")).exitCode)
+    assertEquals("false", said.single())
+  }
+
+  @Test
+  fun `where nothing can be written there it says so, and starts nothing`() {
+    File(project, ".propel/session.json/in-the-way").mkdirs()
+    val failure =
+        assertThrows(CommandFailed::class.java) { start(commandOf(RecordQuestion, "$project")) }
+    assertTrue("Cannot write to .propel: " in failure.message, failure.message)
+    assertEquals(emptyList<String>(), said)
+  }
+
+  @Test
+  fun `where another one has begun meanwhile it starts nothing`() {
+    SessionLock.take(project).use {
+      val start = start(commandOf(RecordQuestion, "$project"))
+      assertEquals(Detach.RUNS_ALREADY, start.exitCode)
+    }
+    assertEquals(emptyList<String>(), said)
+  }
+
+  /** As when somebody else ends it and its world cannot be saved. */
+  @Test
+  fun `one at rest with nothing that runs is not ready`() {
+    val start = start(commandOf(LostSession, "$project"))
+    assertNull(start.session)
+    assertEquals(3, start.exitCode)
   }
 
   @Test

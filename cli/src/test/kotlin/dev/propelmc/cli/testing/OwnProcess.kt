@@ -12,6 +12,7 @@ import dev.propelmc.cli.config.RequestedMode
 import dev.propelmc.cli.server.DevCache
 import dev.propelmc.cli.session.AlreadyRuns
 import dev.propelmc.cli.session.BackgroundSession
+import dev.propelmc.cli.session.RoundProblem
 import dev.propelmc.cli.session.SessionLimits
 import dev.propelmc.cli.session.SessionRecord
 import dev.propelmc.cli.session.SessionServices
@@ -124,6 +125,24 @@ internal object BusySession {
     SessionRecord.Keeper(File(args[0]), TerminalUI(AnsiTerminal()), port = 0)
         .write(SessionRecord(working = true, doing = DOING))
     Thread.sleep(Long.MAX_VALUE)
+  }
+}
+
+/** Says whether there is a record of a session in the project `args[0]` as it begins. */
+internal object RecordQuestion {
+  @JvmStatic
+  fun main(args: Array<String>) = System.err.println(SessionRecord.read(File(args[0])) != null)
+}
+
+/** Says for a while that the world in the project `args[0]` is lost, and ends with 3. */
+internal object LostSession {
+  @JvmStatic
+  fun main(args: Array<String>) {
+    val problem = RoundProblem(RoundProblem.FLUSH_FAILED, "The world could not be saved")
+    SessionRecord.Keeper(File(args[0]), TerminalUI(AnsiTerminal()), port = 0)
+        .write(SessionRecord(problem = problem))
+    Thread.sleep(300)
+    exitProcess(3)
   }
 }
 

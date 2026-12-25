@@ -119,15 +119,27 @@ internal class Detach(
   }
 
   private fun ended(start: BackgroundSession.Start, said: List<String>): Exception {
-    // As by `propel dev stop`.
-    if (start.exitCode == 0) return CommandFailed(CANCELLED, "It was ended before it was ready")
+    // As by `propel dev stop`, whether its world could be saved or not.
+    if (start.exitCode == 0 || start.exitCode == ExitCodes.CANCELLED) {
+      return CommandFailed(CANCELLED, "It was ended before it was ready")
+    }
+    // As by a system that has run out of memory.
+    if (start.exitCode > KILLED) {
+      return endedBadly("The session was killed before it was ready", said)
+    }
     if (printError != null) {
       val error = said.lastOrNull { it.startsWith("{") }
       // As where its Java does not even start.
       val silence = "The session has ended and does not say why"
-      printError(error ?: return CommandFailed(INTERNAL, silence, lines = said))
+      printError(error ?: return endedBadly(silence, said))
     }
     return ProgramResult(start.exitCode) // It has said why.
+  }
+
+  /** With the last that a program would not see otherwise. */
+  private fun endedBadly(problem: String, said: List<String>): CommandFailed {
+    val details = JsonObject().apply { add("lines", jsonOf(CommandFailed.lastOf(said))) }
+    return CommandFailed(INTERNAL, problem, details = details)
   }
 
   private fun <T> spin(message: String, work: () -> T): T =
@@ -157,6 +169,9 @@ internal class Detach(
 
     /** It ends with this, without a word, when another one was faster. Nobody else sees it. */
     const val RUNS_ALREADY = 75
+
+    /** A program that a signal has ended has this and the signal's number as its exit code. */
+    private const val KILLED = 128
 
     /** What it ends with when its first round has come to nothing. */
     fun failed(problem: RoundProblem): CommandFailed {

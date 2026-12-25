@@ -157,10 +157,25 @@ class DetachTest : RenderTestBase() {
     assertEquals(130, run("--detach").statusCode)
     terminal.assertEmittedInOrder("It was ended before it was ready")
     assertEquals("cancelled", errorOf(run("--detach", "--json")).get("code").asString)
+    // It says itself that its world could not be saved.
+    start = BackgroundSession.Start(null, ExitCodes.CANCELLED)
+    assertEquals("cancelled", errorOf(run("--detach", "--json")).get("code").asString)
 
     start = BackgroundSession.Start(null, 1)
     says = listOf("Error: no such Java")
     assertEquals("internal", errorOf(run("--detach", "--json")).get("code").asString)
+  }
+
+  /** A signal leaves it no time to say anything, such as when the memory runs out. */
+  @Test
+  fun `one that was killed is said to be`() {
+    start = BackgroundSession.Start(null, 137)
+    assertEquals(1, run("--detach").statusCode)
+    terminal.assertEmittedInOrder("The session was killed before it was ready")
+    says = listOf("  ✓  Build succeeded 2s")
+    val error = errorOf(run("--detach", "--json"))
+    assertEquals("The session was killed before it was ready", error.get("message").asString)
+    assertTrue("Build succeeded" in "${error.get("details")}", "$error")
   }
 
   @Test

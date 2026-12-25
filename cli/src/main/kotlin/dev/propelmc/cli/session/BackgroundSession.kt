@@ -1,8 +1,12 @@
 package dev.propelmc.cli.session
 
+import dev.propelmc.cli.commands.CommandFailed
+import dev.propelmc.cli.commands.Detach
+import dev.propelmc.cli.commands.INTERNAL
 import dev.propelmc.cli.util.Platform
 import dev.propelmc.cli.util.TimeLimit
 import java.io.File
+import java.io.IOException
 import java.lang.ProcessBuilder.Redirect
 import java.nio.file.Files
 import java.nio.file.Path
@@ -28,6 +32,7 @@ internal class BackgroundSession(
    * ([dev.propelmc.cli.commands.DevOptions.inBackground]).
    */
   fun start(limit: TimeLimit = TimeLimit()): Start {
+    if (!forgetLast()) return Start(null, Detach.RUNS_ALREADY)
     val program =
         ProcessBuilder(command).directory(projectDir).redirectOutput(Redirect.DISCARD).start()
     program.outputStream.close()
@@ -43,6 +48,18 @@ internal class BackgroundSession(
     return Start(session, if (session == null) program.waitFor() else 0)
   }
 
+  /**
+   * Removes what the last one has said of itself. One that was killed may have had the id of the
+   * process that is started now: in a container, they are the same each time. False when a session
+   * runs here.
+   */
+  private fun forgetLast(): Boolean =
+      try {
+        SessionLock.take(projectDir)?.use { SessionRecord.delete(projectDir) } != null
+      } catch (e: IOException) {
+        throw CommandFailed(INTERNAL, "Cannot write to .propel: ${e.message}").because(e)
+      }
+
   /** Null when it has ended before. */
   private fun firstRest(program: Process, limit: TimeLimit): SessionRecord? {
     val beginning = TimeLimit(BEGIN_MS)
@@ -52,7 +69,7 @@ internal class BackgroundSession(
       val session = recordOf(program)
       showWhatCame(program)
       if (isOver) return null
-      if (session != null && !session.working && session.startProblem == null) return session
+      if (session != null && !session.working && session.trouble == null) return session
       // Whoever asks next is to find it, so it has the time to begin.
       if (limit.isOver && (session != null || beginning.isOver)) {
         return SessionRecord(working = true, doing = session?.doing)
@@ -63,7 +80,7 @@ internal class BackgroundSession(
 
   private fun showWhatCame(program: Process) = said.from(program.errorStream).forEach(show)
 
-  /** One that it has not written may be there from a session that was killed. */
+  /** Another one's may be there when that was faster. */
   private fun recordOf(program: Process) =
       SessionRecord.read(projectDir)?.takeIf { it.pid == program.pid() }
 

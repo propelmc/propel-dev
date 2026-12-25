@@ -225,6 +225,9 @@ internal class PropelDevSession(
               startProblem = it
               throw Detach.failed(it)
             }
+        // "Ready" is for all that was saved until then, and what the watcher finds a moment later
+        // is still part of the start.
+        if (!goesOn) watcher.lookNow()
         sayDone()
       }
     }
@@ -240,10 +243,18 @@ internal class PropelDevSession(
   private fun sayDone() =
       synchronized(events) {
         if (events.isEmpty()) {
-          goesOn = true
           record?.write(latest)
+          requireRecord()
+          goesOn = true
         }
       }
+
+  /** Whoever waits for one in the background to be ready would not hear of it. */
+  private fun requireRecord() {
+    val failure = record?.failure?.takeUnless { goesOn } ?: return
+    val problem = "Cannot write to .propel: ${failure.message}"
+    throw CommandFailed(INTERNAL, problem, listOf(NoServerException.START_AGAIN)).because(failure)
+  }
 
   /** From any thread. Once this returns, nobody takes the server for what was last saved. */
   private fun happened(event: Event) =
@@ -320,6 +331,7 @@ internal class PropelDevSession(
         }
         .closedAtTheEnd()
     sayWorking()
+    requireRecord()
     ui.onStep = ::sayWorking
     AutoCloseable { ui.onStep = {} }.closedAtTheEnd()
     // Before the record goes, as what a request finds is written there.

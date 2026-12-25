@@ -240,6 +240,42 @@ internal class PropelDevSessionTest : SessionTestBase() {
     assertTrue(SessionLock.isHeld(project))
   }
 
+  /** The watcher only tells of a save once it is over, and "ready" is for all that was saved. */
+  @Test
+  fun `one in the background is not ready before the last save of its start is on the server`() {
+    host.buildGate = CountDownLatch(1)
+    begin(isTty = false, debounceMs = 60_000, inBackground = true)
+    awaiting("a snapshot") { SessionRecord.read(project)?.doing == "Preparing the snapshot" }
+    save(1, "added")
+    host.buildGate.countDown()
+    awaiting("a session at rest") { SessionRecord.read(project)?.working == false }
+    assertSaid("Change detected: src/main/java/Shop.java")
+    assertNull(SessionRecord.read(project)?.trouble)
+  }
+
+  @Test
+  fun `one in the background that nobody could hear of ends`() {
+    write(".propel/session.json/in-the-way", "")
+    val failure = failureOf { begin(isTty = false, inBackground = true) }
+    assertEquals("internal", failure.code)
+    assertTrue("Cannot write to .propel: " in failure.message, failure.message)
+    assertNotSaid("Build succeeded")
+
+    file(".propel/session.json").deleteRecursively()
+    host.buildGate = CountDownLatch(1)
+    val session = begin(isTty = false, inBackground = true)
+    awaiting("a snapshot") { SessionRecord.read(project)?.doing == "Preparing the snapshot" }
+    file(".propel/session.json").delete()
+    write(".propel/session.json/in-the-way", "")
+    host.buildGate.countDown()
+    session.thread.join(patienceMs)
+    assertEquals("internal", (session.failure as? CommandFailed)?.code)
+    assertNull(host.live)
+
+    round(WATCHING) { begin(isTty = false) } // Its terminal says it all.
+    assertSaid("Other commands get no answer from this session")
+  }
+
   @Test
   fun `why one never was ready is left behind only where nobody may have heard it`() {
     val nowhere = { throw CommandFailed("daemon_unreachable", "nobody there", listOf("Look")) }

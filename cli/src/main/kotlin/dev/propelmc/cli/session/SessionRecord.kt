@@ -72,30 +72,34 @@ internal data class SessionRecord(
   ) : AutoCloseable {
     private val file = fileIn(projectDir)
     private val own = SessionRecord(port = port, pid = ProcessHandle.current().pid())
-    private var hasFailed = false
+    private var hasWarned = false
 
-    /** Whether the file has what was last [write]n. If not, nobody is to be sent to read it. */
+    /** Why the file does not have what was last [write]n, or null when it does. */
     @Volatile
-    var isTrue = false
+    var failure: IOException? = null
       private set
+
+    /** If not, nobody is to be sent to read it. */
+    val isTrue: Boolean
+      get() = failure == null
 
     fun write(record: SessionRecord) {
       if (!record.working) options = options?.let(SessionOptions::afterTheStart)
       try {
         val text = gson.toJson(record.copy(port = own.port, pid = own.pid, options = options))
         patiently { replace(file) { Files.writeString(it, text) } }
-        isTrue = true
+        failure = null
       } catch (e: IOException) {
-        isTrue = false
+        failure = e
         // The session can do without. The last record must not stand for this one.
         close()
-        if (!hasFailed) {
+        if (!hasWarned) {
           ui.warning(
               "Other commands get no answer from this session, " +
                   "as .propel cannot be written to: ${e.message}"
           )
         }
-        hasFailed = true
+        hasWarned = true
       }
     }
 
@@ -105,18 +109,6 @@ internal data class SessionRecord(
       } catch (_: IOException) {
         // Nobody reads it once the lock is gone.
       }
-    }
-
-    /** Windows replaces and deletes no file that somebody is just reading. */
-    private fun patiently(work: () -> Unit) {
-      repeat(ATTEMPTS - 1) {
-        try {
-          return work()
-        } catch (_: IOException) {
-          Thread.sleep(PAUSE_MS)
-        }
-      }
-      work()
     }
   }
 
@@ -131,6 +123,21 @@ internal data class SessionRecord(
 
     private fun fileIn(projectDir: File): Path =
         File(projectDir, CleanCommand.STATE_DIR).toPath().resolve(FILE)
+
+    /** Removes what the last session has left, for whoever holds the [SessionLock]. */
+    fun delete(projectDir: File) = patiently { Files.deleteIfExists(fileIn(projectDir)) }
+
+    /** Windows replaces and deletes no file that somebody is just reading. */
+    private fun patiently(work: () -> Unit) {
+      repeat(ATTEMPTS - 1) {
+        try {
+          return work()
+        } catch (_: IOException) {
+          Thread.sleep(PAUSE_MS)
+        }
+      }
+      work()
+    }
 
     /** Null when there is none, or none that can be read just now. */
     fun read(projectDir: File): SessionRecord? =
