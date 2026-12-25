@@ -369,28 +369,45 @@ class BlockStateTest {
   // ── Non-TTY ────────────────────────────────────────────────────────
 
   @Test
-  fun `non-TTY emit buffers without producing ops until endBlock flushes`() {
+  fun `non-TTY emit writes a line at once, and endBlock does not write it again`() {
     val state = newState(isTty = false)
     state.beginBlock(BlockState.BlockType.PERSIST)
-    val first = state.emit("hello")
-    val second = state.emit("world")
-    // Non-TTY emits hold their content; nothing renders until endBlock.
-    assertEquals(emptyList<RenderOp>(), first)
-    assertEquals(emptyList<RenderOp>(), second)
+    assertEquals(listOf(WriteLine(), WriteLine("hello")), state.emit("hello"))
+    assertEquals(listOf(WriteLine("world")), state.emit("world"))
+    assertEquals(emptyList<RenderOp>(), state.endBlock())
     assertEquals(0, state.pinnedLineCount)
+    state.beginBlock(BlockState.BlockType.PERSIST)
+    assertEquals(listOf(WriteLine(), WriteLine("next")), state.emit("next"))
+    assertEquals(emptyList<RenderOp>(), state.discardBlock())
+    state.beginBlock(BlockState.BlockType.PERSIST)
+    assertEquals(listOf(WriteLine(), WriteLine("last")), state.emit("last"))
   }
 
   @Test
-  fun `non-TTY endBlock flushes buffered lines with leading separator`() {
+  fun `non-TTY server logs stand apart from a block's lines, in the order they came`() {
     val state = newState(isTty = false)
     state.beginBlock(BlockState.BlockType.PERSIST)
-    state.emit("hello")
-    state.emit("world")
-    val ops = state.endBlock()
+    val ops =
+        state.emit("Change detected") +
+            state.serverLog("one") +
+            state.serverLog("two") +
+            state.emit("Build succeeded") +
+            state.emit("World saved") +
+            state.serverLog("three")
     assertEquals(
-        listOf(WriteLine(), WriteLine("hello"), WriteLine("world")),
-        ops,
+        listOf("", "Change detected", "", "one", "two", "", "Build succeeded", "World saved") +
+            listOf("", "three"),
+        ops.map { (it as WriteLine).text },
     )
+  }
+
+  @Test
+  fun `non-TTY has no footers`() {
+    val state = newState(isTty = false)
+    state.beginBlock(BlockState.BlockType.TRANSIENT)
+    val ops = state.emit("Watching for changes...") + state.endBlock()
+    assertEquals(emptyList<RenderOp>(), ops + state.setSpinner("Building...", null))
+    assertEquals(emptyList<RenderOp>(), state.tickSpinner() + state.clearSpinner())
   }
 
   @Test
