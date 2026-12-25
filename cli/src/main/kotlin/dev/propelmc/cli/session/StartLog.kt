@@ -49,11 +49,44 @@ internal class StartLog(
   }
 }
 
+/**
+ * What a server logs once it runs, which all goes to [show], but for one thing that it also says in
+ * most starts: that it got to none of Mojang's addresses, with the trace below. It waits for them
+ * for so long that it may be restored from its snapshot by then, and out of the [StartLog].
+ */
+internal class RunningLog(private val show: (String) -> Unit) : AutoCloseable {
+  /** Only the line after it tells. Hardly anybody but Mojang's library has a line like it. */
+  private var held: String? = null
+  private var isInTrace = false
+
+  @Synchronized
+  fun add(line: String) {
+    val before = held.also { held = null }
+    if (before != null && line.startsWith(MOJANG)) {
+      isInTrace = true
+      return
+    }
+    before?.let(show)
+    if (isInTrace && !LOG_STAMP.containsMatchIn(line)) return
+    isInTrace = false
+    if (line.replaceFirst(HEAD, "") == NO_CONNECTION) held = line else show(line)
+  }
+
+  @Synchronized
+  override fun close() {
+    held?.let(show)
+    held = null
+  }
+}
+
 /** `[12:00:00 INFO]: ` on Paper, `[12:00:00] [main/INFO]: ` on Fabric. */
 private val HEAD = Regex("""^\[[\d:]+(?: |] \[[^]]*/)([A-Z]+)]:? """)
 
 /** Java warns on stderr, in the middle of anything. Its next lines say who was the reason. */
 private const val JAVA_WARNING = "WARNING: A "
+
+private const val NO_CONNECTION = "Failed to connect"
+private const val MOJANG = "com.mojang.authlib."
 
 /**
  * What servers warn of at every start, as Propel runs them: offline, as root in a machine of their
@@ -62,7 +95,7 @@ private const val JAVA_WARNING = "WARNING: A "
  */
 private val KNOWN =
     listOf(
-        "Failed to connect\ncom.mojang.authlib.",
+        "$NO_CONNECTION\n$MOJANG",
         "Services are unavailable, unable to fetch uri",
         "Failed to request yggdrasil public key",
         "****************************",
