@@ -12,7 +12,12 @@ internal object ExitCodes {
   private const val PLUGIN = 12
   private const val RUNTIME = 13
   private const val ARGUMENT = 14
-  private const val CANCELLED = 130
+
+  /** 128 and the signal's number, as shells have it: SIGINT, which Ctrl-C sends. */
+  const val CANCELLED = 130
+
+  /** The same for SIGTERM, which is what `kill` sends. */
+  const val TERMINATED = 143
 
   private val CODES =
       mapOf(

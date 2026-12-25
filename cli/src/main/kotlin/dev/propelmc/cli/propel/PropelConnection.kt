@@ -81,7 +81,8 @@ internal class PropelConnection(
         environment.engine()
             ?: throw PropelUnreachableException(
                 if (environment.explicitHost == null) NOT_INSTALLED
-                else "PROPEL_HOST names a runtime elsewhere: PROPEL_API_TOKEN must hold its token"
+                else
+                    "The runtime at ${environment.explicitHost} wants its token in PROPEL_API_TOKEN"
             )
     val info = infoOf(connect(engine.toString(), onWaking))
     if (info.running) info.features().requireAll()

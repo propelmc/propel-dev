@@ -7,7 +7,6 @@ import dev.propelmc.cli.testing.RenderTestBase
 import dev.propelmc.cli.testing.isLayerZero
 import dev.propelmc.cli.testing.testServices
 import dev.propelmc.cli.testing.testWarmUp
-import dev.propelmc.cli.ui.EXIT_CANCELLED
 import dev.propelmc.cli.ui.RecordingTerminal
 import dev.propelmc.cli.ui.assertEmittedInOrder
 import dev.propelmc.cli.ui.assertViewClosed
@@ -336,7 +335,7 @@ class NewCommandTest : RenderTestBase() {
   fun `cancelling writes nothing`() {
     val (cmd, t) = newCommand(keys = ENTER + CTRL_C)
 
-    assertEquals(EXIT_CANCELLED, cmd.exitCode())
+    assertEquals(ExitCodes.CANCELLED, cmd.exitCode())
 
     assertEquals(emptyList<String>(), canonicalTempDir.list()!!.toList())
     t.assertViewClosed()

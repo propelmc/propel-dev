@@ -55,7 +55,7 @@ If the world cannot be saved, Ctrl-C ends with 130. A session that runs in the b
 | `--refresh`       | have `propel.toml` name the newest build of Paper first, and take it     |
 | `--mode native`   | load the plugin as the server starts; chosen by itself where it has to be |
 | `--debounce DUR`  | how long the files have to be quiet before a build (`300ms`)             |
-| `--eula`          | accept the Minecraft EULA for this session, without a question           |
+| `--eula`          | accept the Minecraft EULA, without a question                            |
 
 Scoreboards, command storage and maps start over with every fresh server, except in native mode. The
 dev world is loaded under its own name there, after an empty default world: a plugin that takes
@@ -98,9 +98,10 @@ that start with it. What a command is to set up in one of them belongs in the pl
 game, and it is kept.
 
 The world is kept in `.propel/`, which belongs in `.gitignore`. Without a `propel.toml` the session asks
-once about the Minecraft EULA; `propel dev init` writes a recipe instead. `propel dev clean` deletes the
-world and all data. It asks first, but not with `--yes`, and refuses while a session runs, where `r` +
-Enter does the same.
+once about the Minecraft EULA; `propel dev init` writes a recipe instead. The answer is kept in `.propel/`
+for later sessions, also that of `--eula`. Where a `propel.toml` says no, `--eula` is for one session alone.
+`propel dev clean` deletes the world and all data. It asks first, but not with `--yes`, and refuses while a
+session runs, where `r` + Enter does the same.
 
 ### Files from your project
 
@@ -347,7 +348,7 @@ command that has a question ends with 14 and names the option that answers it.
 | `10`         | what `--expect` waits for did not come                                           |
 | `11`         | the server crashed, or could not be made or started, or a download failed        |
 | `12`         | the last save did not build, or the plugin did not load                          |
-| `13`         | Propel's runtime does not answer, is too old, or has no room for the server      |
+| `13`         | Propel's runtime does not answer, is too old or has no room for the server; another session runs here; the port is taken |
 | `14`         | a wrong argument, a `propel.toml` that is refused, or no project or session here |
 | `130`, `143` | stopped by Ctrl-C or `kill` before the end, or a question was answered with no   |
 

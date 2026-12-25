@@ -1,6 +1,7 @@
 package dev.propelmc.cli.commands
 
 import com.github.ajalt.clikt.core.CliktCommand
+import com.github.ajalt.clikt.core.CliktError
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.GroupableOption
 import com.github.ajalt.clikt.core.MultiUsageError
@@ -81,19 +82,27 @@ internal abstract class PropelCommand(
     ui.quiet = environment.quiet
     ui.verbose = environment.verbose > 0
     try {
-      val subcommand = currentContext.invokedSubcommand
-      if (subcommand != null) return refuseOwnOptions(subcommand.commandName)
-      if (inJson && !answersInJson)
-          throw CommandFailed(INVALID, "'${nameOf(currentContext)}' has no JSON output")
-      act()
+      actOrMakeWay()
     } catch (e: CommandFailed) {
       end(e)
     } catch (_: PromptCancelledException) {
       ui.cancelled()
       throw ProgramResult(ExitCodes.of(CANCELLED))
+    } catch (e: CliktError) {
+      throw e // The exit code of an answer, or a help text.
+    } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+      end(unexpected(e))
     } finally {
       if (!inJson) ui.endView()
     }
+  }
+
+  private fun actOrMakeWay() {
+    val subcommand = currentContext.invokedSubcommand
+    if (subcommand != null) return refuseOwnOptions(subcommand.commandName)
+    if (inJson && !answersInJson)
+        throw CommandFailed(INVALID, "'${nameOf(currentContext)}' has no JSON output")
+    act()
   }
 
   /** One of its own before [subcommand] would do nothing, and nobody would know. */
@@ -117,7 +126,7 @@ internal abstract class PropelCommand(
     else {
       ui.block {
         error(failure.message)
-        failure.lines.takeLast(SHOWN_LINES).forEach(::status)
+        failure.lines.forEach(::status)
         failure.hints.forEach(::status)
       }
       ui.endView()
@@ -127,9 +136,6 @@ internal abstract class PropelCommand(
 
   private companion object {
     const val INVALID = PropelApiException.INVALID_ARGUMENT
-
-    /** How much to show of what a server or a build has said. */
-    const val SHOWN_LINES = 15
   }
 }
 

@@ -45,7 +45,7 @@ internal class WarmCommand(
     val recipe =
         ofProject
             ?: StarterRecipe.recipe(asked ?: ServerSource.Managed(versionHere()), eula = false)
-    ui.block { info("Server:", recipe.server.type) }
+    if (!ui.quiet) ui.block { info("Server:", recipe.server.type) }
     services.warmUp.run(
         projectDir,
         if (eula) recipe.withEula() else recipe,

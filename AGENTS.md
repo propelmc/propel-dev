@@ -469,10 +469,13 @@ stdout, by `data(…)`: the lines of `exec`, the answer of `--doctor`. Spacing c
   error or a warning is a `status(…)` below it.
 - Helpers deep down print through the typed functions directly and inherit the open block.
 - `beginBlock`, `endBlock` and `discardBlock` are implementation details.
+- Nothing is drawn once the JVM exits: JLine closes the terminal in a shutdown hook. So a session says its last
+  words before that, also after a SIGTERM (`runSession`).
 
 Questions go through `InteractivePrompts`, which cancels with `PromptCancelledException`. A command
-must also end when there is no terminal: `isInteractive` says whether anybody can answer, which is nobody
-with `--json`. Without an answer it fails with `invalid_argument` and names the option that gives one.
+must also end when there is no terminal: `isInteractive` says whether anybody can answer, by the terminal
+alone, as no command with a question takes `--json`. Without an answer it fails with `invalid_argument` and
+names the option that gives one.
 
 ## Testing
 

@@ -185,6 +185,19 @@ class ExecCommandTest : RenderTestBase() {
   }
 
   @Test
+  fun `only the end of a long build is shown, but every problem of a recipe`() {
+    val lines = (1..20).map { "line $it." }
+    fun shownOf(code: String): List<String> {
+      sessionWith(SessionRecord(problem = RoundProblem(code, "it failed", lines)))
+      run("list")
+      lock?.close()
+      return lines.filter { it in drawn() }
+    }
+    assertEquals(lines.takeLast(15), shownOf(RoundProblem.BUILD_FAILED))
+    assertEquals(lines, shownOf("recipe_invalid"))
+  }
+
+  @Test
   fun `with nothing old about it, --allow-old says nothing`() {
     serverThatSays("new")
     run("list", "--allow-old")

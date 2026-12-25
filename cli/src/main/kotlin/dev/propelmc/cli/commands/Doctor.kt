@@ -32,11 +32,11 @@ internal class Doctor(
     private val embedded: () -> EmbeddedJars = EmbeddedJars::load,
     private val buildJdk: () -> BuildJdk.Choice = { BuildJdk(projectDir).choose() },
 ) {
-  enum class Status {
-    PASS,
-    WARN,
-    FAIL,
-    SKIP,
+  enum class Status(val mark: String) {
+    PASS("✓"),
+    WARN("⚠"),
+    FAIL("✗"),
+    SKIP("-"),
   }
 
   class Check(
@@ -97,29 +97,19 @@ internal class Doctor(
   /** Prints [checks] and says how it ends: 1 when one failed. */
   fun run(ui: TerminalUI, json: Boolean): Int {
     val checks = checks()
-    if (json) {
-      ui.data(toJson(checks))
-    } else {
-      ui.block {
-        checks.forEach { show(it) }
-        blank()
-        if (checks.none { it.status == Status.FAIL }) success("Propel Dev is ready")
-        else error("Propel Dev has a problem")
-      }
+    val hasFailed = checks.any { it.status == Status.FAIL }
+    if (json) ui.data(toJson(checks))
+    else {
+      checks.flatMap(::linesOf).forEach(ui::data)
+      ui.data(if (hasFailed) "✗ Propel Dev has a problem" else "✓ Propel Dev is ready")
     }
-    return if (checks.any { it.status == Status.FAIL }) 1 else 0
+    return if (hasFailed) 1 else 0
   }
 
-  private fun TerminalUI.show(check: Check) {
-    val line = "${check.title}: ${check.summary}"
-    when (check.status) {
-      Status.PASS -> success(line)
-      Status.WARN -> warning(line)
-      Status.FAIL -> error(line)
-      Status.SKIP -> status(line)
-    }
-    if (check.status == Status.WARN || check.status == Status.FAIL) check.fix?.let(::status)
-    check.detail?.lines()?.forEach(::status)
+  private fun linesOf(check: Check): List<String> {
+    val fix = check.fix.takeIf { check.status == Status.WARN || check.status == Status.FAIL }
+    val more = listOfNotNull(fix) + check.detail?.lines().orEmpty()
+    return listOf("${check.status.mark} ${check.title}: ${check.summary}") + more.map { "  $it" }
   }
 
   // ── Checks ──────────────────────────────────────────────────────────

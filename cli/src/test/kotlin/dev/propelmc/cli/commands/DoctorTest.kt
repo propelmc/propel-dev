@@ -15,7 +15,6 @@ import java.nio.file.attribute.PosixFilePermissions
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeFalse
@@ -254,20 +253,20 @@ class DoctorTest {
 
     assertEquals(0, doctor().run(TerminalUI(terminal), json = false))
 
-    val text = terminal.writes.joinToString("\n")
-    listOf(
-            "JDK for Gradle: no JDK found",
-            BuildJdk.MISSING,
-            "propel.toml: this project has none",
-            "Propel Dev is ready",
-        )
-        .forEach { assertTrue(text.contains(it), text) }
-    assertFalse(text.contains("{"), text)
+    assertEquals(emptyList<String>(), terminal.writes, "it is what was asked for, so on stdout")
+    val said = terminal.data
+    val missing = said.indexOf("⚠ JDK for Gradle: no JDK found")
+    assertEquals("  ${BuildJdk.MISSING}", said[missing + 1], "$said")
+    assertTrue(
+        "- propel.toml: this project has none: 'propel dev init' writes one" in said,
+        "$said",
+    )
+    assertEquals("✓ Propel Dev is ready", said.last())
 
     File(project, "propel.toml").writeText("[server]\ntype = 1\n")
     val failed = RecordingTerminal()
     assertEquals(1, doctor().run(TerminalUI(failed), json = false))
-    assertTrue(failed.writes.any { it.contains("Propel Dev has a problem") }, "${failed.writes}")
-    assertTrue(failed.writes.any { it.contains("Correct propel.toml") }, "${failed.writes}")
+    assertTrue("  Correct propel.toml" in failed.data, "${failed.data}")
+    assertEquals("✗ Propel Dev has a problem", failed.data.last())
   }
 }

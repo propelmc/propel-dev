@@ -57,7 +57,7 @@ internal class ParallelStartTest : SessionTestBase() {
       if (look != null) awaiting("look") { look in host.calls }
       Thread.sleep(50) // In which a server would have come.
       assertNull(host.live)
-      assertTrue(host.calls.none { "POST" in it || "DELETE" in it }, host.calls.toString())
+      assertEquals(emptyList<String>(), host.changes)
     }
   }
 

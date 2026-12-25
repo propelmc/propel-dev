@@ -49,8 +49,8 @@ class AnsiTerminal : Terminal {
             ?: TerminalBuilder.builder()
                 .system(true)
                 .dumb(true)
-                // JLine closes this one in a shutdown hook of its own, while the session still has
-                // things to say on the other.
+                // Where everything is drawn. JLine closes it in a shutdown hook of its own, so
+                // whoever has something to say at the end says it before the program exits.
                 .systemOutput(TerminalBuilder.SystemOutput.SysErrOrSysOut)
                 // Or JLine takes the JVM's own handler away, and Ctrl-C ends it without its hooks.
                 .nativeSignals(false)

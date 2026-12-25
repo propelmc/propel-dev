@@ -2,7 +2,6 @@ package dev.propelmc.cli.commands
 
 import dev.propelmc.cli.session.SessionLock
 import dev.propelmc.cli.testing.RenderTestBase
-import dev.propelmc.cli.ui.EXIT_CANCELLED
 import dev.propelmc.cli.ui.RecordingTerminal
 import dev.propelmc.cli.ui.assertEmittedInOrder
 import dev.propelmc.cli.ui.assertViewClosed
@@ -166,7 +165,7 @@ class CleanCommandTest : RenderTestBase() {
     worldAndLogs()
     stubStdin("n\n")
     val (declined, t) = newCommand()
-    assertEquals(EXIT_CANCELLED, declined.exitCode())
+    assertEquals(ExitCodes.CANCELLED, declined.exitCode())
     assertTrue(file(".propel/dev-world").isDirectory)
     assertTrue(t.writes.any { it.contains("Cancelled") })
 

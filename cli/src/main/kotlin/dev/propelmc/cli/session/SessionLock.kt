@@ -1,6 +1,8 @@
 package dev.propelmc.cli.session
 
 import dev.propelmc.cli.commands.CleanCommand
+import dev.propelmc.cli.commands.CommandFailed
+import dev.propelmc.cli.propel.PropelApiException
 import java.io.File
 import java.io.IOException
 import java.nio.channels.FileChannel
@@ -40,6 +42,14 @@ internal class SessionLock private constructor(private val channel: FileChannel)
       lock.close()
       return false
     }
+
+    /** What a second session ends with. */
+    fun alreadyRuns() =
+        CommandFailed(
+            PropelApiException.IN_USE,
+            "Another 'propel dev' is running in this project",
+            listOf("Stop it first: both would write the same dev world"),
+        )
 
     private fun fileIn(projectDir: File): Path =
         File(projectDir, CleanCommand.STATE_DIR).toPath().resolve(FILE)

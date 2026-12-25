@@ -27,13 +27,14 @@ import dev.propelmc.cli.session.BackgroundLayerWarmer
 import dev.propelmc.cli.session.EarlyStart
 import dev.propelmc.cli.session.EulaRecord
 import dev.propelmc.cli.session.PropelDevSession
+import dev.propelmc.cli.session.SessionLock
 import dev.propelmc.cli.session.SessionServices
-import dev.propelmc.cli.ui.EXIT_CANCELLED
 import dev.propelmc.cli.ui.InteractivePrompts
 import dev.propelmc.cli.ui.TerminalUI
 import dev.propelmc.cli.watch.FileWatcher
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.system.exitProcess
 import sun.misc.Signal
 
@@ -138,7 +139,7 @@ internal class DevCommand(
         CleanCommand(ui, prompts, environment),
         ExecCommand(ui, environment) { propel {} },
         WarmCommand(ui, environment, services),
-        HelpCommand(::parseArguments),
+        HelpCommand(ui, environment, ::parseArguments),
     )
   }
 
@@ -160,7 +161,7 @@ internal class DevCommand(
     requireEula(projectDir, declared)
     val recipe =
         declared
-            ?.let { if (refresh) services.refreshed(ui, projectDir, it) else it }
+            ?.let { if (refresh) refreshed(projectDir, it) else it }
             ?.let { if (eula) it.withEula() else it }
     val options =
         DevOptions(
@@ -179,6 +180,12 @@ internal class DevCommand(
         )
     describe(options)
     startSession(options)
+  }
+
+  /** Not under a session that runs: it would take the new recipe, and this one ends right after. */
+  private fun refreshed(projectDir: File, recipe: PropelToml): PropelToml {
+    if (SessionLock.isHeld(projectDir)) throw SessionLock.alreadyRuns()
+    return services.refreshed(ui, projectDir, recipe)
   }
 
   /**
@@ -227,9 +234,8 @@ internal class DevCommand(
 }
 
 /**
- * Runs a session until the program ends, which is when it saves the world. Ctrl-C is the way to end
- * one, and so no failure. Whatever else ends the program does so with its own exit code: a SIGTERM
- * with 143.
+ * Runs a session until somebody stops it, which is when it saves the world, and ends the program.
+ * Ctrl-C is the way to end one, and so no failure.
  */
 internal fun runSession(
     options: DevOptions,
@@ -239,7 +245,27 @@ internal fun runSession(
     exit: (Int) -> Unit = ::exitProcess,
 ) {
   val session = PropelDevSession(options, ui, prompts, services)
+  val isKilled = AtomicBoolean()
+  fun end() {
+    val endedWell = session.stop()
+    exit(
+        when {
+          isKilled.get() -> ExitCodes.TERMINATED
+          endedWell -> 0
+          else -> ExitCodes.CANCELLED
+        }
+    )
+  }
+  Signal.handle(Signal("INT")) { end() }
+  // Not left to the hook below: JLine closes the terminal in one of its own, at the same time, and
+  // the session still has things to say.
+  Signal.handle(Signal("TERM")) {
+    isKilled.set(true)
+    end()
+  }
+  // For whatever else ends the program, such as a terminal that is closed.
   Runtime.getRuntime().addShutdownHook(Thread(session::stop, "session-stop"))
-  Signal.handle(Signal("INT")) { exit(if (session.stop()) 0 else EXIT_CANCELLED) }
   session.run()
+  // The signal's thread may not have come as far, and without a word the program ends with 0.
+  end()
 }

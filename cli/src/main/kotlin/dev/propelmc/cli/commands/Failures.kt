@@ -49,8 +49,12 @@ internal class CommandFailed(
     return gson.toJson(JsonObject().apply { add("error", error) })
   }
 
-  private companion object {
-    val gson = GsonBuilder().disableHtmlEscaping().create()
+  companion object {
+    private val gson = GsonBuilder().disableHtmlEscaping().create()
+    private const val SHOWN_LINES = 15
+
+    /** What to show of the [output] of a server or a build. A list of problems is shown whole. */
+    fun lastOf(output: List<String>) = output.takeLast(SHOWN_LINES)
   }
 }
 
@@ -130,7 +134,9 @@ internal fun commandFailed(e: IOException, verbose: Boolean): CommandFailed {
       errorCodeOf(e),
       failure.headline,
       failure.hints,
-      ofRuntime?.let { it.logTail + it.problems + it.output }.orEmpty(),
+      ofRuntime
+          ?.let { CommandFailed.lastOf(it.logTail) + it.problems + CommandFailed.lastOf(it.output) }
+          .orEmpty(),
       ofRuntime?.details ?: JsonObject(),
       ofRuntime?.retryable ?: (e is PropelUnreachableException),
   )

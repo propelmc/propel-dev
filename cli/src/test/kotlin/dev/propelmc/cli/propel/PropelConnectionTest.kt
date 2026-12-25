@@ -213,7 +213,11 @@ class PropelConnectionTest {
               )
               .open()
         }
-    assertTrue("PROPEL_API_TOKEN" in e.message!!, e.message)
+    // It may just as well come from --host, so the variable is not to blame.
+    assertEquals(
+        "The runtime at http://10.0.0.2:7171 wants its token in PROPEL_API_TOKEN",
+        e.message,
+    )
     assertTrue(commands.isEmpty())
   }
 

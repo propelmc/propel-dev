@@ -111,6 +111,14 @@ internal class FakePropelHost : AutoCloseable {
   val calls: List<String>
     get() = daemon.requests.map { it.toString() }
 
+  /**
+   * Those that change something, but for the end of what an older version left behind, which every
+   * session begins with.
+   */
+  val changes: List<String>
+    get() =
+        calls.filter { "POST" in it || "DELETE" in it }.filterNot(OF_OLDER_VERSION::containsMatchIn)
+
   fun forgetCalls() = daemon.requests.clear()
 
   /** What it was asked to start, the oldest first. */
@@ -540,6 +548,7 @@ internal class FakePropelHost : AutoCloseable {
   }
 
   companion object {
+    private val OF_OLDER_VERSION = Regex("DELETE /v1/instances/dev-[0-9a-f]{12}(-next)?\\b(?!-)")
     /**
      * The features of a Firecracker runtime that matter here, by their names in its API document.
      */

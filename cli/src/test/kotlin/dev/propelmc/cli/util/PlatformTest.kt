@@ -1,10 +1,15 @@
 package dev.propelmc.cli.util
 
+import dev.propelmc.cli.testing.PseudoTerminal
+import dev.propelmc.cli.testing.TerminalQuestion
+import dev.propelmc.cli.testing.startMain
 import java.io.File
 import java.util.Locale
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.DisabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 
 class PlatformTest {
@@ -12,6 +17,22 @@ class PlatformTest {
   @Test
   fun `nobody sits at a Gradle test worker`() {
     assertFalse(Platform.isTerminal)
+  }
+
+  @Test
+  @DisabledOnOs(OS.WINDOWS, disabledReason = "a test cannot open a terminal there")
+  fun `somebody does where the input and stderr are on a terminal, both of them`() {
+    PseudoTerminal().use { terminal ->
+      val screen = terminal.file
+      assertEquals("true", answerWith(input = screen, errors = screen))
+      assertEquals("false", answerWith(input = screen, errors = null))
+      assertEquals("false", answerWith(input = null, errors = screen))
+    }
+  }
+
+  private fun answerWith(input: File?, errors: File?): String {
+    val process = startMain(TerminalQuestion, input = input, errors = errors)
+    return process.inputStream.reader().use { it.readText().trim() }
   }
 
   @Test

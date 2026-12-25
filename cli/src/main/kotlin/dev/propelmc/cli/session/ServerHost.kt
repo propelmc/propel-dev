@@ -116,6 +116,11 @@ internal class ServerHost(
    */
   private val loaded = mutableSetOf<String>()
 
+  init {
+    // Before anything needs their room. Only a session that was killed has left one.
+    untitledNameOf(projectDir).let { listOf(it, "$it-next") }.forEach(::discard)
+  }
+
   // ── The early server ────────────────────────────────────────────────
 
   /**
@@ -538,10 +543,14 @@ internal class ServerHost(
      * up to there (`src/servers.rs` of `propelmc/propel`).
      */
     fun nameOf(projectDir: File): String {
-      val directory = projectDir.canonicalFile
-      val digits = Blob.of(directory.path.toByteArray()).sha256.take(HASH_CHARS)
-      val title = directory.name.lowercase().replace(NO_NAME, "-").take(TITLE_CHARS).trim('-')
-      return if (title.isEmpty()) "dev-$digits" else "dev-$digits-$title"
+      val untitled = untitledNameOf(projectDir)
+      val directory = projectDir.canonicalFile.name
+      val title = directory.lowercase().replace(NO_NAME, "-").take(TITLE_CHARS).trim('-')
+      return if (title.isEmpty()) untitled else "$untitled-$title"
     }
+
+    /** The same without the title, which is what older versions called their servers. */
+    private fun untitledNameOf(projectDir: File) =
+        "dev-${Blob.of(projectDir.canonicalPath.toByteArray()).sha256.take(HASH_CHARS)}"
   }
 }

@@ -4,12 +4,12 @@ import dev.propelmc.cli.config.RequestedMode
 import dev.propelmc.cli.propel.PropelUnreachableException
 import dev.propelmc.cli.server.EmbeddedJars
 import dev.propelmc.cli.session.EulaRecord
+import dev.propelmc.cli.session.SessionLock
 import dev.propelmc.cli.session.SessionServices
 import dev.propelmc.cli.testing.FakeGradleBridge
 import dev.propelmc.cli.testing.RenderTestBase
 import dev.propelmc.cli.testing.testServices
 import dev.propelmc.cli.testing.testWarmUp
-import dev.propelmc.cli.ui.EXIT_CANCELLED
 import dev.propelmc.cli.ui.RecordingTerminal
 import dev.propelmc.cli.ui.assertEmittedInOrder
 import dev.propelmc.cli.ui.assertViewClosed
@@ -185,6 +185,19 @@ class DevCommandTest : RenderTestBase() {
     assertTrue(sessions.single().refreshBase)
   }
 
+  @Test
+  fun `but not under another session, which would take it`() {
+    writeRecipe()
+    val before = file("propel.toml").readText()
+    val (cmd, t) = newCommand()
+
+    SessionLock.take(canonicalTempDir).use { assertEquals(13, cmd.exitCode("--refresh")) }
+
+    t.assertEmittedInOrder("Another 'propel dev' is running in this project", "Stop it first")
+    assertEquals(before, file("propel.toml").readText())
+    assertTrue(sessions.isEmpty())
+  }
+
   // ── Without a recipe ────────────────────────────────────────────────
 
   private fun writePaperProject() =
@@ -236,7 +249,7 @@ class DevCommandTest : RenderTestBase() {
     writePaperProject()
     val (cmd, t) = newCommand(ENTER)
 
-    assertEquals(EXIT_CANCELLED, cmd.exitCode())
+    assertEquals(ExitCodes.CANCELLED, cmd.exitCode())
 
     assertTrue(sessions.isEmpty())
     assertFalse(EulaRecord.isAccepted(canonicalTempDir))
@@ -248,7 +261,7 @@ class DevCommandTest : RenderTestBase() {
   fun `leaving the prompt is a cancel`() {
     writePaperProject()
 
-    assertEquals(EXIT_CANCELLED, newCommand(CTRL_C).first.exitCode())
+    assertEquals(ExitCodes.CANCELLED, newCommand(CTRL_C).first.exitCode())
 
     assertTrue(sessions.isEmpty())
     assertFalse(EulaRecord.isAccepted(canonicalTempDir))
@@ -289,6 +302,20 @@ class DevCommandTest : RenderTestBase() {
     assertEquals(emptyList<DevOptions>(), sessions)
     t.assertEmittedInOrder("propel.toml has problems", "server.ports", "server.ops")
     t.assertViewClosed()
+  }
+
+  @Test
+  fun `however many they are`() {
+    val keys = (1..20).map { "wrong$it" }
+    write(
+        "propel.toml",
+        "[server]\ntype = \"paper@26.3\"\n" + keys.joinToString("") { "$it = 1\n" },
+    )
+    val (cmd, t) = newCommand()
+
+    assertEquals(14, cmd.exitCode())
+
+    for (key in keys) assertTrue(t.writes.any { "$key (" in it }, "$key in ${t.writes}")
   }
 
   @Test

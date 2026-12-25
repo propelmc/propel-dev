@@ -464,4 +464,26 @@ internal class PropelDevSessionTest : SessionTestBase() {
     }
     assertNull(host.live)
   }
+
+  @Test
+  fun `with -v, each round says what Propel's own words were`() {
+    ui.verbose = true
+    host.buildProblem = { Problem("capacity_exhausted", "12 MiB short") }
+    round(WAITING) { begin() }
+    assertSaid("Propel said: 12 MiB short")
+    val before = timesSaid("Propel said: 12 MiB short")
+    round(WAITING) { save(body = 2) }
+    assertTrue(timesSaid("Propel said: 12 MiB short") > before, screen.raw)
+  }
+
+  @Test
+  fun `the EULA that was accepted on the command line is for the whole session`() {
+    val refusing = RECIPE.replace("true", "false")
+    write("propel.toml", refusing)
+    round(WATCHING) { begin(eula = true) }
+
+    round(WATCHING) { write("propel.toml", refusing + "[server.properties]\npvp = false\n") }
+
+    assertTrue("pvp = false" in host.recipes.last(), host.recipes.last())
+  }
 }

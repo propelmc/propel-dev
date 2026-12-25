@@ -75,6 +75,26 @@ class WarmCommandTest : RenderTestBase() {
   }
 
   @Test
+  fun `with -q only the result is said`() {
+    writeRecipe()
+    val (cmd, t) = newCommand()
+    assertEquals(0, cmd.exitCode("-q"))
+    t.assertEmittedInOrder("Base server ready")
+    assertFalse(t.writes.any { "Server:" in it }, "${t.writes}")
+  }
+
+  @Test
+  fun `a propel_toml that cannot be written ends it like any other problem`() {
+    val file = writeRecipe()
+    file.setWritable(false)
+    assumeFalse(file.canWrite(), "root may write anywhere")
+    val (cmd, t) = newCommand()
+    assertEquals(1, cmd.exitCode("--refresh"))
+    t.assertEmittedInOrder("Cannot go on: ${file.path}")
+    t.assertViewClosed()
+  }
+
+  @Test
   fun `a newer Paper is looked for on request`() {
     writeRecipe()
     newCommand().first.exitCode()
@@ -312,11 +332,13 @@ class WarmCommandTest : RenderTestBase() {
   @Test
   fun `a build that fails is told with what the server said last`() {
     writeRecipe()
-    val details = """{"log_tail":["no such world"],"problems":["server.type: none"]}"""
+    val log = (1..20).joinToString { "\"line $it.\"" }
+    val details = """{"log_tail":[$log],"problems":["server.type: none"]}"""
     host.buildProblem = { Problem("boot_failed", "it did not start", details) }
     val (cmd, t) = newCommand()
     assertEquals(11, cmd.exitCode())
-    t.assertEmittedInOrder("it did not start", "no such world", "server.type: none")
+    t.assertEmittedInOrder("it did not start", "line 6.", "line 20.", "server.type: none")
+    assertFalse(t.writes.any { "line 5." in it }, "only the last of it")
     assertFalse(t.writes.any { "Base server ready" in it })
   }
 }

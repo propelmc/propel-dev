@@ -253,12 +253,7 @@ internal class PropelDevSession(
           SessionLock.take(options.projectDir)
         } catch (e: IOException) {
           throw CommandFailed(INTERNAL, "Cannot write to .propel: ${e.message}").because(e)
-        }
-            ?: throw CommandFailed(
-                PropelApiException.IN_USE,
-                "Another 'propel dev' is running in this project",
-                listOf("Stop it first: both would write the same dev world"),
-            )
+        } ?: throw SessionLock.alreadyRuns()
     held.closedAtTheEnd()
   }
 

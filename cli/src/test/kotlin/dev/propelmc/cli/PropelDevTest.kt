@@ -197,8 +197,8 @@ class PropelDevTest : RenderTestBase() {
   fun `--doctor without --json is for people`() {
     assertEquals(0, program.exitCode("--doctor"))
 
-    assertTrue(terminal.writes.any { it.contains("Propel Dev is ready") })
-    assertFalse(terminal.writes.any { it.contains("{") })
+    assertTrue(terminal.data.any { it.contains("Propel Dev is ready") })
+    assertFalse(terminal.data.any { it.contains("{") })
   }
 
   // ── What every command has ──────────────────────────────────────────
@@ -282,6 +282,11 @@ class PropelDevTest : RenderTestBase() {
     assertTrue(program.result("help", "new").output.startsWith("Usage: propel dev new "))
     assertEquals(14, program.exitCode("help", "bogus"))
     terminal.assertEmittedInOrder("No such subcommand bogus")
+    for (args in listOf("-q", "-v", "--json", "--host http://127.0.0.1:1")) {
+      val result = program.result("help", "new", *args.split(' ').toTypedArray())
+      assertEquals(program.result("new", "--help").output, result.output, args)
+      assertEquals(0, result.statusCode, args)
+    }
   }
 
   @Test

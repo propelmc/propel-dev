@@ -2,6 +2,7 @@ package dev.propelmc.cli.session
 
 import dev.propelmc.cli.config.RequestedMode
 import dev.propelmc.cli.propel.Features
+import dev.propelmc.cli.propel.SpawnRequest
 import dev.propelmc.cli.testing.FakeCompanion
 import dev.propelmc.cli.testing.FakePropelHost.Problem
 import dev.propelmc.cli.testing.SessionTestBase
@@ -107,6 +108,29 @@ internal class ServerHostTest : SessionTestBase() {
     val order = listOf("build failed", "kill", "found snp_1", "spawn snp_1")
     assertEquals(order, events.filter { it in order })
     assertNotSaid("beside the old server")
+  }
+
+  @Test
+  fun `so do those of an older version, whose names had no title`() {
+    val untitled = Regex("dev-[0-9a-f]{12}").find(ServerHost.nameOf(project))!!.value
+    round(WATCHING) { begin() }
+    val snapshot = host.live!!.snapshot
+    running().stop()
+    host.client().use { client ->
+      for (name in listOf(untitled, "$untitled-next")) {
+        client.spawnInstance(SpawnRequest(snapshot, name, null, 1_000, 0, replace = false))
+      }
+    }
+    assertEquals(2, host.servers.count { it.isUp })
+
+    host.events.clear()
+    beginAndWatch()
+
+    assertEquals(listOf("kill", "kill"), host.events.take(2), "before anything needs their room")
+    assertEquals(
+        listOf(ServerHost.nameOf(project)),
+        host.servers.filter { it.isUp }.map { it.name },
+    )
   }
 
   @Test

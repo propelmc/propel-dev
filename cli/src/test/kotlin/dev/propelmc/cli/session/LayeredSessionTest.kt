@@ -379,7 +379,7 @@ internal class LayeredSessionTest : SessionTestBase() {
       gradle.duringBuild = {}
       awaiting("look") { host.calls.any { it.startsWith("GET /v1/snapshots/dev-l1-") } }
       Thread.sleep(50) // In which a server would have come.
-      assertTrue(host.calls.none { "POST" in it || "DELETE" in it }, host.calls.toString())
+      assertEquals(emptyList<String>(), host.changes)
     }
     val events = eventsOf { begin() }
     assertEquals(listOf("spawn snp_1", "install [Lib.jar], waiting []"), events.ofServers().take(2))
