@@ -26,9 +26,9 @@ import org.objectweb.asm.tree.MethodNode
  *
  * The lifecycle gate lives here too: changes the JVM would happily redefine but that can never take
  * effect — new/changed annotated methods (registration-driven frameworks scan once), bodies of
- * `onEnable`/`onDisable`/`onLoad` on the plugin main class, of run-once constructors, and of
- * `<clinit>` (already ran, never rerun), field changes (existing instances keep default-initialized
- * state) — are UNSAFE with a user-facing description of exactly why.
+ * `onEnable`/`onLoad` on the plugin main class, of run-once constructors, and of `<clinit>`
+ * (already ran, never rerun), field changes (existing instances keep default-initialized state) —
+ * are UNSAFE with a user-facing description of exactly why.
  */
 internal class ChangeClassifier {
 
@@ -413,7 +413,7 @@ internal class ChangeClassifier {
 
   /**
    * Whether [method] can only ever have run once, so redefining its body is a silent no-op: the
-   * plugin main's lifecycle callbacks and constructor (Bukkit builds one instance per load), and
+   * plugin main's `onLoad`, `onEnable` and constructor (Bukkit builds one instance per load), and
    * the constructor of a singleton object (Kotlin's `object` builds `INSTANCE` in `<clinit>`).
    */
   private fun isRunOnce(
@@ -488,6 +488,6 @@ internal class ChangeClassifier {
     const val INIT = "<init>"
     const val JAVA_PLUGIN = "org/bukkit/plugin/java/JavaPlugin"
 
-    val LIFECYCLE_METHODS = setOf("onEnable", "onDisable", "onLoad")
+    val LIFECYCLE_METHODS = setOf("onEnable", "onLoad")
   }
 }

@@ -8,8 +8,8 @@ Live development of Minecraft plugins, on [Propel](https://github.com/propelmc/p
 propel dev             # start the dev server and reload on every save
 propel dev new         # a new plugin project, in Java or Kotlin
 propel dev init        # write a propel.toml for the plugin project that is here
-propel dev clean       # delete the dev world
-propel dev warm        # prepare the base server ahead of the first start
+propel dev clean       # delete the dev world and the data of the plugins in it
+propel dev warm        # make the snapshot ahead of the first start
 propel dev exec CMD    # run a console command on the running dev server
 ```
 
@@ -43,8 +43,9 @@ has other names for them than the ones that your code is compiled with, and Prop
 | `r` + Enter | start the dev world and all data over          |
 | Ctrl-C      | save the world, stop the server and end with 0 |
 
-If the world cannot be saved, Ctrl-C ends with 130. A session that runs in the background is ended by
-`kill` (SIGTERM). That saves the world and stops the server in the same way, and the exit code is 143.
+If the world cannot be saved, Ctrl-C ends with 130. A session without a terminal, such as one in the
+background, has no keys: save a file to reload, and start with `--fresh-world` for a new world. `kill`
+(SIGTERM) ends it. That saves the world and stops the server in the same way, and the exit code is 143.
 
 | Option            |                                                                          |
 |-------------------|--------------------------------------------------------------------------|
@@ -100,8 +101,10 @@ game, and it is kept.
 The world is kept in `.propel/`, which belongs in `.gitignore`. Without a `propel.toml` the session asks
 once about the Minecraft EULA; `propel dev init` writes a recipe instead. The answer is kept in `.propel/`
 for later sessions, also that of `--eula`. Where a `propel.toml` says no, `--eula` is for one session alone.
-`propel dev clean` deletes the world and all data. It asks first, but not with `--yes`, and refuses while a
-session runs, where `r` + Enter does the same.
+
+`propel dev clean` deletes the world, its players and the data of your plugin and of those that start with
+it. The operators and the accepted EULA stay, unless you add `--all`. It asks first, but not with `--yes`,
+and refuses while a session runs, where `r` + Enter does the same.
 
 ### Files from your project
 
@@ -124,7 +127,8 @@ level 4 then.
 When you change such a file, the server still keeps its own, and a session that is running says so. To start
 from yours:
 
-- `d` + Enter gives the plugins that start with yours new data. The world stays.
+- `d` + Enter gives the plugins that start with yours new data. Your plugin's own stays, and so does the
+  world.
 - `r` + Enter or `--fresh-world` starts the world and the data of all plugins over.
 - For this file alone, end the session and delete the server's copy, below `.propel/dev-world/@plugins/`
   (in native mode `.propel/native/dev-world/@plugins/`, and for the operators `.propel/native/ops.json`).
@@ -147,9 +151,12 @@ is behind it. So the links that the plugin makes itself work too. The session sh
 to join at:
 
 ```text
-➜  Server:  127.0.0.1:25600
+➜  Join:  127.0.0.1:25600
 ➜  Port 8110:  127.0.0.1:8110
 ```
+
+The plugin has to listen on `0.0.0.0`, as most do. On `127.0.0.1` it answers only inside the server, and
+the session says so.
 
 If something else on your machine has that number, or `--port` does, the session goes on. It says so and
 shows the address at which Propel has the port instead, and tries the number again with each fresh server.
@@ -184,6 +191,19 @@ plugins = ["build/server-plugins/Boats.jar"]
 A save in `boats/src` then builds both, and the next server has the new jar. The build files of the projects
 above those count too, such as the root's. If Gradle can't even start because one of the build files is
 wrong, all of them are watched until it can.
+
+Such a jar can also come from a build that has nothing to do with yours, as of a project in the folder
+beside it. `propel.toml` names nothing outside its own project, so have the other build put it there:
+
+```kotlin
+// ../bank/build.gradle.kts
+tasks.jar {
+  destinationDirectory = file("../shop/server-plugins")
+  archiveFileName = "Bank.jar"
+}
+```
+
+With `plugins = ["server-plugins/Bank.jar"]`, a running session then takes each new one.
 
 If a jar that `propel.toml` names from outside a `build` directory changes while Gradle runs, Gradle runs
 once more, so that your plugin is built against what its server gets.
@@ -270,9 +290,14 @@ propel dev exec "myplugin status"
 
 ### The first start
 
-In native mode there is a snapshot for every build, made with Propel's own defaults. Otherwise the server
-of a session starts from a snapshot that Propel makes once and keeps. From the second session on, it
-starts while Gradle still compiles. `PROPEL_DEV_PARALLEL_START=0` turns that off.
+In native mode there is a snapshot for every build, made with Propel's own defaults. The session then shows
+what the server's start had to say of your plugin, and with `-v` all of it. Otherwise the server of a
+session starts from a snapshot that Propel makes once and keeps. From the second session on, it starts
+while Gradle still compiles. The session says which server that is:
+
+```text
+➜  Server:  paper@1.21.11#69 · 1.5 GiB (dev's default; [vm] memory_mib in propel.toml changes it), 4 CPUs · snapshot from 3h12m ago
+```
 
 `propel dev new` and `init` write the newest build of Paper into `propel.toml`, as in
 `type = "paper@1.21.11#133"`, so everybody who has the file gets the same server. `propel dev --refresh`
@@ -293,7 +318,7 @@ a plugin in it, of a file that goes with one, or of a plugin that starts with yo
 layer made on the lower one, and from then on the sessions start from that. If the lower one is not there
 by then, as when both have expired, the server is built as a whole again. A reload that needs a snapshot of
 its own comes before the work in the background, and nothing is said when that does not work out.
-`PROPEL_DEV_SMART_COLD=0` has both layers made at once, and so has `--refresh`.
+`--refresh` has both layers made at once.
 
 `propel dev warm` makes the lower layer ahead of time, and is done at once if it is there. In a project
 it goes by `propel.toml`. With `--paper 26.3` it is the server that `propel dev new` gives a project of
@@ -309,13 +334,22 @@ arguments that name a file there, or with one of the settings below.
 
 Where a plugin has to be there as the server starts, or the recipe says something about that start
 (`warmup`, `ready`, `settle`, `prep` or `bake = true` under `[snapshot]`), the snapshot is built as a
-whole instead, and the session says why. `--no-layers` or `PROPEL_DEV_LAYERED=0` asks for that every
-time, for example to see whether a plugin minds being loaded late. One that refuses is not tried again
-until it changes, or `--refresh` asks for it.
+whole instead, and the session says why. `--no-layers` asks for that every time, for example to see whether
+a plugin minds being loaded late. One that refuses is not tried again until it changes, or `--refresh` asks
+for it.
 
-Where `propel.toml` says nothing else, the server has 1536 MiB of memory and 2 to 6 CPUs, depending on
-the machine. Give it more with `memory_mib` under `[vm]`, or for all projects with
-`PROPEL_DEV_MEMORY_MIB`. With a `heap` under `[java]` alone, the memory is Propel's default.
+On Paper 1.20.5 to 1.21.11, one reason is "Paper first has to translate Addon.jar". Paper does that with
+every plugin that doesn't say by which names it calls Minecraft's classes. With one that you build yourself,
+it does it again after each change. If that plugin uses no server internals (`net.minecraft`,
+`org.bukkit.craftbukkit`) by Spigot's names, spare it that in its build:
+
+```kotlin
+tasks.jar { manifest { attributes("paperweight-mappings-namespace" to "mojang") } }
+```
+
+Where `propel.toml` says nothing else, the server has 1.5 GiB of memory, which is less than Propel's own
+default as the server is made often, and Propel's default number of CPUs. Both can be set under `[vm]`,
+with `memory_mib` and `vcpus`. With a `heap` under `[java]` alone, the memory is Propel's default.
 
 Some plugins download their libraries as they start. Propel Dev recognizes them by the addresses in
 their jars, and has them do it while the snapshot is made. If one goes unrecognized and fails without a
@@ -324,6 +358,18 @@ that on Paper before 1.20.5. With `egress = "nat"` it also spares each fresh ser
 
 `dev-cache` in `propel`'s directory (`PROPEL_HOME`, else `~/.propel`, or `%LOCALAPPDATA%\propel` on Windows) has copies of the plugins that were downloaded. What has not been needed for a
 month goes by itself, and all of it can be deleted at any time.
+
+### Switches for trouble
+
+No normal day needs these. They are variables in the environment of `propel dev`:
+
+| Variable                      |                                                                     |
+|-------------------------------|---------------------------------------------------------------------|
+| `PROPEL_DEV_MEMORY_MIB=3072`  | another default for the server's memory, for all your projects      |
+| `PROPEL_DEV_PARALLEL_START=0` | no server before Gradle has compiled                                |
+| `PROPEL_DEV_LAYERED=0`        | as `--no-layers`, also for `warm` and `--warm`, which refuse then   |
+| `PROPEL_DEV_SMART_COLD=0`     | make both layers before the first server, not one in the background |
+| `PROPEL_DEV_WARMUP_WORLD=1`   | load a world before the snapshot, so that the first one is faster   |
 
 ### In scripts
 
@@ -334,7 +380,7 @@ Every command takes these, before and after its name. `propel -q dev warm` means
 |-------------------|-----------------------------------------------------|
 | `--json`          | the answer as one line of JSON; only `exec` has one |
 | `-q`, `--quiet`   | only results, warnings and errors                   |
-| `-v`, `--verbose` | also what Propel's runtime says of an error         |
+| `-v`, `--verbose` | also what the Propel runtime says of an error       |
 | `--host URL`      | use the runtime at this address, not your own       |
 
 What was asked for goes to stdout, such as the lines that `exec` prints. All else goes to stderr, also
@@ -348,7 +394,7 @@ command that has a question ends with 14 and names the option that answers it.
 | `10`         | what `--expect` waits for did not come                                           |
 | `11`         | the server crashed, or could not be made or started, or a download failed        |
 | `12`         | the last save did not build, or the plugin did not load                          |
-| `13`         | Propel's runtime does not answer, is too old or has no room for the server; another session runs here; the port is taken |
+| `13`         | the Propel runtime doesn't answer, is too old or has no room for the server; another session runs here; the port is taken |
 | `14`         | a wrong argument, a `propel.toml` that is refused, or no project or session here |
 | `130`, `143` | stopped by Ctrl-C or `kill` before the end, or a question was answered with no   |
 

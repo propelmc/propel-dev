@@ -1,3 +1,5 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.dsl.jvm.JvmTargetValidationMode
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 plugins { id("propel-dev.minecraft-plugin") }
@@ -42,6 +44,16 @@ for (version in otherPapers) {
       }
   dependencies.add(api.name, "io.papermc.paper:paper-api:$version")
   tasks.test { jvmArgumentProviders += PaperApi(version, files(api)) }
+}
+
+// Papers before 1.20.5 look into each plugin's classes with a library that knows Java 17's and none
+// newer, and log an error for every single one.
+tasks.compileKotlin {
+  jvmTargetValidationMode = JvmTargetValidationMode.IGNORE // compileJava has nothing to compile.
+  compilerOptions {
+    jvmTarget = JvmTarget.JVM_17
+    freeCompilerArgs.add("-Xjdk-release=17")
+  }
 }
 
 // Everything in the CLI is internal to it.

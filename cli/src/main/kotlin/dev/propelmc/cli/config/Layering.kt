@@ -23,7 +23,7 @@ sealed interface Layering {
       val lateFiles: List<FileCopy>,
   ) : Layering
 
-  /** [reason] is for the user. Null when there is nothing to tell. */
+  /** [reason] is as of a [PluginStart.Twice]. Null when there is nothing to tell. */
   class Refused(val reason: String?) : Layering
 }
 

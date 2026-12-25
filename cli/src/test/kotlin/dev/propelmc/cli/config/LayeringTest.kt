@@ -62,7 +62,7 @@ class LayeringTest {
       plugins: Map<PluginSource, PluginDescriptor> = installed,
       metadata: ProjectMetadata = this.metadata,
       selection: ModeSelection = dynamic,
-      tuning: SnapshotTuning = SnapshotTuning(vcpus = 6),
+      tuning: SnapshotTuning = SnapshotTuning(),
   ) = RecipeSynthesizer(Jars(plugins), tuning).layers(recipe, metadata, selection)
 
   private fun layers(
@@ -86,7 +86,7 @@ class LayeringTest {
     val withOwn = recipe.copy(plugins = recipe.plugins + own, files = listOf(inLib, beside))
     val plugins = installed + (own to PluginDescriptor("Shop"))
     val known = layers(withOwn, plugins).server
-    val unknown = RecipeSynthesizer(Jars(emptyMap()), SnapshotTuning(vcpus = 6)).layerZero(withOwn)
+    val unknown = RecipeSynthesizer(Jars(emptyMap()), SnapshotTuning()).layerZero(withOwn)
     assertEquals(PropelTomlWriter.write(known), PropelTomlWriter.write(unknown))
     assertNull(LayerPlanner.problemOf(withOwn))
   }
@@ -111,7 +111,7 @@ class LayeringTest {
         server.java.args,
         "the agent hears later what to record",
     )
-    assertEquals(VmSpec(memoryMib = 1536, vcpus = 6), server.vm)
+    assertEquals(VmSpec(memoryMib = 1536), server.vm)
     assertEquals(
         SnapshotSpec(settle = HumanDuration(0), prep = false, bake = false),
         server.snapshot,
@@ -352,9 +352,18 @@ class LayeringTest {
     assertEquals(listOf("Carts"), layers(older, mapped).waiting.map { it.jar }.names())
 
     assertRefused(
-        "Paper first has to translate Carts.jar",
+        "Paper first has to translate Carts.jar, again after each change of it\n" +
+            "If that plugin uses no server internals by Spigot's names, spare it that: put " +
+            "'paperweight-mappings-namespace: mojang' into the manifest of its jar",
         older,
         mapped + (carts to ofCarts),
+    )
+    // Nobody here builds that one, or could change it.
+    val published = PluginSource.Modrinth("carts", "1.0")
+    assertRefused(
+        "Paper first has to translate Carts.jar",
+        older.copy(plugins = listOf(published, chat, lib)),
+        mapped + (published to ofCarts),
     )
     // Loaded as it is, and translated before the snapshot.
     val stays = mapped + (chat to PluginDescriptor("Chat"))

@@ -7,6 +7,7 @@ import dev.propelmc.companion.host.HostLoadResult
 import dev.propelmc.companion.host.HostLoadStatus
 import dev.propelmc.companion.host.HostNotRunning
 import dev.propelmc.companion.host.InnerPluginHost
+import dev.propelmc.companion.host.LoopbackPorts
 import dev.propelmc.companion.host.UnsupportedPaperVersionException
 import java.io.File
 import java.io.IOException
@@ -53,6 +54,7 @@ class CompanionMessageHandler(
     private val beforeWorld: () -> Unit = {},
     /** Which plugins the server has and does not run. */
     private val notRunning: () -> List<HostNotRunning> = { emptyList() },
+    private val loopbackPorts: () -> List<Int> = LoopbackPorts::find,
 ) {
   companion object {
     /** Streamed stage sent when a load request is accepted for dispatch. */
@@ -393,6 +395,7 @@ class CompanionMessageHandler(
                 durationMs = result.durationMs,
                 pluginName = result.pluginName,
                 notRunning = othersNotRunning(request),
+                loopbackPorts = loopbackPorts(),
             )
         is HostLoadResult.Failed ->
             HostLoadReport(

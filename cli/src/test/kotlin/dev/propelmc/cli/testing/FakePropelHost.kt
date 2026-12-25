@@ -62,6 +62,10 @@ internal class FakePropelHost : AutoCloseable {
   /** Snapshots that are no use, and that Propel calls usable all the same. */
   val seemUsable = CopyOnWriteArrayList<String>()
 
+  /** When it made its snapshots, and whether it says how far the log goes in them. */
+  @Volatile var builtAt = "2026-12-25T10:00:00.123456789Z"
+  @Volatile var tellsLogOffset = true
+
   /** Whether a server that is ended is still there when that is answered. */
   @Volatile var isSlowToKill = false
 
@@ -313,7 +317,7 @@ internal class FakePropelHost : AutoCloseable {
     events += if (cached) "found $id" else "built $id"
     return """{"event":"progress","phase":"boot","msg":"booting"}""" +
         "\n" +
-        """{"event":"result","snapshot":{"id":"$id","cached":$cached}}""" +
+        """{"event":"result","snapshot":{"id":"$id","cached":$cached${facts(input)}}}""" +
         "\n"
   }
 
@@ -359,7 +363,20 @@ internal class FakePropelHost : AutoCloseable {
     lookGate.await()
     val id = synchronized(snapshots) { namesOfSnapshots[idOrName] } ?: idOrName
     val input = synchronized(snapshots) { snapshots[id] } ?: return notFound(id)
-    return json("""{"id":"$id","eligible":${input.isNotEmpty() || id in seemUsable}}""")
+    val eligible = input.isNotEmpty() || id in seemUsable
+    return json("""{"id":"$id","eligible":$eligible${facts(input)}}""")
+  }
+
+  /** What every snapshot says of itself: its server came out as the recipe [input] has it. */
+  private fun facts(input: String): String {
+    fun said(key: Regex) = key.find(input)?.groupValues?.get(1)
+    val (type, version) = (said(SERVER) ?: "paper@26.3").split('@')
+    val build = if (type == "paper") 278 else null
+    val offset = behavior.logged.sumOf { it.length + 1 }.takeIf { tellsLogOffset }
+    return ""","created_at":"$builtAt"""" +
+        ""","guest":{"server":{"type":"$type","version":"$version","build":$build}}""" +
+        ""","fingerprint":{"memory_mib":${said(MEMORY) ?: 2048},"vcpus":${said(VCPUS) ?: 4}}""" +
+        ""","stats":{"snapshot_log_offset":$offset}"""
   }
 
   /** Not among the [events], where it would be in the way of what happens to the servers. */
@@ -440,7 +457,11 @@ internal class FakePropelHost : AutoCloseable {
         synchronized(snapshots) {
           "snp_${snapshots.size + 1}"
               .also {
-                snapshots[it] = "checkpoint $name\nports = ${portsOf(old.snapshot) + COMPANION}"
+                val made = snapshots[old.snapshot].orEmpty()
+                val kept = listOf(SERVER, MEMORY, VCPUS).mapNotNull { key -> key.find(made)?.value }
+                snapshots[it] =
+                    "checkpoint $name\n${kept.joinToString("\n")}\n" +
+                        "ports = ${portsOf(old.snapshot) + COMPANION}"
                 namesOfSnapshots[name] = it
               }
         }
@@ -448,7 +469,8 @@ internal class FakePropelHost : AutoCloseable {
     old.end()
     val successor = describe(start(old.name, snapshot, old.metadata))
     checkpointAnswerGate.await()
-    return json("""{"snapshot":{"id":"$snapshot","name":"$name"},"instance":$successor}""", CREATED)
+    val made = """{"id":"$snapshot","name":"$name"${facts(snapshots[snapshot].orEmpty())}}"""
+    return json("""{"snapshot":$made,"instance":$successor}""", CREATED)
   }
 
   private fun tell(id: String, metadata: JsonObject): Reply {
@@ -571,6 +593,9 @@ internal class FakePropelHost : AutoCloseable {
     private const val KEEPALIVE_MS = 10L
     /** As the session writes them into a recipe. */
     private val PORTS = Regex("""(?m)^ports = \[([^\]]+)]""")
+    private val SERVER = Regex("""(?m)^type = "([^"#]+)""")
+    private val MEMORY = Regex("""(?m)^memory_mib = (\d+)""")
+    private val VCPUS = Regex("""(?m)^vcpus = (\d+)""")
 
     private const val GAME = 25_565
     private const val COMPANION = 7_173

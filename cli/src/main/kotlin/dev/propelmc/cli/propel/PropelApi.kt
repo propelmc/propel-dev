@@ -144,7 +144,25 @@ internal data class Snapshot(
     val expiresAt: String? = null,
     /** Whether a server can be restored from it, which one that expired or is stale cannot. */
     val eligible: Boolean = false,
-)
+    val guest: Guest = Guest(),
+    val fingerprint: Fingerprint = Fingerprint(),
+    val stats: Stats = Stats(),
+) {
+  data class Guest(val server: Server = Server())
+
+  /** The server as it came out: [build] is there also where the recipe named none. */
+  data class Server(
+      val type: String = "",
+      val version: String = "",
+      val build: Long? = null,
+      val loader: String? = null,
+  )
+
+  data class Fingerprint(val memoryMib: Long = 0, val vcpus: Long = 0)
+
+  /** [snapshotLogOffset]: where in its log the snapshot was taken. */
+  data class Stats(val snapshotLogOffset: Long? = null)
+}
 
 /** `POST /v1/instances/{id}/checkpoint`. */
 internal data class Checkpoint(

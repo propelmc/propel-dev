@@ -158,7 +158,11 @@ class PropelTomlRulesTest {
     refusedPlugin(PluginSource.Url("x", digest), "plugins[0].url")
     refusedPlugin(PluginSource.Url("https://x", "x"), "plugins[0].sha256")
     refusedPlugin(PluginSource.Path(""), "must not be empty")
-    refusedPlugin(PluginSource.Path("../a.jar"), "plugins[0].path")
+    refusedPlugin(
+        PluginSource.Path("../Bank/build/Bank.jar"),
+        "plugins[0].path: \"../Bank/build/Bank.jar\" is outside the project. " +
+            "Have the build that makes the jar put it into this project",
+    )
     refused(
         server(fabric).copy(mods = listOf(PluginSource.Path("/a.jar"))),
         "mods[0].path",
@@ -223,6 +227,7 @@ class PropelTomlRulesTest {
             "-Djava.security.properties=x",
             "-javaagent:/x/propel-guard-agent.jar",
             "-javaagent:/x/propel-renew-agent.jar=/run/a.sock",
+            "-javaagent:/opt/propel/propel-load-agent.jar=/run/propel-load.sock",
             "foo",
         )) {
       assertNotNull(JavaArgs.problem(flag), flag)

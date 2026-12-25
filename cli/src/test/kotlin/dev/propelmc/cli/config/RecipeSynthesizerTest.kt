@@ -37,7 +37,7 @@ class RecipeSynthesizerTest {
   private val native = ModeSelection(ReloadMode.NATIVE, "reason", instant = true)
   private val bare = native.copy(instant = false)
 
-  private val tuning = SnapshotTuning(vcpus = 6)
+  private val tuning = SnapshotTuning()
 
   private val paper = ServerSpec("paper", ServerSource.Managed("26.3"), eula = true)
   private val companion = PluginSource.Path(".propel/session/propel-dev-companion.jar")
@@ -249,7 +249,7 @@ class RecipeSynthesizerTest {
   @Test
   fun `a snapshot is made for a server that is built often, unless the recipe says otherwise`() {
     val lean = synthesize().recipe
-    assertEquals(VmSpec(memoryMib = 1536, vcpus = 6), lean.vm)
+    assertEquals(VmSpec(memoryMib = 1536), lean.vm, "the number of CPUs is the runtime's")
     assertEquals(SnapshotSpec(settle = HumanDuration(0), prep = false, bake = false), lean.snapshot)
     assertNull(lean.snapshot.warmupJoin, "Propel's default spares the first player the wait")
 
@@ -267,7 +267,7 @@ class RecipeSynthesizerTest {
   @Test
   fun `a heap was chosen for the memory that Propel gives a server`() {
     val vm = synthesize(PropelToml(paper, java = JavaSpec(heap = "1536M"))).recipe.vm
-    assertEquals(VmSpec(vcpus = 6), vm)
+    assertEquals(VmSpec(), vm)
   }
 
   @Test

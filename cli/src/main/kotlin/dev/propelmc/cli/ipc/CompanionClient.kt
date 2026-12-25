@@ -201,7 +201,7 @@ internal class CompanionClient(
             ?: throw IOException("invalid handshake reply: $line")
     if (welcome.protocolVersion != CompanionWire.PROTOCOL_VERSION) {
       throw ProtocolMismatchException(
-          "the companion in the base snapshot speaks protocol ${welcome.protocolVersion}, this " +
+          "the companion in the snapshot speaks protocol ${welcome.protocolVersion}, this " +
               "CLI speaks ${CompanionWire.PROTOCOL_VERSION}: the snapshot must be built again"
       )
     }

@@ -37,4 +37,4 @@ internal fun ParameterHolder.durationOption(name: String, help: String) =
 
 /** `--warm`, for the commands that set up a project. [WarmUp.afterSetup] does it. */
 internal fun ParameterHolder.warmOption() =
-    option("--warm", help = "Prepare the base server now, so that the first start is faster").flag()
+    option("--warm", help = "Make the snapshot now, so that the first start is faster").flag()

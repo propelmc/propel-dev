@@ -94,7 +94,7 @@ internal class LayeredSessionTest : SessionTestBase() {
         setOf("now/Lib.jar", "files/plugins/Lib/config.yml"),
         host.servers.first().companion!!.installed.toSet(),
     )
-    assertSaid("Base snapshot built")
+    assertSaid("Snapshot built")
     assertSaid("plugins: Lib")
     assertSaid("checkpoint: taking the snapshot")
     assertNotSaid("Built as a whole")
@@ -135,7 +135,7 @@ internal class LayeredSessionTest : SessionTestBase() {
     val looks = host.calls.filter { it.startsWith("GET /v1/snapshots/dev-l1-") }
     assertEquals(1, looks.toSet().size, "both find it by the same name")
     assertEquals(0, host.calls.count { it == "GET /v1/snapshots/snp_1" }, host.calls.toString())
-    assertSaid("Base snapshot found")
+    assertSaid("Snapshot found")
   }
 
   @Test
@@ -309,7 +309,7 @@ internal class LayeredSessionTest : SessionTestBase() {
         events.ofServers().take(3),
     )
     assertEquals(1, host.recipes.size)
-    assertSaid("Base snapshot built")
+    assertSaid("Snapshot built")
   }
 
   @Test
@@ -641,6 +641,15 @@ internal class LayeredSessionTest : SessionTestBase() {
     host.published["modrinth:lib@2.0"] = "Lib.jar" to jarBytes(*lib)
     beginAndWatch()
     assertSaid("Built as a whole: only a starting server can load Lib.jar")
+  }
+
+  @Test
+  fun `what to do about the reason is on a line of its own`() {
+    write("propel.toml", twoPlugins.replace("paper@26.3", "paper@1.21.11"))
+    beginAndWatch()
+    assertSaid("Built as a whole: Paper first has to translate Carts.jar, again after each change")
+    val advice = "If that plugin uses no server internals"
+    assertTrue(screen.writes.any { it.startsWith("  $advice") }, screen.raw)
   }
 
   @Test

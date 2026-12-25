@@ -17,6 +17,8 @@ internal object PropelTomlRules {
   private const val MIN_MAX_AGE_MS = 60_000L
   private const val SERVER_JAR = "paper.jar"
   private const val CONFINED = "must be a relative path inside the project (no absolute path or ..)"
+  private const val JAR_OUTSIDE =
+      "is outside the project. Have the build that makes the jar put it into this project"
   private const val EULA_URL = "https://aka.ms/MinecraftEULA"
 
   private const val MIN_MEMORY_MIB = 512L
@@ -227,7 +229,7 @@ internal object PropelTomlRules {
       is PluginSource.Path ->
           if (source.path.isBlank()) add("$field.path: must not be empty")
           else if (!RecipePaths.isConfined(source.path)) {
-            add("$field.path: \"${source.path}\" $CONFINED")
+            add("$field.path: \"${source.path}\" $JAR_OUTSIDE")
           }
     }
   }
@@ -407,7 +409,8 @@ internal object JavaArgs {
           "-XX:MinHeapSize=" to SET_HEAP,
           "-Djava.security.properties=" to "set by Propel",
       )
-  private val PROPELS_AGENTS = listOf("propel-guard-agent", "propel-renew-agent")
+  private val PROPELS_AGENTS =
+      listOf("propel-guard-agent", "propel-renew-agent", "propel-load-agent")
   private const val SET_HEAP = "set the heap with java.heap"
 
   fun problem(arg: String): String? {

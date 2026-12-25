@@ -12,7 +12,7 @@ internal sealed interface PluginStart {
 
   /**
    * The server has to start once before: to tell who they are, or to have one ready for its late
-   * start. [reason] is for the user.
+   * start. [reason] is for the user, and may have a second line on what to do about it.
    */
   class Twice(val reason: String, override val split: PluginSplit?) : PluginStart
 }
@@ -45,7 +45,7 @@ internal class PluginStarts(private val jars: LocalJars) {
       split.waitingJars
           .find { !it.descriptor.isMojangMapped }
           ?.let {
-            return "Paper first has to translate ${it.fileName}"
+            return translating(it)
           }
     }
     if (!lacksNetwork(recipe)) return null
@@ -80,6 +80,15 @@ internal class PluginStarts(private val jars: LocalJars) {
      */
     private fun lacksNetwork(recipe: PropelToml) =
         recipe.network.egress != EGRESS_NAT && recipe.snapshot.bake != false
+
+    /** Only who builds the jar can do something about it. */
+    private fun translating(plugin: PluginJar): String {
+      val problem = "Paper first has to translate ${plugin.fileName}"
+      if (plugin.source !is PluginSource.Path) return problem
+      return "$problem, again after each change of it\n" +
+          "If that plugin uses no server internals by Spigot's names, spare it that: put " +
+          "'paperweight-mappings-namespace: mojang' into the manifest of its jar"
+    }
 
     private fun downloading(plugin: PluginJar) =
         "${plugin.fileName} may download what it needs as it first starts"

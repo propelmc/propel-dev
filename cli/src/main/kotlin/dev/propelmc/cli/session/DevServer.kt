@@ -6,6 +6,7 @@ import dev.propelmc.cli.ipc.CompanionClient
 import dev.propelmc.cli.ipc.InstantSwapRequest
 import dev.propelmc.cli.ipc.InstantWaitResult
 import dev.propelmc.cli.propel.HostAddress
+import dev.propelmc.cli.propel.LogLine
 import dev.propelmc.cli.propel.LogStream
 import dev.propelmc.cli.propel.PropelClient
 import dev.propelmc.cli.server.BaseSnapshot
@@ -40,6 +41,9 @@ internal class DevServer(
 
   /** What it was restored from. Null until it has been made the session's. */
   var base: BaseSnapshot? = null
+
+  /** The ports that it listens on for nobody but itself, once the plugin was loaded. */
+  var loopbackPorts: List<Int> = emptyList()
 
   /** Saving the state stops the plugin, so that it writes what it has in memory. */
   var isPluginStopped = false
@@ -80,13 +84,17 @@ internal class DevServer(
   }
 }
 
-/** Shows a server's log in the terminal, from the offset [next], or from its restore on. */
+/**
+ * Shows a server's log in the terminal, from the offset [next], or from its restore on, as far as
+ * [isShown] has nothing against a line.
+ */
 internal class ServerLog(
     /** The one to ask now: a session connects to Propel again when it has to. */
     private val client: () -> PropelClient,
     private val id: String,
     private val ui: TerminalUI,
     @Volatile private var next: Long? = null,
+    private val isShown: (LogLine) -> Boolean = { true },
 ) : AutoCloseable {
   private var stream: LogStream = open()
 
@@ -102,7 +110,8 @@ internal class ServerLog(
   private fun open(): LogStream =
       client().streamLogs(id, from = next) { line ->
         next = line.next
-        if (!isAboutTheCompanion(line.text)) ui.serverLog(formatServerLine(line.text))
+        val isWanted = isShown(line) && !isAboutTheCompanion(line.text)
+        if (isWanted) ui.serverLog(formatServerLine(line.text))
       }
 
   override fun close() = stream.close()

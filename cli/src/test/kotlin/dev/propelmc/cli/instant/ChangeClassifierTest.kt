@@ -358,6 +358,26 @@ class ChangeClassifierTest {
     assertEquals(setOf(EscalationKind.LIFECYCLE_BODY), kinds(result))
   }
 
+  /** It has yet to run, as the plugin stops, and then it is the patched one that does. */
+  @Test
+  fun `an onDisable body change is plain BODY_ONLY, and an added one takes a fresh server`() {
+    fun main(vararg methods: MethodSpec) =
+        mapOf(
+            "com.example.MainPlugin" to
+                BytecodeFixtures.generateClass(
+                    name = "com/example/MainPlugin",
+                    methods = methods.toList(),
+                )
+        )
+    fun onDisable(value: Int) =
+        MethodSpec("onDisable", body = BytecodeFixtures.bodyReturning(value))
+    val changed = classify(main(onDisable(1)), main(onDisable(2)))
+    assertEquals(RedefineRequirement.BODY_ONLY, changed.requirement)
+
+    val added = classify(main(), main(onDisable(1)))
+    assertEquals(setOf(EscalationKind.METHOD_ADDED), kinds(added))
+  }
+
   @Test
   fun `an onEnable body change on a JavaPlugin subclass is UNSAFE regardless of metadata`() {
     val old =

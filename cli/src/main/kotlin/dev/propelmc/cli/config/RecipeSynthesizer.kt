@@ -114,11 +114,9 @@ class RecipeSynthesizer(
   private fun lean(recipe: PropelToml): PropelToml {
     val vm = recipe.vm
     val snapshot = recipe.snapshot
-    // A heap was chosen for a server of the size that Propel gives it, and may not fit this one.
-    val saysHowMuch = vm.memoryMib != null || recipe.java.heap != null
-    val memoryMib = if (saysHowMuch) vm.memoryMib else checkedMemory()
+    val memoryMib = if (SnapshotTuning.decidesMemoryOf(recipe)) checkedMemory() else vm.memoryMib
     return recipe.copy(
-        vm = vm.copy(vcpus = vm.vcpus ?: tuning.vcpus, memoryMib = memoryMib),
+        vm = vm.copy(memoryMib = memoryMib),
         snapshot =
             snapshot.copy(
                 settle = snapshot.settle ?: HumanDuration(0),

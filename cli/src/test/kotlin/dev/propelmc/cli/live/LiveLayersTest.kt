@@ -41,7 +41,7 @@ internal class LiveLayersTest : SessionTestBase() {
 
   override val limits = SessionLimits()
   override val embedded = EmbeddedJars.load()
-  override val tuning = SnapshotTuning.ofThisMachine()
+  override val tuning = SnapshotTuning.ofThisUser()
   override val patienceMs = 300_000L
 
   private val paper = System.getProperty("propel.live.paper")
@@ -250,7 +250,7 @@ internal class LiveLayersTest : SessionTestBase() {
       first.stop()
       leaveBuildOf(metadata)
       val second = timed("the next session") { beginHere() }
-      assertHeard("Base snapshot found")
+      assertHeard("Snapshot found")
       assertUnheard("checkpoint:")
       assertHeard("${LivePlugin.FOUND}GOLD_BLOCK")
       join()
@@ -299,7 +299,7 @@ internal class LiveLayersTest : SessionTestBase() {
 
       val second = timed("the next session, nothing changed") { beginEarly() }
       assertStartedEarlyFrom(LayerPolicy.NEVER)
-      assertHeard("Base snapshot found")
+      assertHeard("Snapshot found")
       assertUnheard("checkpoint:")
       assertUnheard("Built as a whole")
       assertHeard("${LivePlugin.FOUND}GOLD_BLOCK")
@@ -317,7 +317,7 @@ internal class LiveLayersTest : SessionTestBase() {
       second.stop()
 
       val third = timed("a session once there is layer 1") { beginEarly() }
-      assertHeard("Base snapshot found")
+      assertHeard("Snapshot found")
       assertUnheard("checkpoint:")
       assertStartedEarlyFrom(LayerPolicy.ALWAYS)
       third.stop()

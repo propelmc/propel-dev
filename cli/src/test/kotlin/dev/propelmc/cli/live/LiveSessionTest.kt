@@ -164,7 +164,7 @@ class LiveSessionTest {
             project,
             EmbeddedJars.load(),
             devCache,
-            SnapshotTuning.ofThisMachine(),
+            SnapshotTuning.ofThisUser(),
         )
     val mode = ModeSelection(ReloadMode.DYNAMIC, null, instant = true)
     val needed = ProjectServers(project, devCache).get(propel, recipe, metadata, mode)

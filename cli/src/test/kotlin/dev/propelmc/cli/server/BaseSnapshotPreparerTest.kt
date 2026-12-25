@@ -92,7 +92,7 @@ class BaseSnapshotPreparerTest {
   @TempDir lateinit var cache: Path
   private val servers by lazy { ProjectServers(project, DevCache(cache)) }
   private val preparer by lazy {
-    BaseSnapshotPreparer(project, embedded, DevCache(cache), SnapshotTuning(vcpus = 2))
+    BaseSnapshotPreparer(project, embedded, DevCache(cache), SnapshotTuning())
   }
 
   private fun prepare(recipe: PropelToml = this.recipe, selection: ModeSelection = dynamic) =

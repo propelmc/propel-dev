@@ -8,13 +8,7 @@ import org.junit.jupiter.api.Test
 class SnapshotTuningTest {
 
   private fun tuning(vararg environment: Pair<String, String>) =
-      SnapshotTuning.of(mapOf(*environment), processors = 4)
-
-  @Test
-  fun `a server gets as many processors as this machine has, within reason`() {
-    val given = listOf(1, 2, 4, 6, 12).map { SnapshotTuning.of(emptyMap(), it).vcpus }
-    assertEquals(listOf(2L, 2L, 4L, 6L, 6L), given)
-  }
+      SnapshotTuning.of(mapOf(*environment))
 
   @Test
   fun `the environment has the last word on the memory`() {

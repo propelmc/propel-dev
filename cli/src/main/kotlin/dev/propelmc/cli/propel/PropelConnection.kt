@@ -79,11 +79,12 @@ internal class PropelConnection(
   private fun ask(onWaking: (String) -> Unit): Endpoint {
     val engine =
         environment.engine()
-            ?: throw PropelUnreachableException(
-                if (environment.explicitHost == null) NOT_INSTALLED
-                else
+            ?: throw if (environment.explicitHost == null)
+                PropelUnreachableException(NOT_INSTALLED, isInstalled = false)
+            else
+                PropelUnreachableException(
                     "The runtime at ${environment.explicitHost} wants its token in PROPEL_API_TOKEN"
-            )
+                )
     val info = infoOf(connect(engine.toString(), onWaking))
     if (info.running) info.features().requireAll()
     return endpointOf(info)
@@ -98,7 +99,7 @@ internal class PropelConnection(
             if (!it.trimStart().startsWith("{")) onWaking(it)
           }
         } catch (e: IOException) {
-          throw PropelUnreachableException("Propel's runtime could not be run: ${e.message}", e)
+          throw PropelUnreachableException("The Propel runtime can't be run: ${e.message}", e)
         }
     if (result.exitCode != 0) throw failureOf(result)
     return result.output
@@ -108,13 +109,16 @@ internal class PropelConnection(
       try {
         gson.fromJson(output, ConnectInfo::class.java)
       } catch (e: JsonParseException) {
-        throw PropelProtocolException("Propel's runtime said something unreadable: ${e.message}", e)
-      } ?: throw PropelProtocolException("Propel's runtime did not say where it is")
+        throw PropelProtocolException(
+            "The Propel runtime's answer isn't understood: ${e.message}",
+            e,
+        )
+      } ?: throw PropelProtocolException("The Propel runtime didn't say where it is")
 
   private fun endpointOf(info: ConnectInfo): Endpoint {
     if (info.api.toString() != PropelClient.API_VERSION) {
       throw PropelProtocolException(
-          "Propel's runtime speaks version ${info.api} of its API, " +
+          "The Propel runtime speaks version ${info.api} of its API, " +
               "Propel Dev speaks ${PropelClient.API_VERSION}"
       )
     }
@@ -122,7 +126,7 @@ internal class PropelConnection(
         try {
           PropelTarget.parse(info.endpoint)
         } catch (e: InvalidPropelHostException) {
-          throw PropelProtocolException("Propel's runtime named no endpoint: ${info.endpoint}", e)
+          throw PropelProtocolException("The Propel runtime named no endpoint: ${info.endpoint}", e)
         }
     return Endpoint(target, info.tokenFile?.let { Path.of(it) })
   }
@@ -145,15 +149,15 @@ internal class PropelConnection(
     if (error?.get("code")?.isJsonPrimitive != true) {
       return PropelUnreachableException(
           if (result.exitCode == Processes.TIMED_OUT)
-              "Propel's runtime did not start: ${result.errorOutput}"
-          else "Propel's runtime did not start (it exited with ${result.exitCode})"
+              "The Propel runtime didn't start: ${result.errorOutput}"
+          else "The Propel runtime didn't start (it exited with ${result.exitCode})"
       )
     }
-    return PropelClient.apiError(null, error, "Propel's runtime did not start")
+    return PropelClient.apiError(null, error, "The Propel runtime didn't start")
   }
 
   companion object {
-    const val NOT_INSTALLED = "Propel's runtime is not installed"
+    const val NOT_INSTALLED = "The Propel runtime isn't installed"
 
     private const val CONNECT_TIMEOUT_MS = 600_000L
     private val gson =
