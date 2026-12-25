@@ -183,8 +183,11 @@ internal class ReloadLoopTest : SessionTestBase() {
     beginAndWatch()
     serverWith("world/region/r.0.0.mca", "a house")
     host.behavior = FakeCompanion.Behavior(loadProblem = "NullPointerException in onEnable")
-    val events = eventsOf(WAITING) { save(1, "broken") }
-    assertEquals(listOf("load", "status error", "deployFailed"), events.takeLast(3))
+    round(WAITING) { save(1, "broken") }
+    // Nobody answers the last one, so it may still be on its way.
+    awaiting("deployFailed") {
+      host.events.takeLast(3) == listOf("load", "status error", "deployFailed")
+    }
     assertSaid("Shop did not load: NullPointerException in onEnable")
     serverWith("world/region/r.0.0.mca", "half loaded")
 

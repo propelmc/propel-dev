@@ -27,7 +27,8 @@ class BackgroundLayerWarmerTest {
         work()
       }
 
-  private fun order(recipe: String) = SnapshotOrder(CreateSnapshotRequest(recipe), emptyList())
+  private fun order(recipe: String) =
+      SnapshotOrder(CreateSnapshotRequest(recipe), emptyList(), "dev-0")
 
   private fun awaitEnd() = threads.forEach { it.join(PATIENCE_MS) }
 

@@ -204,15 +204,25 @@ class BaseSnapshotPreparerTest {
 
   @Test
   fun `a snapshot says by its name whose it is, and another one has another name`() {
-    prepare()
-    prepare(recipe.copy(server = recipe.server.copy(source = ServerSource.Managed("26.2"))))
-
-    val names =
-        daemon.requests
-            .filter { it.path == "/v1/snapshots" }
-            .map { JsonParser.parseString(it.text).asJsonObject.get("name").asString }
+    val names = listOf("26.3", "26.2").map { nameOf(ServerSource.Managed(it)) }
     assertEquals(2, names.toSet().size)
     for (name in names) assertTrue(Regex("dev-[0-9a-f]{16}").matches(name), name)
+  }
+
+  /** Propel has the same snapshot for these, but only gives it to who asks for it by its name. */
+  @Test
+  fun `what only pins the server doesn't change the name`() {
+    val name = nameOf(ServerSource.Managed("26.3"))
+    assertEquals(name, nameOf(ServerSource.Managed("26.3", build = 273)))
+    assertEquals(name, nameOf(ServerSource.Managed("26.3", loader = "0.20.1")))
+    assertEquals(name, nameOf(ServerSource.Managed("26.3"), lock = "version = 1\n"))
+  }
+
+  private fun nameOf(source: ServerSource, lock: String? = null): String {
+    val asked = recipe.copy(server = recipe.server.copy(source = source))
+    SnapshotOrder.of(project, asked, lock, byteArrayOf(), byteArrayOf()).build(client) {}
+    val request = daemon.requests.last { it.path == "/v1/snapshots" }
+    return JsonParser.parseString(request.text).asJsonObject.get("name").asString
   }
 
   // ── The plugins that wait ───────────────────────────────────────────
