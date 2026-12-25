@@ -7,7 +7,7 @@ Live development of Minecraft plugins, on [Propel](https://github.com/propelmc/p
 ```bash
 propel dev             # start the dev server and reload on every save
 propel dev new         # a new plugin project, in Java or Kotlin
-propel dev init        # add Propel Dev to an existing Gradle project
+propel dev init        # write a propel.toml for the plugin project that is here
 propel dev clean       # delete the dev world
 propel dev warm        # prepare the base server ahead of the first start
 propel dev exec CMD    # run a console command on the running dev server
@@ -21,6 +21,20 @@ the players and the plugin's data as they were, and the data of the plugins that
 online is handed over and stays connected.
 Only a server of another kind, as after a change to the memory or the version in `propel.toml`, has to
 be joined again.
+
+Any Gradle build of a plugin will do, from Gradle 7.3 on: it needs the `java` or Kotlin JVM plugin and a
+`plugin.yml` or `paper-plugin.yml` in `src/main/resources`, but nothing of Propel's. So it builds just as
+well where there is no Propel. A project with the `dev.propelmc` Gradle plugin goes on working. All that the
+plugin still does is to generate `plugin.yml` from the `propel { }` block. If you write that file yourself,
+take out both. Everything that Gradle said in the last build is in `.propel/build.log`.
+
+Your plugin gets the libraries in Gradle's `runtimeClasspath`, and those that Shadow's `shadowJar` bundles
+from any other configuration. Each keeps its own name: a `relocate` has no effect here. If a task of your
+own puts libraries into a jar, name them as `implementation` or `runtimeOnly` as well, or your plugin will
+not find them. In native mode the server gets the jar itself, from `shadowJar` or else from `jar`.
+
+Code that uses Minecraft's own classes (`net.minecraft`) needs Paper 1.20.5 or newer. Before that, Paper
+has other names for them than the ones that your code is compiled with, and Propel Dev does not translate.
 
 | Key         |                                                |
 |-------------|------------------------------------------------|
@@ -50,10 +64,16 @@ The server has to be Paper 1.19.4 or newer. Propel Dev was tried on 1.19.4, 1.20
 26.3. Before 1.21.4, Paper can only save all worlds at once, which it says in the log at each reload.
 
 The plugins that yours builds on (its `depend` and `softdepend`), and those that build on yours, start
-with it in every fresh server, and what they keep in `plugins/<name>` comes along. Their own start is
-part of every reload that is not a patch. When one of them is stuck with bad data, `d` + Enter gives it
-new data and keeps your world. A plugin that hands itself to yours in its constructor, as ViaBackwards does
-to ViaVersion, comes too late for that and does not load: it needs `--mode native`.
+with it in every fresh server, and what they keep in `plugins/<name>` comes along. The session names them
+with the reason, which can also be in another plugin's `paper-plugin.yml`:
+
+```text
+➜  Start with it:  Vault (Shop builds on it), ShopSigns (builds on Shop)
+```
+
+Their own start is part of every reload that is not a patch. When one of them is stuck with bad data, `d` +
+Enter gives it new data and keeps your world. A plugin that hands itself to yours in its constructor, as
+ViaBackwards does to ViaVersion, comes too late for that and does not load: it needs `--mode native`.
 
 The server's other plugins are in the snapshot already, which makes a reload faster, but starts their data
 over with every fresh server. The session tells you when one of them has saved something that is lost this
@@ -149,6 +169,9 @@ tasks.matching { it.name in listOf("propelMetadata", "propelMetadataFast") }.con
   dependsOn(copyBoats)
 }
 ```
+
+The session adds these two tasks to every build that it runs. In any other they are not there, and Gradle
+leaves the hook alone.
 
 ```toml
 plugins = ["build/server-plugins/Boats.jar"]
@@ -251,8 +274,12 @@ propel dev exec "myplugin status"
 
 In native mode there is a snapshot for every build, made with Propel's own defaults. Otherwise the server
 of a session starts from a snapshot that Propel makes once and keeps. From the second session on, it
-starts while Gradle still compiles. `PROPEL_DEV_PARALLEL_START=0` turns that off. While the snapshot
-lasts, a newer build of Paper is not looked for, unless `PROPEL_DEV_REFRESH_BASE=1` asks for it.
+starts while Gradle still compiles. `PROPEL_DEV_PARALLEL_START=0` turns that off.
+
+`propel dev new` and `init` write the newest build of Paper into `propel.toml`, as in
+`type = "paper@1.21.11#133"`, so everybody who has the file gets the same server. `propel dev warm
+--refresh` puts the newest one there. Without a number, the session takes the newest build that there is when
+it makes the snapshot, and keeps to it while that lasts, unless `PROPEL_DEV_REFRESH_BASE=1` is set.
 
 That snapshot is made in two layers. The lower one is the bare server, which all projects with the same
 version and settings share, so Paper starts once for all of them. On top of it comes a project's own,
@@ -271,11 +298,11 @@ its own comes before the work in the background, and nothing is said when that d
 
 `propel dev warm` makes the lower layer ahead of time, and is done at once if it is there. In a project
 it goes by `propel.toml`. With `--paper 26.3` it is the server that `propel dev new` gives a project of
-that version, so it needs no project at all. `--refresh` looks for a newer build of Paper. A project
-whose server was built as a whole gets that one with its next change, or with `PROPEL_DEV_REFRESH_BASE=1`.
-The command asks no questions, so it can run unattended, but only with an accepted Minecraft EULA:
-`eula = true` in `propel.toml`, or `--eula`. Without a `propel.toml` it goes by the Paper version of the
-build.
+that version, so it needs no project at all. `--paper 26.3#40` asks for a certain build, here and in
+`propel dev new`. A project whose server was built as a whole gets that one with its next change, or with
+`PROPEL_DEV_REFRESH_BASE=1`. The command asks no questions, so it can run unattended, but only with an
+accepted Minecraft EULA: `eula = true` in `propel.toml`, or `--eula`. Without a `propel.toml` it goes by the
+Paper version of the build.
 `propel dev new --warm` and `propel dev init --warm` do the same for the project they set up, which is done
 whatever comes of it. Servers that cannot share this layer are refused: Folia, Fabric, one with a jar of
 its own, with a plugin's jar or an update that `[[files]]` copies into `plugins/`, with `[java]`

@@ -30,10 +30,9 @@ class LayeringTest {
   private val metadata =
       ProjectMetadata(
           jarPath = "build/libs/shop.jar",
-          paperApiVersion = "26.3",
+          paperVersion = "26.3",
           mainClass = "com.acme.shop.Shop",
           pluginName = "Shop",
-          projectDir = "/p",
           version = "1.0.0",
           depend = listOf("Carts"),
       )

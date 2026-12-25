@@ -1,6 +1,8 @@
 package dev.propelmc.cli.config
 
+import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
@@ -53,6 +55,8 @@ data class PluginDescriptor(
      * of it, or one that needs more than is sure to be there.
      */
     val forBukkit: PluginDescriptor? = null,
+    /** Its main class. */
+    val main: String? = null,
 ) {
   /**
    * What the plugin is to a server that has started. Such a one loads no Paper plugin, but the
@@ -107,14 +111,39 @@ data class PluginDescriptor(
     fun read(jar: Path): PluginDescriptor? =
         try {
           // Unverified: a broken signature must not hide the plugin. Paper logs it if it minds.
-          JarFile(jar.toFile(), false).use(::read)
+          JarFile(jar.toFile(), false).use { read(Contents.of(it)) }
         } catch (_: IOException) {
           null
         } catch (_: YAMLException) {
           null // With a tag, say. Paper may read it all the same.
         }
 
-    private fun read(jar: JarFile): PluginDescriptor? {
+    /**
+     * What stands in [directory], as a build puts the resources there. Null when there is no
+     * descriptor.
+     */
+    @Throws(IOException::class)
+    fun ofResources(directory: File): PluginDescriptor? {
+      val files = Contents { File(directory, it).takeIf(File::isFile)?.inputStream() }
+      val name = listOf(PAPER_PLUGIN_YML, PLUGIN_YML).find { File(directory, it).isFile }
+      try {
+        return name?.let { read(files) ?: throw IOException("$it has no name that Paper takes") }
+      } catch (e: YAMLException) {
+        throw IOException("$name is not valid YAML: ${e.message}", e)
+      }
+    }
+
+    /** What a plugin has, by the paths in its jar. */
+    private class Contents(val namespace: String? = null, val open: (String) -> InputStream?) {
+      companion object {
+        fun of(jar: JarFile) =
+            Contents(jar.manifest?.mainAttributes?.getValue(NAMESPACE)) { path ->
+              jar.getEntry(path)?.let(jar::getInputStream)
+            }
+      }
+    }
+
+    private fun read(jar: Contents): PluginDescriptor? {
       // Where there are both, Paper goes by its own and by nothing in the other.
       val paper =
           jar.yaml(PAPER_PLUGIN_YML)
@@ -124,7 +153,7 @@ data class PluginDescriptor(
       }
     }
 
-    private fun forBukkit(jar: JarFile, paper: Map<*, *>, plugin: PluginDescriptor) =
+    private fun forBukkit(jar: Contents, paper: Map<*, *>, plugin: PluginDescriptor) =
         try {
           jar.takeIf { BOOT_ONLY.all { paper[it] == null } }
               ?.yaml(PLUGIN_YML)
@@ -168,10 +197,9 @@ data class PluginDescriptor(
         )
 
     /** What [yml] says, which is a `paper-plugin.yml` if it [isPaper]. */
-    private fun describe(jar: JarFile, yml: Map<*, *>, isPaper: Boolean): PluginDescriptor? {
+    private fun describe(jar: Contents, yml: Map<*, *>, isPaper: Boolean): PluginDescriptor? {
       val name = yml["name"]?.toString()?.takeIf(VALID_NAME::matches) ?: return null
       val ofPaper = if (isPaper) paperDependencies(yml) else null
-      val namespace = jar.manifest?.mainAttributes?.getValue(NAMESPACE)
       return PluginDescriptor(
           name = nameOf(name),
           provides = yml.names(PROVIDES),
@@ -183,7 +211,9 @@ data class PluginDescriptor(
           downloads =
               yml.names(LIBRARIES).isNotEmpty() ||
                   yml[if (isPaper) PAPER_LOADER else BUKKIT_LOADER] != null,
-          isMojangMapped = if (namespace == null) isPaper else namespace in MOJANG_NAMESPACES,
+          isMojangMapped =
+              if (jar.namespace == null) isPaper else jar.namespace in MOJANG_NAMESPACES,
+          main = yml[MAIN]?.toString(),
       )
     }
 
@@ -191,9 +221,8 @@ data class PluginDescriptor(
     private fun loadOf(yml: Map<*, *>) =
         yml["load"]?.toString()?.replace(NO_LETTER, "")?.uppercase()
 
-    private fun JarFile.yaml(entry: String): Map<*, *>? {
-      val found = getEntry(entry) ?: return null
-      val bytes = getInputStream(found).use { it.readNBytes(MAX_YML_BYTES + 1) }
+    private fun Contents.yaml(entry: String): Map<*, *>? {
+      val bytes = open(entry)?.use { it.readNBytes(MAX_YML_BYTES + 1) } ?: return null
       if (bytes.size > MAX_YML_BYTES) throw IOException("$entry is too large")
       // Only plain values: a descriptor is data from elsewhere, and must not make objects here.
       val yaml = Yaml(SafeConstructor(LoaderOptions()))

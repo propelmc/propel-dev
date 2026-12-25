@@ -49,6 +49,19 @@ class CleanCommandTest : RenderTestBase() {
   }
 
   @Test
+  fun `neither is what each build makes again`() {
+    write(".propel/build.log", "BUILD SUCCESSFUL")
+    write(".propel/propel-dev.init.gradle", "script")
+    val (cmd, t) = newCommand()
+    assertEquals(0, cmd.exitCode("--force"))
+    assertTrue(t.writes.any { it.contains("Nothing to clean") })
+    assertFalse(t.writes.any { it.contains("Kept:") })
+
+    assertEquals(0, newCommand().first.exitCode("--all", "--force"))
+    assertEquals(emptyList<String>(), left())
+  }
+
+  @Test
   fun `the default deletes the dev world and its seed digest, and says what it kept`() {
     worldAndLogs()
     val (cmd, t) = newCommand()

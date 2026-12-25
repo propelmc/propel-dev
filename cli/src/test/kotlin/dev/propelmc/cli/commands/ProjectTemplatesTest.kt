@@ -1,6 +1,7 @@
 package dev.propelmc.cli.commands
 
 import dev.propelmc.cli.config.PropelTomlReader
+import dev.propelmc.cli.config.ServerSource
 import dev.propelmc.cli.testing.RenderTestBase
 import java.io.File
 import java.io.IOException
@@ -10,6 +11,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.yaml.snakeyaml.Yaml
 
 /** The files of a new project and how [ProjectScaffolder] puts them in place. */
 class ProjectTemplatesTest : RenderTestBase() {
@@ -26,7 +28,7 @@ class ProjectTemplatesTest : RenderTestBase() {
           className = "Shop",
           packageName = "com.acme.shop",
           author = "Alex",
-          paperVersion = paperVersion,
+          paper = ServerSource.Managed(paperVersion),
           kotlin = kotlin,
           eula = true,
       )
@@ -55,6 +57,7 @@ class ProjectTemplatesTest : RenderTestBase() {
             "settings.gradle.kts",
             "src/main/java/com/acme/shop/Shop.java",
             "src/main/resources/config.yml",
+            "src/main/resources/plugin.yml",
             "src/test/java/com/acme/shop/ShopTest.java",
         ),
         created(),
@@ -103,13 +106,14 @@ class ProjectTemplatesTest : RenderTestBase() {
 
   @Test
   fun `the starter recipe is a valid one that says what was chosen`() {
-    val text = StarterRecipe.text("26.3", eula = false)
+    val text = StarterRecipe.text(ServerSource.Managed("26.3", 273), eula = false)
 
     val recipe = PropelTomlReader.read(text, "propel.toml")
 
-    assertEquals(StarterRecipe.recipe("26.3", eula = false), recipe)
-    assertEquals("paper@26.3", recipe.server.type)
+    assertEquals(StarterRecipe.recipe(ServerSource.Managed("26.3", 273), eula = false), recipe)
+    assertEquals("paper@26.3#273", recipe.server.type)
     assertEquals(false, recipe.server.eula)
+    assertFalse("propel.lock" in text, "nobody writes one")
   }
 
   @Test
@@ -131,11 +135,27 @@ class ProjectTemplatesTest : RenderTestBase() {
   }
 
   @Test
-  fun `a locally published Gradle plugin is resolved from the local repository`() {
-    assertFalse(ProjectTemplates.settingsGradle("shop").contains("mavenLocal()"))
+  fun `the build needs nothing of Propel's`() {
+    ProjectScaffolder().scaffold(spec())
+    for (file in
+        listOf("build.gradle.kts", "settings.gradle.kts", "src/main/resources/plugin.yml")) {
+      assertFalse(file("shop/$file").readText().contains("propel"), file)
+    }
+  }
 
-    File(home, ".m2/repository/dev/propelmc/dev.propelmc.gradle.plugin/dev").mkdirs()
-    assertTrue(ProjectTemplates.settingsGradle("shop").startsWith("pluginManagement {"))
+  @Test
+  fun `the descriptor is one, whatever the author is called`() {
+    for (author in listOf("Alex", "A \"B\" \\ \$C\t: [x]")) {
+      // What Gradle makes of the file, which it reads as a template: \\ and \$ are escaped.
+      val expanded =
+          ProjectTemplates.pluginYml(spec().copy(author = author))
+              .replace("\${version}", "1.0.0")
+              .replace(Regex("""\\(.)""")) { it.groupValues[1] }
+      val plugin = Yaml().load<Map<String, Any>>(expanded)
+      assertEquals(listOf(author), plugin["authors"], expanded)
+      assertEquals("Shop" to "com.acme.shop.Shop", plugin["name"] to plugin["main"])
+      assertEquals("1.21" to "1.0.0", plugin["api-version"] to plugin["version"])
+    }
   }
 
   @Test

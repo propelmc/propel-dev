@@ -2,8 +2,10 @@ package dev.propelmc.cli.commands
 
 import dev.propelmc.cli.config.PropelTomlReader
 import dev.propelmc.cli.testing.FakePropelHost
+import dev.propelmc.cli.testing.NEWEST_BUILD
 import dev.propelmc.cli.testing.RenderTestBase
 import dev.propelmc.cli.testing.isLayerZero
+import dev.propelmc.cli.testing.testServices
 import dev.propelmc.cli.testing.testWarmUp
 import dev.propelmc.cli.ui.EXIT_CANCELLED
 import dev.propelmc.cli.ui.RecordingTerminal
@@ -36,10 +38,12 @@ class NewCommandTest : RenderTestBase() {
       isTty: Boolean = true,
       scaffolder: ProjectScaffolder = ProjectScaffolder(),
       host: FakePropelHost? = null,
+      newestBuild: () -> Long = { NEWEST_BUILD },
   ): Pair<NewCommand, RecordingTerminal> {
     val (ui, terminal) = newUi(keys, isTty)
     val warmUp = testWarmUp(ui, home.toPath().resolve("cache"), propel = host?.let { it::client })
-    return NewCommand(ui, newPrompts(terminal), scaffolder, warmUp) to terminal
+    return NewCommand(ui, newPrompts(terminal), scaffolder, testServices(warmUp, newestBuild)) to
+        terminal
   }
 
   private fun recipe(project: String) = PropelTomlReader.readProject(file(project))!!
@@ -116,7 +120,7 @@ class NewCommandTest : RenderTestBase() {
 
     assertTrue(file("my-plugin/src/main/java/me/alex/myplugin/MyPlugin.java").isFile)
     assertTrue(file("my-plugin/gradlew").canExecute())
-    assertEquals("paper@1.21.11", recipe("my-plugin").server.type)
+    assertEquals("paper@1.21.11#133", recipe("my-plugin").server.type)
     assertEquals(false, recipe("my-plugin").server.eula, "never accepted on the user's behalf")
     t.assertEmittedInOrder("My Plugin is ready", "my-plugin", "propel", "eula = true")
     t.assertViewClosed()
@@ -143,12 +147,79 @@ class NewCommandTest : RenderTestBase() {
 
     val main = file("plugins/Shop/src/main/kotlin/me/jdoe/shop/Shop.kt").readText()
     assertTrue(main.contains("\"The Shop enabled!\""), main)
+    val plugin = file("plugins/Shop/src/main/resources/plugin.yml").readText()
+    assertTrue(plugin.contains("J. Doe"), plugin)
     val build = file("plugins/Shop/build.gradle.kts").readText()
-    assertTrue(build.contains("listOf(\"J. Doe\")"), build)
     assertTrue(build.contains("paper-api:26.3.build.+"), build)
-    assertEquals("paper@26.3", recipe("plugins/Shop").server.type)
+    assertEquals("paper@26.3#133", recipe("plugins/Shop").server.type)
     assertEquals(true, recipe("plugins/Shop").server.eula)
     assertFalse(t.writes.any { it.contains("EULA") }, "nothing is left to accept")
+  }
+
+  @Test
+  fun `the version can be given as propel_toml has it, also with a build`() {
+    for ((given, type) in
+        listOf(
+            "26.3" to "paper@26.3#133",
+            "paper@26.3" to "paper@26.3#133",
+            "paper@26.3#127" to "paper@26.3#127",
+            "1.21.11-rc3#5" to "paper@1.21.11-rc3#5",
+        )) {
+      assertEquals(0, newCommand().first.exitCode("shop", "--paper", given))
+      assertEquals(type, recipe("shop").server.type)
+      assertTrue(file("shop").deleteRecursively())
+    }
+    for (wrong in listOf("folia@26.3", "26", "latest", "26.3#0", "26.3#", "paper@")) {
+      assertEquals(1, newCommand().first.exitCode("shop", "--paper", wrong), wrong)
+    }
+    assertFalse(file("shop").exists())
+  }
+
+  @Test
+  fun `where nobody can say which build is the newest, there is a project all the same`() {
+    val (cmd, t) = newCommand(newestBuild = { throw IOException("nobody was reached") })
+
+    assertEquals(0, cmd.exitCode("shop"))
+
+    assertEquals("paper@1.21.11", recipe("shop").server.type)
+    t.assertEmittedInOrder(
+        "names no build of Paper: nobody was reached",
+        "'propel dev warm --refresh' adds it",
+        "Shop is ready",
+    )
+  }
+
+  @Test
+  fun `a version that PaperMC does not have makes no project`() {
+    val none = NoPaperException("PaperMC has no Paper 1.21.2", wayOut = null)
+    val (cmd, t) = newCommand(newestBuild = { throw none })
+
+    assertEquals(1, cmd.exitCode("shop", "--paper", "1.21.2"))
+
+    t.assertEmittedInOrder("PaperMC has no Paper 1.21.2")
+    assertFalse(t.raw.contains("warm --refresh"), t.raw)
+    assertFalse(file("shop").exists())
+  }
+
+  @Test
+  fun `one with experimental builds alone makes one, with what is left to do`() {
+    val experimental = NoPaperException("only experimental builds", "name one of those")
+    val (cmd, t) = newCommand(newestBuild = { throw experimental })
+
+    assertEquals(0, cmd.exitCode("shop", "--paper", "26.4"))
+
+    assertEquals("paper@26.4", recipe("shop").server.type)
+    t.assertEmittedInOrder("only experimental builds", "name one of those", "Shop is ready")
+    assertFalse(t.raw.contains("warm --refresh"), "it would find none either")
+  }
+
+  @Test
+  fun `no class is called as one that its file imports`() {
+    for ((directory, main) in listOf("test" to "TestMain", "java-plugin" to "JavaPluginMain")) {
+      assertEquals(0, newCommand().first.exitCode(directory))
+      val source = file("$directory/src/main/java/me/alex/${directory.replace("-", "")}/$main.java")
+      assertTrue(source.isFile, "$source")
+    }
   }
 
   @Test
@@ -205,7 +276,7 @@ class NewCommandTest : RenderTestBase() {
     assertEquals(0, cmd.exitCode())
 
     assertTrue(file("my-plugin/src/main/java/me/alex/myplugin/MyPlugin.java").isFile)
-    assertEquals("paper@1.21.11", recipe("my-plugin").server.type)
+    assertEquals("paper@1.21.11#133", recipe("my-plugin").server.type)
     assertEquals(false, recipe("my-plugin").server.eula)
     assertTrue(t.writes.any { it.contains("My Plugin is ready") })
   }
@@ -223,13 +294,9 @@ class NewCommandTest : RenderTestBase() {
     assertEquals(0, newCommand(keys).first.exitCode())
 
     assertTrue(file("shop-two/src/main/kotlin/com/acme/shop/ShopTwo.kt").isFile)
-    assertTrue(file("shop-two/build.gradle.kts").readText().contains("listOf(\"Sam\")"))
+    assertTrue("Sam" in file("shop-two/src/main/resources/plugin.yml").readText())
     assertEquals(true, recipe("shop-two").server.eula)
-    assertEquals(
-        setOf("paper@1.21.11", "paper@26.3") - recipe("shop-two").server.type,
-        setOf("paper@1.21.11", "paper@26.3") -
-            "paper@${recipe("shop-two").server.type.substringAfter('@')}",
-    )
+    assertEquals("paper@26.3#133", recipe("shop-two").server.type)
   }
 
   @Test
@@ -243,7 +310,7 @@ class NewCommandTest : RenderTestBase() {
             .exitCode("--name", "Given", "--paper", "1.21.4", "--kotlin", "--eula"),
     )
 
-    assertEquals("paper@1.21.4", recipe("given").server.type)
+    assertEquals("paper@1.21.4#133", recipe("given").server.type)
     assertTrue(file("given/src/main/kotlin").isDirectory)
   }
 

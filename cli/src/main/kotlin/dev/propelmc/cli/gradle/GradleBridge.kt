@@ -1,16 +1,11 @@
 package dev.propelmc.cli.gradle
 
-import com.google.gson.Gson
-import com.google.gson.JsonParseException
-import com.google.gson.reflect.TypeToken
-import dev.propelmc.cli.config.PluginDescriptor
 import dev.propelmc.cli.ui.TerminalUI
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
 import java.io.PrintStream
-import java.net.URLDecoder
 import java.util.concurrent.ConcurrentHashMap
 import org.gradle.tooling.BuildCancelledException
 import org.gradle.tooling.CancellationTokenSource
@@ -27,72 +22,13 @@ import org.gradle.tooling.events.download.FileDownloadOperationDescriptor
 import org.gradle.tooling.events.task.TaskOperationDescriptor
 import org.gradle.tooling.model.gradle.GradleBuild
 
-/** A build's `metadata.json`, written by the Gradle plugin's `propelMetadata*` tasks. */
-data class ProjectMetadata(
-    /** The deployable jar, relative to the project directory, with `/` separators. */
-    val jarPath: String,
-    val paperApiVersion: String,
-    val mainClass: String,
-    val pluginName: String,
-    val projectDir: String,
-    val version: String,
-    val classesDir: String = "",
-    val classesDirs: List<String> = emptyList(),
-    val resourcesDir: String = "",
-    val runtimeClasspath: List<String> = emptyList(),
-    /** The jars that the build takes from the project's own directories. */
-    val localJars: List<String> = emptyList(),
-    val depend: List<String> = emptyList(),
-    val softdepend: List<String> = emptyList(),
-    val loadbefore: List<String> = emptyList(),
-    val provides: List<String> = emptyList(),
-    val load: String = "POSTWORLD",
-    /** The `PluginBootstrap` class of a Paper plugin, or empty. */
-    val bootstrapper: String = "",
-    /** Whether the project ships a `paper-plugin.yml`. */
-    val paperPlugin: Boolean = false,
-    val apiVersion: String = "",
-) {
-  val effectiveClassesDirs: List<String>
-    get() =
-        classesDirs.takeIf { it.isNotEmpty() }
-            ?: listOfNotNull(classesDir.takeIf { it.isNotEmpty() })
-
-  /** What it is to the other plugins of its server. */
-  val descriptor: PluginDescriptor
-    get() =
-        PluginDescriptor(
-            name = PluginDescriptor.nameOf(pluginName),
-            provides = provides.map(PluginDescriptor::nameOf),
-            depend = depend.map(PluginDescriptor::nameOf),
-            softdepend = softdepend.map(PluginDescriptor::nameOf),
-            loadbefore = loadbefore.map(PluginDescriptor::nameOf),
-        )
-
-  /**
-   * The packages the agent records loads for: the main class's own and its parent, so helpers in a
-   * sibling package (`com.acme.util` beside `com.acme.plugin.Main`) are recorded too. Never a
-   * one-segment parent (`com`), which would let half the runtime in. Empty, meaning every class,
-   * when the main class is unknown or in the default package.
-   */
-  val recordedPackages: List<String>
-    get() {
-      val own = mainClass.substringBeforeLast('.', "")
-      val parent = own.substringBeforeLast('.', "")
-      return listOf(if (parent.contains('.')) parent else own).filter { it.isNotEmpty() }
-    }
-}
-
 sealed class MetadataResult {
   data class Success(val metadata: ProjectMetadata) : MetadataResult()
 
-  /** The `propelMetadata` task does not exist: the `dev.propelmc` Gradle plugin is not applied. */
-  object PluginNotApplied : MetadataResult()
+  /** The project here makes no Java classes, or has no descriptor of a plugin with them. */
+  object NoPlugin : MetadataResult()
 
-  /**
-   * `propelMetadata` exists but its task chain failed (e.g., a compile error in user source).
-   * [reason] is what the user has been shown of it, line by line.
-   */
+  /** The build failed. [reason] is what the user has been shown of it, line by line. */
   data class TaskFailed(val reason: List<String> = emptyList()) : MetadataResult()
 
   val metadataOrNull: ProjectMetadata?
@@ -113,8 +49,6 @@ data class SiblingProject(val dir: File, val builtSince: Long, val onlyScripts: 
  */
 data class LocalLibraries(val dir: File, val builtSince: Long)
 
-internal data class CompileError(val file: String, val line: Int, val message: String)
-
 open class GradleBridge
 internal constructor(
     private val projectDir: File,
@@ -127,9 +61,12 @@ internal constructor(
   ) : this(projectDir, ui, { BuildJdk(projectDir).choose() })
 
   companion object {
-    private const val MAX_DISPLAYED_ERRORS = 5
-    private const val MAX_FALLBACK_LINES = 10
     private const val METADATA_FILE = "build/propel/metadata.json"
+    private const val INIT_SCRIPT = ".propel/propel-dev.init.gradle"
+
+    /** What the builds leave in `.propel`, by their names there. */
+    val FILES = listOf(INIT_SCRIPT, BuildErrors.LOG_FILE).map { File(it).name }
+
     private const val MB = 1_000_000
 
     /** The path of the build's root project. */
@@ -138,42 +75,6 @@ internal constructor(
 
     /** `/distributions/gradle-9.4.1-bin.zip`, of a mirror too. */
     private val DISTRIBUTION = Regex("""/gradle-([^/]+)-(?:bin|all)\.zip$""")
-
-    /** javac: `/path/Main.java:42: error: cannot find symbol`. */
-    private val JAVAC_ERROR = Regex("""^\s*(.+\.java):(\d+): error: (.+)$""", RegexOption.MULTILINE)
-
-    /** kotlinc: `e: file:///path/Main.kt:15:7 Unresolved reference 'foo'.` */
-    private val KOTLINC_ERROR =
-        Regex("""^\s*e: file://(.+\.kts?):(\d+):\d+:? (.+)$""", RegexOption.MULTILINE)
-
-    /**
-     * The compile errors in a build's output, in order and each once: Gradle prints them under the
-     * failed task and again, indented, under "What went wrong".
-     */
-    internal fun compileErrors(output: String): List<CompileError> {
-      val javac = JAVAC_ERROR.findAll(output).map { it to it.groupValues[1] }
-      val kotlinc = KOTLINC_ERROR.findAll(output).map { it to uriPath(it.groupValues[1]) }
-      return (javac + kotlinc)
-          .sortedBy { (match, _) -> match.range.first }
-          .map { (match, file) ->
-            val (_, line, message) = match.destructured
-            CompileError(file, line.toInt(), message.trim())
-          }
-          .distinct()
-          .toList()
-    }
-
-    /** The file a `file://` URI's path names: percent-encoded, and `/C:/…` on Windows. */
-    private fun uriPath(encoded: String): String {
-      val windowsDrive = encoded.drop(2).startsWith(":/")
-      val path = if (windowsDrive) encoded.drop(1) else encoded
-      return try {
-        // URLDecoder would turn a literal `+` into a space.
-        URLDecoder.decode(path.replace("+", "%2B"), Charsets.UTF_8)
-      } catch (_: IllegalArgumentException) {
-        path
-      }
-    }
 
     /**
      * True if [message] is a Gradle "task does not exist" error for [task]. Factored out so the
@@ -220,15 +121,14 @@ internal constructor(
   private val jdk by lazy(chooseJdk)
 
   /**
-   * Says that Gradle itself is downloaded, as it is for the first build with the version that the
-   * project's wrapper names, and how far it is.
+   * Says that Gradle itself is downloaded, as it is for the first build with a version, and how far
+   * it is.
    */
   internal fun onDownload(event: ProgressEvent) {
     val uri = (event.descriptor as? FileDownloadOperationDescriptor)?.uri ?: return
     val version = DISTRIBUTION.find(uri.path.orEmpty())?.groupValues?.get(1) ?: return
     when (event) {
-      is StartEvent ->
-          ui.status("The first build downloads Gradle $version, which this project uses")
+      is StartEvent -> ui.status("The first build downloads Gradle $version")
       is StatusEvent ->
           if (event.total > 0) {
             ui.spinSubstatus("${event.progress / MB} of ${event.total / MB} MB")
@@ -253,17 +153,18 @@ internal constructor(
     cancellation?.cancel()
   }
 
-  private fun run(taskName: String, stdout: OutputStream, stderr: OutputStream) {
+  private fun run(taskName: String, output: OutputStream) {
     val began = System.currentTimeMillis()
     val tasks = ConcurrentHashMap.newKeySet<String>()
     try {
       connect()
           .newBuild()
           .forTasks(taskName)
+          .addArguments("--init-script", initScript().path)
           .addProgressListener(::onDownload, OperationType.FILE_DOWNLOAD)
           .addProgressListener({ tasks += taskOf(it) }, OperationType.TASK)
-          .setStandardOutput(stdout)
-          .setStandardError(stderr)
+          .setStandardOutput(output)
+          .setStandardError(output)
           .performing { it.run() }
     } catch (e: GradleConnectionException) {
       // What is wrong may be in another project than this one, and is put right there.
@@ -404,7 +305,14 @@ internal constructor(
   }
 
   /** Compiles, makes the deployable jar, and says where everything is. */
-  open fun metadata(): MetadataResult = runMetadataTask("propelMetadata")
+  open fun metadata(): MetadataResult {
+    val result = runMetadataTask("propelMetadata")
+    val jar = result.metadataOrNull?.jarPath ?: return result
+    if (projectDir.resolve(jar).isFile) return result
+    val problem = "The build made no $jar. The task that makes it may be turned off"
+    ui.buildError("Gradle", null, problem)
+    return MetadataResult.TaskFailed(listOf(problem))
+  }
 
   /** The same without the plugin's own jar. The jars of sibling projects it needs are made. */
   open fun metadataFast(): MetadataResult = runMetadataTask("propelMetadataFast")
@@ -412,11 +320,9 @@ internal constructor(
   /** What the last build of this project said, if that can still be read. Never runs Gradle. */
   fun lastMetadata(): ProjectMetadata? =
       try {
-        File(projectDir, METADATA_FILE).takeIf { it.isFile }?.let(::parseMetadataFile)
+        File(projectDir, METADATA_FILE).takeIf { it.isFile }?.let(ProjectMetadata::read)
       } catch (_: IOException) {
-        null
-      } catch (_: JsonParseException) {
-        null // From a build that was cut short.
+        null // From a build that was cut short, or its results are gone.
       }
 
   private fun runMetadataTask(taskName: String): MetadataResult {
@@ -424,104 +330,55 @@ internal constructor(
       ui.buildError("Java", null, BuildJdk.MISSING)
       return MetadataResult.TaskFailed(listOf(BuildJdk.MISSING))
     }
-    val stdout = ByteArrayOutputStream()
-    val stderr = ByteArrayOutputStream()
+    // Both streams in one, as a terminal would show them.
+    val output = ByteArrayOutputStream()
     val began = System.currentTimeMillis()
     return try {
-      run(taskName, stdout, stderr)
-
-      val metadataFile = File(projectDir, METADATA_FILE)
-      if (!metadataFile.exists()) {
-        val problem = "Metadata file not produced at $METADATA_FILE"
-        ui.status(problem)
-        return MetadataResult.TaskFailed(listOf(problem))
-      }
-
-      parseMetadataFile(metadataFile)?.let {
-        learnLibraries(it.localJars, began)
-        MetadataResult.Success(it)
-      } ?: MetadataResult.TaskFailed()
+      run(taskName, output)
+      val file = File(projectDir, METADATA_FILE)
+      val metadata = ProjectMetadata.read(file)
+      metadata?.addNameTo(file)
+      metadata?.let { learnLibraries(it.localJars, began) }
+      metadata?.let(MetadataResult::Success) ?: MetadataResult.NoPlugin
     } catch (_: BuildCancelledException) {
       MetadataResult.TaskFailed()
     } catch (e: GradleConnectionException) {
-      val rootMsg = rootCauseMessage(e)
-      // "no propelMetadata task" means the gradle plugin isn't applied (caller hint: dev init);
-      // any other gradle failure here is typically a compile error — recoverable by editing source.
-      if (isTaskNotFoundMessage(rootMsg, taskName) || isTaskNotFoundMessage(e.message, taskName)) {
-        return MetadataResult.PluginNotApplied
+      val cause = rootCauseMessage(e)
+      if (isTaskNotFoundMessage(cause, taskName) || isTaskNotFoundMessage(e.message, taskName)) {
+        MetadataResult.NoPlugin
+      } else {
+        MetadataResult.TaskFailed(BuildErrors(projectDir, output.toString()).show(ui, cause))
       }
-
-      // Render compile errors so the user sees "MyPlugin.java:9: error: ';' expected"; the caller
-      // frames the headline ("Build failed" with duration).
-      val output = stderr.toString() + stdout.toString()
-      MetadataResult.TaskFailed(showBuildErrors(output))
+    } catch (e: IOException) {
+      ui.buildError("Build", null, e.message.orEmpty())
+      MetadataResult.TaskFailed(listOf(e.message.orEmpty()))
+    } finally {
+      keepLog(output)
     }
   }
 
-  /** Internal for the golden test that locks in the real on-disk metadata.json shape. */
-  internal fun parseMetadataFile(metadataFile: File): ProjectMetadata? {
-    val type = object : TypeToken<Map<String, Any>>() {}.type
-    val map: Map<String, Any> = Gson().fromJson(metadataFile.readText(), type) ?: return null
-    return ProjectMetadata(
-        jarPath = map["jarPath"] as? String ?: return null,
-        paperApiVersion = map.str("paperApiVersion", "unknown"),
-        mainClass = map.str("mainClass", "unknown"),
-        // As the server calls it, and the directory of its data.
-        pluginName = PluginDescriptor.nameOf(map.str("pluginName", "unknown")),
-        projectDir = map.str("projectDir", this.projectDir.absolutePath),
-        version = map.str("version", "unknown"),
-        classesDir = map.str("classesDir", ""),
-        classesDirs = map.strList("classesDirs"),
-        resourcesDir = map.str("resourcesDir", ""),
-        runtimeClasspath = map.strList("runtimeClasspath"),
-        localJars = map.strList("localJars"),
-        depend = map.strList("depend"),
-        softdepend = map.strList("softdepend"),
-        provides = map.strList("provides"),
-        loadbefore = map.strList("loadbefore"),
-        load = map.str("load", "POSTWORLD"),
-        bootstrapper = map.str("bootstrapper", ""),
-        paperPlugin = map["paperPlugin"] as? Boolean ?: false,
-        apiVersion = map.str("apiVersion", ""),
-    )
+  /** For whoever wants to read all that the last build said. */
+  private fun keepLog(output: ByteArrayOutputStream) {
+    try {
+      File(projectDir, BuildErrors.LOG_FILE).writeBytes(output.toByteArray())
+    } catch (_: IOException) {
+      // The session can do without.
+    }
   }
 
-  private fun Map<String, Any>.str(key: String, default: String): String =
-      this[key] as? String ?: default
-
-  private fun Map<String, Any>.strList(key: String): List<String> =
-      (this[key] as? List<*>)?.filterIsInstance<String>() ?: emptyList()
-
-  /** Answers what it has shown, without what it looks like. */
-  private fun showBuildErrors(output: String): List<String> {
-    val errors = compileErrors(output)
-    if (errors.isEmpty()) {
-      val tail =
-          output
-              .lines()
-              .filter { it.isNotBlank() && !it.startsWith(">") && !it.startsWith("*") }
-              .takeLast(MAX_FALLBACK_LINES)
-      if (tail.isNotEmpty()) ui.buildError("Build output", null, tail.joinToString("\n"))
-      return tail
-    }
-    val shown =
-        errors.take(MAX_DISPLAYED_ERRORS).map { error ->
-          val file = displayPath(error.file)
-          ui.buildError(file, error.line, error.message)
-          "$file:${error.line}: ${error.message}"
+  /**
+   * Where the script is that has Gradle say where everything is. In the project, as Gradle's
+   * configuration cache goes by its path.
+   */
+  private fun initScript(): File {
+    val script = File(projectDir, INIT_SCRIPT)
+    val content =
+        checkNotNull(javaClass.getResourceAsStream("/propel-dev.init.gradle")) {
+          "this build of propel-dev lacks its init script"
         }
-    if (errors.size <= MAX_DISPLAYED_ERRORS) return shown
-    val more = "... and ${errors.size - MAX_DISPLAYED_ERRORS} more errors"
-    ui.status(more)
-    return shown + more
-  }
-
-  /** A file of this project by its path in it, any other as the compiler named it. */
-  private fun displayPath(file: String): String {
-    val path = File(file)
-    return listOf(projectDir.absoluteFile.normalize(), projectDir.canonicalFile)
-        .firstOrNull { path.startsWith(it) }
-        ?.let { path.relativeTo(it).invariantSeparatorsPath } ?: file
+    script.parentFile.mkdirs()
+    script.writeBytes(content.use { it.readBytes() })
+    return script
   }
 
   override fun close() = doClose()

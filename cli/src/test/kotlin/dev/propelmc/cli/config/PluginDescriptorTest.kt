@@ -54,6 +54,7 @@ class PluginDescriptorTest {
                     "Vault",
                     "WorldEdit",
                 ),
+            main = "com.bergerkiller.bukkit.tc.Preloader",
         ),
         trainCarts,
     )

@@ -55,8 +55,9 @@ object PluginYmlValidator {
     for (dep in description.depend) {
       if (server.pluginManager.getPlugin(dep) == null) {
         return Result.Reject(
-            "Plugin '${description.name}' depends on '$dep', but it is not loaded. " +
-                "Add it to `[[plugins]]` in propel.toml."
+            "'${description.name}' depends on '$dep', which this server does not have. Name it in " +
+                "propel.toml, as in plugins = [\"modrinth:${dep.lowercase()}@VERSION\"] or " +
+                "plugins = [\"libs/$dep.jar\"]"
         )
       }
     }

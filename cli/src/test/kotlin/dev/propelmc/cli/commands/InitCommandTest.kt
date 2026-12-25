@@ -2,14 +2,15 @@ package dev.propelmc.cli.commands
 
 import dev.propelmc.cli.config.PropelTomlReader
 import dev.propelmc.cli.testing.FakePropelHost
+import dev.propelmc.cli.testing.NEWEST_BUILD
 import dev.propelmc.cli.testing.RenderTestBase
 import dev.propelmc.cli.testing.isLayerZero
+import dev.propelmc.cli.testing.testServices
 import dev.propelmc.cli.testing.testWarmUp
 import dev.propelmc.cli.ui.EXIT_CANCELLED
 import dev.propelmc.cli.ui.RecordingTerminal
 import dev.propelmc.cli.ui.assertEmittedInOrder
 import dev.propelmc.cli.ui.assertViewClosed
-import java.io.File
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -21,10 +22,11 @@ class InitCommandTest : RenderTestBase() {
       keys: String = "",
       isTty: Boolean = true,
       host: FakePropelHost? = null,
+      newestBuild: () -> Long = { NEWEST_BUILD },
   ): Pair<InitCommand, RecordingTerminal> {
     val (ui, terminal) = newUi(keys, isTty)
     val warmUp = testWarmUp(ui, home.toPath().resolve("cache"), propel = host?.let { it::client })
-    return InitCommand(ui, newPrompts(terminal), warmUp) to terminal
+    return InitCommand(ui, newPrompts(terminal), testServices(warmUp, newestBuild)) to terminal
   }
 
   private val ktsBuild =
@@ -51,7 +53,7 @@ class InitCommandTest : RenderTestBase() {
       t.assertEmittedInOrder("Propel Dev is set up", "Base server ready")
       t.assertViewClosed()
       assertTrue(isLayerZero(host.recipes.single()))
-      assertEquals("paper@1.21.4", PropelTomlReader.read(host.recipes.single()).server.type)
+      assertEquals("paper@1.21.4#133", PropelTomlReader.read(host.recipes.single()).server.type)
     }
   }
 
@@ -124,12 +126,13 @@ class InitCommandTest : RenderTestBase() {
     file("propel.toml").mkdir()
     val (cmd, t) = newCommand()
     assertEquals(1, cmd.exitCode("--warm"))
-    t.assertEmittedInOrder("propel.toml is not a file", "finish the steps")
+    t.assertEmittedInOrder("propel.toml is not a file")
   }
 
   @Test
   fun `a project that is not set up yet has nothing to warm`() {
-    write("build.gradle.kts", "buildscript {\n}\n")
+    write("build.gradle.kts", ktsBuild)
+    write("propel.toml", "")
     FakePropelHost().use { host ->
       assertEquals(1, newCommand(host = host).first.exitCode("--eula", "--warm"))
       assertEquals(emptyList<String>(), host.calls)
@@ -142,32 +145,27 @@ class InitCommandTest : RenderTestBase() {
   fun `a directory without a build is refused`() {
     val (cmd, t) = newCommand()
     assertEquals(1, cmd.exitCode("--eula"))
-    assertTrue(t.writes.any { it.contains("No build.gradle.kts or build.gradle") })
+    t.assertEmittedInOrder("There is no Gradle project in this directory", "propel dev new")
     assertEquals(emptyList<String>(), canonicalTempDir.list()!!.toList())
     t.assertViewClosed()
   }
 
   @Test
-  fun `a Kotlin build gets the plugin, a recipe for its Paper version and the ignore rule`() {
+  fun `a project gets a recipe for its Paper version and the ignore rule, and keeps its build`() {
     write("build.gradle.kts", ktsBuild)
+    write("src/main/resources/plugin.yml", "name: Shop")
     val (cmd, t) = newCommand()
 
     assertEquals(0, cmd.exitCode("--eula"))
 
-    assertTrue(
-        file("build.gradle.kts")
-            .readText()
-            .startsWith("plugins {\n    id(\"dev.propelmc\") version \"dev\"\n    java\n}"),
-        file("build.gradle.kts").readText(),
-    )
-    assertEquals("paper@1.21.4", recipe().server.type)
+    assertEquals(ktsBuild, file("build.gradle.kts").readText())
+    assertEquals("paper@1.21.4#133", recipe().server.type)
     assertEquals(true, recipe().server.eula)
     assertEquals("# Propel Dev\n.propel/\n", file(".gitignore").readText())
-    assertFalse(file("settings.gradle.kts").exists(), "a released plugin needs no repository")
+    assertFalse(file("settings.gradle.kts").exists(), "it would cut a subproject off")
+    assertFalse(t.writes.any { "plugin.yml" in it }, "${t.writes}")
     t.assertEmittedInOrder(
-        "Found build.gradle.kts",
-        "Added the Gradle plugin to build.gradle.kts",
-        "propel.toml (Paper 1.21.4)",
+        "propel.toml (paper@1.21.4#133)",
         "Added .propel/ to .gitignore",
         "Propel Dev is set up",
         "propel dev",
@@ -175,65 +173,51 @@ class InitCommandTest : RenderTestBase() {
   }
 
   @Test
-  fun `a Groovy build gets Groovy syntax`() {
-    write("build.gradle", "plugins {\n    id 'java'\n}\n")
-
-    assertEquals(0, newCommand().first.exitCode("--eula"))
-
-    assertTrue(
-        file("build.gradle")
-            .readText()
-            .contains("    id 'dev.propelmc' version 'dev'\n    id 'java'")
-    )
-  }
-
-  @Test
-  fun `a one-line plugins block stays valid after insertion`() {
-    write("build.gradle.kts", "plugins { java }\n")
-
-    assertEquals(0, newCommand().first.exitCode("--eula"))
-
-    assertEquals(
-        "plugins {\n    id(\"dev.propelmc\") version \"dev\"\n java }\n",
-        file("build.gradle.kts").readText(),
-    )
-  }
-
-  @Test
-  fun `an empty one-line plugins block stays valid after insertion`() {
-    write("build.gradle.kts", "plugins {}\n")
-
-    assertEquals(0, newCommand().first.exitCode("--eula"))
-
-    assertEquals(
-        "plugins {\n    id(\"dev.propelmc\") version \"dev\"\n}\n",
-        file("build.gradle.kts").readText(),
-    )
-  }
-
-  @Test
-  fun `a build without a plugins block gets one`() {
-    write("build.gradle.kts", "version = \"1\"\n")
-
-    assertEquals(0, newCommand().first.exitCode("--eula"))
-
-    assertEquals(
-        "plugins {\n    id(\"dev.propelmc\") version \"dev\"\n}\n\nversion = \"1\"\n",
-        file("build.gradle.kts").readText(),
-    )
-  }
-
-  @Test
-  fun `a build with only a buildscript block is left to the user`() {
-    val build = "buildscript {\n}\napply plugin: 'java'\n"
-    write("build.gradle", build)
+  fun `where there is no plugin, it names the project that has one, and writes nothing`() {
+    write("settings.gradle.kts", "include(\"paper\")")
+    write("paper/src/main/resources/plugin.yml", "name: Shop")
     val (cmd, t) = newCommand()
 
-    assertEquals(1, cmd.exitCode("--eula"), "a step is left over")
+    assertEquals(1, cmd.exitCode("--eula"))
 
-    assertEquals(build, file("build.gradle").readText())
-    t.assertEmittedInOrder("Add this to a plugins { } block in build.gradle", "Almost there")
-    assertTrue(file("propel.toml").isFile, "the other steps are done all the same")
+    t.assertEmittedInOrder(
+        "There is no plugin in this project",
+        "There is one in paper",
+        "'cd paper'",
+    )
+    assertFalse(file("propel.toml").exists())
+  }
+
+  @Test
+  fun `a version that PaperMC does not have writes nothing`() {
+    write("build.gradle.kts", ktsBuild)
+    val none = NoPaperException("PaperMC has no Paper 1.21.4", wayOut = null)
+    val (cmd, t) = newCommand(newestBuild = { throw none })
+
+    assertEquals(1, cmd.exitCode("--eula"))
+
+    t.assertEmittedInOrder("PaperMC has no Paper 1.21.4")
+    assertEquals(listOf("build.gradle.kts"), canonicalTempDir.list()!!.toList())
+  }
+
+  @Test
+  fun `a project with sources may have a plugin whose descriptor the build makes`() {
+    write("build.gradle.kts", ktsBuild)
+    write("src/main/java/Shop.java", "")
+    write("addon/src/main/resources/plugin.yml", "name: Addon")
+    val (cmd, t) = newCommand()
+    assertEquals(0, cmd.exitCode("--eula"))
+    t.assertEmittedInOrder("is set up", "There is no src/main/resources/plugin.yml yet")
+  }
+
+  @Test
+  fun `a project without a descriptor is set up, and hears of it`() {
+    write("build.gradle.kts", ktsBuild)
+    val (cmd, t) = newCommand()
+
+    assertEquals(0, cmd.exitCode("--eula"))
+
+    t.assertEmittedInOrder("is set up", "no src/main/resources/plugin.yml yet")
   }
 
   @Test
@@ -246,7 +230,7 @@ class InitCommandTest : RenderTestBase() {
     assertEquals(0, cmd.exitCode())
 
     assertEquals(before, canonicalTempDir.listFiles()!!.associate { it.name to it.readText() })
-    t.assertEmittedInOrder("already applied", "propel.toml already exists", "set up")
+    t.assertEmittedInOrder("propel.toml already exists", "set up")
   }
 
   @Test
@@ -258,7 +242,7 @@ class InitCommandTest : RenderTestBase() {
     assertEquals(1, cmd.exitCode())
 
     assertEquals("[server]\ntyp = \"paper@1.21.4\"\n", broken.readText())
-    t.assertEmittedInOrder("Propel would refuse it", "typ", "Almost there")
+    t.assertEmittedInOrder("Propel would refuse it", "typ")
   }
 
   @Test
@@ -293,7 +277,7 @@ class InitCommandTest : RenderTestBase() {
 
     assertEquals(0, cmd.exitCode("--eula"))
 
-    assertEquals("paper@1.21.11", recipe().server.type)
+    assertEquals("paper@1.21.11#133", recipe().server.type)
     assertTrue(t.writes.any { it.contains("No Paper version found") })
   }
 
@@ -307,48 +291,5 @@ class InitCommandTest : RenderTestBase() {
     write(".gitignore", "build/\n/.propel\n")
     newCommand().first.exitCode("--eula")
     assertEquals("build/\n/.propel\n", file(".gitignore").readText())
-  }
-
-  // ── A Gradle plugin published to this machine ───────────────────────
-
-  private fun publishLocally() {
-    File(home, ".m2/repository/dev/propelmc/dev.propelmc.gradle.plugin/dev").mkdirs()
-  }
-
-  @Test
-  fun `a locally published plugin is resolved from the local repository`() {
-    publishLocally()
-    write("build.gradle.kts", ktsBuild)
-    write("settings.gradle.kts", "rootProject.name = \"x\"\n")
-
-    assertEquals(0, newCommand().first.exitCode("--eula"))
-    val settings = file("settings.gradle.kts").readText()
-    assertTrue(settings.startsWith("pluginManagement {"), settings)
-    assertTrue(settings.endsWith("rootProject.name = \"x\"\n"), settings)
-
-    assertEquals(0, newCommand().first.exitCode())
-    assertEquals(settings, file("settings.gradle.kts").readText(), "and only once")
-  }
-
-  @Test
-  fun `a build without settings gets a settings file for it`() {
-    publishLocally()
-    write("build.gradle.kts", ktsBuild)
-
-    assertEquals(0, newCommand().first.exitCode("--eula"))
-
-    assertTrue(file("settings.gradle.kts").readText().contains("mavenLocal()"))
-  }
-
-  @Test
-  fun `plugin management that is already there is left to the user`() {
-    publishLocally()
-    write("build.gradle.kts", ktsBuild)
-    write("settings.gradle", "pluginManagement { repositories { gradlePluginPortal() } }\n")
-    val (cmd, t) = newCommand()
-
-    assertEquals(1, cmd.exitCode("--eula"))
-
-    assertTrue(t.writes.any { it.contains("Add mavenLocal() to the pluginManagement") })
   }
 }

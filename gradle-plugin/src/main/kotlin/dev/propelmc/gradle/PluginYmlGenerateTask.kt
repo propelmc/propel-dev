@@ -52,8 +52,7 @@ abstract class PluginYmlGenerateTask : DefaultTask() {
       permissionSection(permissions.get())
     }
 
-    File(outputDir.get().asFile, PluginDescriptor.PLUGIN_YML)
-        .writeText(lines.joinToString("\n", postfix = "\n"))
+    File(outputDir.get().asFile, "plugin.yml").writeText(lines.joinToString("\n", postfix = "\n"))
     logger.info("Propel: generated plugin.yml")
   }
 

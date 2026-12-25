@@ -8,6 +8,7 @@ import dev.propelmc.cli.config.PropelTomlException
 import dev.propelmc.cli.config.UnsupportedRecipeException
 import dev.propelmc.cli.config.path
 import dev.propelmc.cli.gradle.MetadataResult
+import dev.propelmc.cli.gradle.ProjectFiles
 import dev.propelmc.cli.gradle.ProjectMetadata
 import dev.propelmc.cli.instant.BaselineTracker
 import dev.propelmc.cli.instant.BuildCandidate
@@ -70,6 +71,7 @@ internal class ReloadLoop(
 ) {
   private val planner = Planner(options.mode, recipe, build)
   private val runs = BuildRuns(ui, build, recipe)
+  private val buildNotices = BuildNotices(ui, recipe)
   private val notices = PluginNotices(ui, host::split, host::logOf)
   private val problems = Problems(ui)
   private val states =
@@ -119,7 +121,7 @@ internal class ReloadLoop(
 
   /**
    * Builds the plugin and starts a server with it. Throws a [SessionFailedException] for a project
-   * that does not use Propel's Gradle plugin: there is nothing that a session could run.
+   * without a plugin: there is nothing that a session could run.
    *
    * If an earlier session has left all that a server needs, one starts while Gradle compiles. It is
    * used if the build needs that very server, and is gone by the end of the round if not.
@@ -187,24 +189,15 @@ internal class ReloadLoop(
     when (val result = built.result) {
       is MetadataResult.Success -> {
         ui.success("Build succeeded", since(began))
+        buildNotices.about(result.metadata)
         takeAlong(built.made, current)
         return result.metadata
       }
       is MetadataResult.TaskFailed -> buildFailed(current, began, result.reason)
-      MetadataResult.PluginNotApplied -> {
-        if (isFirst) {
-          throw SessionFailedException(
-              "This project does not apply the dev.propelmc Gradle plugin",
-              listOf(
-                  "Add it to an existing project with 'propel dev init'",
-                  "Or start a new one with 'propel dev new'",
-              ),
-          )
-        }
-        problems.say(
-            RoundProblem.BUILD_FAILED,
-            "The dev.propelmc Gradle plugin is not applied any more",
-        )
+      MetadataResult.NoPlugin -> {
+        val hints = ProjectFiles.wayOut(options.projectDir)
+        if (isFirst) throw SessionFailedException("There is no plugin in this project", hints)
+        problems.say(RoundProblem.BUILD_FAILED, "There is no plugin in this project any more")
         current?.link?.sendStatus(CompanionWire.STATE_ERROR, message = "Build failed")
       }
     }
@@ -539,7 +532,8 @@ internal class ReloadLoop(
                     mode +
                         (if (banner == InstantBanner.Armed) " + instant" else "") +
                         plan.selection.reason?.let { " ($it)" }.orEmpty(),
-            )
+            ) +
+            listOfNotNull(notices.startingWith(plan)?.let { "Start with it:" to it })
     if (lines == announced) return
     announced = lines
     ui.nextSection()

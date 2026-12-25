@@ -80,11 +80,7 @@ internal sealed interface LoadWaitResult {
 internal fun loadFailureHint(result: LoadWaitResult): String? =
     when (result) {
       is LoadWaitResult.Ok -> null
-      is LoadWaitResult.Failed ->
-          if (GENERATED_YML.containsMatchIn(result.message))
-              "plugin.yml is generated from the propel { } block in build.gradle.kts: check that " +
-                  "block and rebuild."
-          else "The server's log, where 'propel dev' runs, has the whole error"
+      is LoadWaitResult.Failed -> "The server's log, where 'propel dev' runs, has the whole error"
       LoadWaitResult.TimedOut -> "The plugin never reported back. $LOG_MAY_TELL"
       LoadWaitResult.ServerExited ->
           "The server crashed while loading, likely in the plugin's static initializer or " +
@@ -92,6 +88,3 @@ internal fun loadFailureHint(result: LoadWaitResult): String? =
     }
 
 private const val LOG_MAY_TELL = "The server's log, where 'propel dev' runs, may say why"
-
-/** `plugin.yml`, but not `paper-plugin.yml`, whose message already says what to do. */
-private val GENERATED_YML = Regex("""(?<!paper-)plugin\.yml""", RegexOption.IGNORE_CASE)

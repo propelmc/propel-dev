@@ -7,7 +7,6 @@ plugins {
 }
 
 dependencies {
-  implementation(libs.gson)
   implementation(libs.snakeyaml)
 
   testImplementation(gradleTestKit())
@@ -23,7 +22,7 @@ gradlePlugin {
       id = "dev.propelmc"
       implementationClass = "dev.propelmc.gradle.PropelPlugin"
       displayName = "Propel"
-      description = "Generates plugin.yml and the build metadata propel-dev reads"
+      description = "Generates plugin.yml from a propel { } block"
       tags = listOf("minecraft", "paper", "bukkit", "plugin", "propel")
     }
   }

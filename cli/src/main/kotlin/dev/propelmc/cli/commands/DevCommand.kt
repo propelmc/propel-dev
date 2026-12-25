@@ -25,6 +25,7 @@ import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.RequestedMode
 import dev.propelmc.cli.gradle.GradleBridge
 import dev.propelmc.cli.gradle.PaperVersionDetector
+import dev.propelmc.cli.gradle.ProjectFiles
 import dev.propelmc.cli.propel.PropelEnvironment
 import dev.propelmc.cli.session.BackgroundLayerWarmer
 import dev.propelmc.cli.session.EarlyStart
@@ -77,7 +78,7 @@ internal class DevCommand(
     private val ui: TerminalUI,
     private val prompts: InteractivePrompts,
     private val environment: Map<String, String> = System.getenv(),
-    warmUp: WarmUp = WarmUp(ui, environment = environment),
+    services: SetupServices = SetupServices(WarmUp(ui, environment = environment)),
     private val doctor: () -> Doctor = { Doctor(File(System.getProperty("user.dir"))) },
     private val startSession: (DevOptions) -> Unit = { runSession(it, ui, prompts) },
 ) : CliktCommand(name = "propel dev") {
@@ -133,11 +134,11 @@ internal class DevCommand(
     // takes, and `propel dev …` is `propel`'s to complete.
     versionOption(Versions.propelDev(), message = { "propel-dev $it" })
     subcommands(
-        NewCommand(ui, prompts, warmUp = warmUp),
-        InitCommand(ui, prompts, warmUp),
+        NewCommand(ui, prompts, services = services),
+        InitCommand(ui, prompts, services),
         CleanCommand(ui, prompts),
         ExecCommand(ui, environment),
-        WarmCommand(ui, warmUp),
+        WarmCommand(ui, services),
     )
   }
 
@@ -180,6 +181,12 @@ internal class DevCommand(
     try {
       ui.header(Versions.propelDev())
       val projectDir = File(System.getProperty("user.dir"))
+      if (!ProjectFiles.isGradleProject(projectDir)) {
+        ui.fail("There is no Gradle project in this directory", ProjectFiles.wayOut(projectDir))
+      }
+      if (ProjectFiles.isAbovePlugins(projectDir)) {
+        ui.fail("There is no plugin in this project", ProjectFiles.wayOut(projectDir))
+      }
       val recipe = readRecipe(projectDir)
       if (recipe == null) requireEula(projectDir)
       val options =

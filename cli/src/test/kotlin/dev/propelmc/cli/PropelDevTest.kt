@@ -8,12 +8,14 @@ import dev.propelmc.cli.commands.Doctor
 import dev.propelmc.cli.gradle.BuildJdk
 import dev.propelmc.cli.server.EmbeddedJars
 import dev.propelmc.cli.testing.RenderTestBase
+import dev.propelmc.cli.testing.testServices
 import dev.propelmc.cli.testing.testWarmUp
 import java.io.File
 import java.nio.file.Path
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 
 /**
@@ -22,6 +24,11 @@ import org.junit.jupiter.api.Test
  * `propel-dev new x`, and `propel dev` alone is `propel-dev`.
  */
 class PropelDevTest : RenderTestBase() {
+
+  @BeforeEach
+  fun aProject() {
+    write("build.gradle.kts", "")
+  }
 
   // Lazy: the commands take the working directory when they are made.
   private val ui by lazy { newUi() }
@@ -39,7 +46,7 @@ class PropelDevTest : RenderTestBase() {
           { BuildJdk.Choice.Default("this JVM") },
       )
     }
-    DevCommand(ui.first, prompts, environment, warmUp, doctor) { sessions += it }
+    DevCommand(ui.first, prompts, environment, testServices(warmUp), doctor) { sessions += it }
   }
 
   private fun writeRecipe() =
@@ -123,9 +130,10 @@ class PropelDevTest : RenderTestBase() {
 
   @Test
   fun `init does not start a session`() {
+    file("build.gradle.kts").delete()
     assertEquals(1, program.exitCode("init"))
 
-    assertTrue(terminal.writes.any { it.contains("No build.gradle.kts") })
+    assertTrue(terminal.writes.any { it.contains("There is no Gradle project") })
     assertTrue(sessions.isEmpty())
   }
 

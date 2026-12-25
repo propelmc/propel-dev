@@ -290,6 +290,22 @@ class InnerPluginHostFullLoadTest {
   }
 
   @Test
+  fun `bStats runs without the new name that a build gives it in the jar`() {
+    val before = System.getProperty(BSTATS_CHECK)
+    try {
+      System.clearProperty(BSTATS_CHECK)
+
+      val result =
+          host.handleRequest(makeLoadRequest("Counted", main = TestCountedPlugin::class.java))
+
+      assertTrue(result is HostLoadResult.Ok, "load failed: $result")
+    } finally {
+      if (before == null) System.clearProperty(BSTATS_CHECK)
+      else System.setProperty(BSTATS_CHECK, before)
+    }
+  }
+
+  @Test
   fun `a plugin that does not enable is a failed load`() {
     val result =
         host.handleRequest(makeLoadRequest("Unenabled", main = TestFailingEnablePlugin::class.java))
@@ -477,6 +493,15 @@ class TestExplodingPlugin : JavaPlugin() {
 class TestFailingEnablePlugin : JavaPlugin() {
   override fun onEnable() {
     error("boom in onEnable")
+  }
+}
+
+/** A fixture with bStats in it, whose own check this is: it throws unless a build renamed it. */
+class TestCountedPlugin : JavaPlugin() {
+  init {
+    check(System.getProperty("bstats.relocatecheck") == "false") {
+      "bStats Metrics class has not been relocated correctly!"
+    }
   }
 }
 

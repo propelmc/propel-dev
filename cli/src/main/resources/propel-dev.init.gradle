@@ -1,0 +1,130 @@
+/*
+ * 'propel dev' hands this to each build that it runs, so the project itself needs nothing of
+ * Propel's. It says in build/propel/metadata.json where the build of the project that Gradle is started
+ * in puts what goes to the server. In Groovy, as every Gradle since 7.3 takes that in an init script
+ * without compiling Kotlin first.
+ */
+
+import groovy.json.JsonOutput
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import org.gradle.api.artifacts.result.UnresolvedDependencyResult
+
+// Not for the builds that this one includes, such as buildSrc.
+if (gradle.parent == null) {
+    def here = gradle.startParameter.currentDir.canonicalFile
+    gradle.afterProject { project, state ->
+        if (state.failure == null && project.projectDir.canonicalFile == here && project.plugins.hasPlugin('java')) {
+            describe(project)
+        }
+    }
+}
+
+void describe(Project project) {
+    // With the libraries that the project bundles, where it does.
+    def jarName = 'shadowJar' in project.tasks.names ? 'shadowJar' : 'jar'
+    def api = serverApi(project)
+
+    // Whoever compiles against Paper's API has Mojang's names, and Paper need not look for others. That
+    // saves time at each start, and leaves the classes as they were built, which a patch depends on.
+    if (!project.plugins.hasPlugin('io.papermc.paperweight.userdev')) {
+        def key = 'paperweight-mappings-namespace'
+        def names = api.map { it.name == 'paper-api' ? 'mojang' : null }
+        project.tasks.named(jarName) { task ->
+            // Older versions of Shadow take what 'jar' says only as they write the file.
+            def isSaid = [task, project.tasks.getByName('jar')].any { it.manifest.attributes.containsKey(key) }
+            // Shadow wants a value for each key, so there it is worked out sooner.
+            def isShadow = task.hasProperty('configurations')
+            if (!isSaid && (!isShadow || names.present)) task.manifest.attributes((key): names)
+        }
+    }
+
+    writeMetadata(project, 'propelMetadata', jarName, jarName, api)
+    writeMetadata(project, 'propelMetadataFast', 'classes', jarName, api)
+}
+
+/**
+ * The name and the version of the server's API that the project compiles against, which it may have from
+ * another project. One that it names itself comes before one that a library brings along.
+ */
+Provider<Map> serverApi(Project project) {
+    def classpath = project.configurations.compileClasspath
+    def known = ['spigot-api', 'purpur-api', 'folia-api', 'paper-api']
+    def own = known.findAll { it in classpath.allDependencies*.name }
+    return project.provider {
+        def found = classpath.incoming.resolutionResult.allComponents*.id
+            .findAll { it instanceof ModuleComponentIdentifier }
+        (own + known).findResult { name ->
+            found.find { it.module == name }?.with { [name: name, version: it.version] }
+        } ?: [:]
+    }
+}
+
+/** What Shadow puts into its jar, which need not be on any classpath. */
+FileCollection bundledBy(Project project, String jarName) {
+    return project.files(project.provider {
+        def task = project.tasks.getByName(jarName)
+        def from = task.hasProperty('configurations') ? task.configurations : []
+        (from instanceof Provider ? from.get() : from).collect { it instanceof Configuration ? found(it, false) : it }
+    })
+}
+
+/**
+ * Builds hang tasks of their own on these two, by their names. A project that applies the Gradle
+ * plugin of Propel 0.2 has them already.
+ */
+void writeMetadata(Project project, String name, String needed, String jarName, Provider<Map> api) {
+    // Locals and providers alone, or the configuration cache would not take it.
+    def output = project.sourceSets.main.output
+    def jar = project.provider { project.tasks.getByName(jarName).archiveFile.get().asFile.path }
+    def version = project.provider { project.version.toString() }
+    def classes = project.files(project.provider { output.classesDirs.files })
+    def resources = project.provider { output.resourcesDir.path }
+    def runtime = project.files(filesOf(project, 'runtimeClasspath', false), bundledBy(project, jarName))
+    def missing = project.provider {
+        project.configurations.runtimeClasspath.incoming.resolutionResult.allDependencies
+            .findAll { it instanceof UnresolvedDependencyResult }*.requested*.displayName.unique()
+    }
+    def hasReobfJar = project.provider { 'reobfJar' in project.tasks.names }
+    def libraries = project.files(['compileClasspath', 'runtimeClasspath'].collect { filesOf(project, it, true) })
+    def root = project.rootDir
+    def projectDir = project.projectDir
+    def file = project.file('build/propel/metadata.json')
+
+    def task = name in project.tasks.names ? project.tasks.named(name) : project.tasks.register(name)
+    task.configure {
+        // The session sends the classpath to the server, so a sibling project's jar has to be there.
+        dependsOn(needed, runtime)
+        doLast {
+            // The jars that somebody has put beside the sources, and may put another in the place of.
+            def own = libraries.files.findAll {
+                it.name.toLowerCase().endsWith('.jar') && it.toPath().startsWith(root.toPath()) &&
+                    root.toPath().relativize(it.toPath()).every { !(it.toString() in ['build', '.gradle']) }
+            }
+            file.parentFile.mkdirs()
+            file.setText(JsonOutput.toJson([
+                jarPath: projectDir.toPath().relativize(new File(jar.get()).toPath()).toString().replace('\\', '/'),
+                version: version.get(),
+                serverApi: api.get().version ?: '',
+                classesDirs: classes.files.findAll { it.exists() }*.path,
+                resourcesDir: resources.get(),
+                runtimeClasspath: runtime.files*.path,
+                missing: missing.get(),
+                hasReobfJar: hasReobfJar.get(),
+                localJars: own*.path,
+            ]), 'UTF-8')
+        }
+    }
+}
+
+FileCollection filesOf(Project project, String classpath, boolean withoutProjects) {
+    return project.files(project.configurations.named(classpath).map { found(it, withoutProjects) })
+}
+
+/** A dependency that does not resolve is left out: that is the compiler's to report. */
+FileCollection found(Configuration configuration, boolean withoutProjects) {
+    return configuration.incoming.artifactView { view ->
+        view.lenient(true)
+        if (withoutProjects) view.componentFilter { !(it instanceof ProjectComponentIdentifier) }
+    }.files
+}

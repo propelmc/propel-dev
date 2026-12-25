@@ -23,7 +23,7 @@ import org.junit.jupiter.api.io.TempDir
  * protect against is concrete: a future Gradle version drifts its error wording in a way that makes
  * [GradleBridge.isTaskNotFoundMessage] return false for a real "task not found" exception, or true
  * for a real compile-error exception. Either drift would silently regress the `propel dev` UX
- * (compile errors falsely routed to the `dev init` hint, or vice versa) with no unit-test failure.
+ * (compile errors taken for a project without a plugin, or vice versa) with no unit-test failure.
  *
  * Tagged `slow` because each test spins up a Gradle daemon and configures a fresh project — first
  * run on a machine can take ~30s. The Tooling API client version (`libs.versions.toml`:
@@ -42,33 +42,24 @@ class GradleBridgeMetadataIntegrationTest {
    * verifies [GradleBridge.isTaskNotFoundMessage] still matches that real wording end-to-end.
    */
   @Test
-  fun `metadata returns PluginNotApplied when propelMetadata task is absent`() {
+  fun `metadata returns NoPlugin when propelMetadata task is absent`() {
     File(tempDir, "settings.gradle.kts").writeText("rootProject.name = \"scratch\"\n")
     File(tempDir, "build.gradle.kts").writeText("plugins { java }\n")
 
-    newBridge().use { bridge -> assertEquals(MetadataResult.PluginNotApplied, bridge.metadata()) }
+    newBridge().use { bridge -> assertEquals(MetadataResult.NoPlugin, bridge.metadata()) }
   }
 
   /**
    * Java project that declares `propelMetadata` (transitively depending on `compileJava`, mirroring
    * the production gradle plugin) plus a deliberate syntax error in source. Verifies that a real
    * compile-error exception chain does **not** match [GradleBridge.isTaskNotFoundMessage] and is
-   * therefore routed to [MetadataResult.TaskFailed], not [MetadataResult.PluginNotApplied]. This is
-   * the regression guard for a project with a typo being told to install the plugin.
+   * therefore routed to [MetadataResult.TaskFailed], not [MetadataResult.NoPlugin]. This is the
+   * regression guard for a project with a typo being told to install the plugin.
    */
   @Test
-  fun `metadata returns TaskFailed when propelMetadata exists but compile fails`() {
+  fun `a source that does not compile is a build that failed`() {
     File(tempDir, "settings.gradle.kts").writeText("rootProject.name = \"scratch\"\n")
-    File(tempDir, "build.gradle.kts")
-        .writeText(
-            """
-            plugins { java }
-            tasks.register("propelMetadata") {
-              dependsOn(tasks.named("compileJava"))
-            }
-            """
-                .trimIndent()
-        )
+    File(tempDir, "build.gradle.kts").writeText("plugins { java }\n")
     val srcDir = File(tempDir, "src/main/java/com/example").apply { mkdirs() }
     File(srcDir, "Bad.java").writeText("package com.example; public class Bad { void x { } }\n")
 

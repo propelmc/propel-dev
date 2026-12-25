@@ -159,8 +159,9 @@ internal class ReloadLoopTest : SessionTestBase() {
     beginAndWatch()
     val server = host.live
     gradle.compiles = false
-    val events = eventsOf(WAITING) { write("src/main/java/Shop.java", "not Java") }
-    assertEquals(listOf("status building", "status error"), events)
+    eventsOf(WAITING) { write("src/main/java/Shop.java", "not Java") }
+    awaiting("word of the error") { "status error" in host.events }
+    assertEquals(listOf("status building", "status error"), host.events.toList())
     assertEquals(server, host.live)
     gradle.compiles = true
     assertTrue("instantSwap" in eventsOf { save(body = 2) })
@@ -221,10 +222,10 @@ internal class ReloadLoopTest : SessionTestBase() {
   }
 
   @Test
-  fun `the Gradle plugin may go and come back`() {
+  fun `the plugin may go and come back`() {
     beginAndWatch()
     val server = host.live
-    gradle.nextMetadataFastResult = MetadataResult.PluginNotApplied
+    gradle.nextMetadataFastResult = MetadataResult.NoPlugin
     round(WAITING) { write("build.gradle.kts", "// nothing") }
     assertEquals(server, host.live)
     gradle.nextMetadataFastResult = null

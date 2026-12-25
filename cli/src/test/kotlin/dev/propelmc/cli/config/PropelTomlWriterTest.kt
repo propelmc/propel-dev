@@ -1,6 +1,7 @@
 package dev.propelmc.cli.config
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 
 class PropelTomlWriterTest {
@@ -157,6 +158,37 @@ class PropelTomlWriterTest {
                     PluginSource.Path("libs:old/a.jar"),
                 ),
         )
+    )
+  }
+
+  @Test
+  fun `a build is changed where the server is named, and nowhere else`() {
+    val others =
+        "# type = \"paper@26.3\"\n[server.properties]\ntype = \"paper@26.3\"\nlevel-type = \"flat\"\n"
+    for (named in
+        listOf(
+            "server.type = 'paper@26.3#1'",
+            "[server]\n\"type\"=\"paper@26.3\"",
+            "server = { type = \"paper@26.3#1\", eula = true }",
+        )) {
+      val eula =
+          if ("eula" in named) "" else if ("[" in named) "\neula = true" else "\nserver.eula = true"
+      val rest = if ("{" in named) "" else others
+      val text = "$named$eula\r\n$rest"
+      val new = "\"paper@26.3#133\""
+      assertEquals(
+          text.replaceFirst(Regex("[\"']paper@26.3(#1)?[\"']"), new),
+          PropelTomlWriter.withBuild(text, 133),
+      )
+    }
+  }
+
+  @Test
+  fun `one that is named in another way is left to its owner`() {
+    val text = "[server]\ntype = \"\"\"paper@26.3\"\"\"\neula = true\n"
+    assertNull(PropelTomlWriter.withBuild(text, 133))
+    assertNull(
+        PropelTomlWriter.withBuild("[server]\ntype = \"paper\"\njar = \"a.jar\"\neula = true\n", 1)
     )
   }
 }

@@ -103,6 +103,26 @@ internal class PluginNoticesTest : SessionTestBase() {
     assertSaid("Not loaded: Guide. That takes Shop to be there as the server starts")
   }
 
+  @Test
+  fun `the plugins that start with the project's are named with the reason, in their order`() {
+    gradle.nextMetadataFast = shop.copy(softdepend = listOf("Trains"))
+    val trains = "name: Trains\nmain: a.B\nversion: 1\napi-version: '1.20'\n"
+    writeJar(
+        file("libs/Trains.jar"),
+        "paper-plugin.yml" to trains + "dependencies: { server: { Via: { required: false } } }",
+        "plugin.yml" to trains, // Which does not say so. Paper goes by the other one.
+    )
+    plugin("Via")
+    plugin("Signs", "depend: [Shop]")
+    plugin("Maps")
+    beginAndWatch()
+    assertSaid(
+        "Start with it:  Via (Trains builds on it), Trains (Shop builds on it), " +
+            "Signs (builds on Shop)"
+    )
+    assertNotSaid("Maps (")
+  }
+
   /** What is said of plugins that do not run while [start] brings up a server. */
   private fun saidOf(start: () -> Unit): List<String> {
     val before = screen.writes.size

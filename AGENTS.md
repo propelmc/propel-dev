@@ -16,7 +16,11 @@ update`.
 The boundary: **Propel owns servers** (VMs, snapshots, downloading Paper and plugins, ports, logs)
 and **Propel Dev owns the loop** (Gradle, file watching, patching, the dev world, scaffolding, the
 terminal). Propel Dev uses nothing of Propel but its HTTP API and forwarded ports. Never add a
-server process, a Paper download or a plugin registry client here.
+server process, a Paper download or a plugin registry client here. `commands/PaperBuilds` only asks PaperMC
+for a number: the newest build of a version, which a new `propel.toml` names.
+
+A user's project knows nothing of Propel Dev, and builds without it. Never have a build, a template or a
+message ask for a Gradle plugin of ours.
 
 ## Build & test
 
@@ -29,7 +33,6 @@ server process, a Paper download or a plugin registry client here.
 ./gradlew :cli:bundleArchive                      # build/dist: the release archive, with its own Java
 scripts/smoke-bundle.sh cli/build/dist/*.tar.gz   # runs that archive with no Java on the PATH
 scripts/privacy-check.sh                          # what CI's privacy job checks (also --commits A..B)
-./gradlew :gradle-plugin:publishToMavenLocal      # lets a created project find the Gradle plugin
 ```
 
 The build runs on Java 21 or later; a missing Java 21 toolchain is downloaded (foojay). detekt is strict in every module: fix a finding, do not
@@ -50,8 +53,16 @@ logic in `buildSrc/`.
     when they start, `PluginStart` whether the
     server has to start twice for them, and `Layering` whether it can do without them at first.
     `SnapshotTuning` is what the recipe leaves open.
-  - `gradle/`: `GradleBridge` runs the user's build through the Gradle Tooling API and reads
-    `build/propel/metadata.json`. Its `siblings` are the other projects of the build whose tasks ran,
+  - `gradle/`: `GradleBridge` runs the user's build through the Gradle Tooling API, with
+    `propel-dev.init.gradle` as an init script. That one adds the tasks `propelMetadata` and
+    `propelMetadataFast` to the project, which write `build/propel/metadata.json`: where the build puts
+    what, which libraries go with it, also those that only Shadow bundles, and which version of the
+    server's API it compiles against, and nothing that a file says by itself. `ProjectMetadata` knows what the plugin's descriptor has
+    to say, and adds the name for Propel's other tools, which read that file: **its place, `jarPath`,
+    `pluginName` and `version` are in Propel's module contract.** The script is Groovy, takes Gradle 7.3 and
+    the configuration cache, and is code that no compiler checks: `InitScriptTest` runs it in real builds.
+    `BuildErrors` makes the lines for the terminal of what Gradle says, all of which is in
+    `.propel/build.log`. `GradleBridge`'s `siblings` are the other projects of the build whose tasks ran,
     from Gradle's progress events and one look at the build's settings per connection, and for their
     scripts alone those above them. After a build that got to no task, they are all projects, as the
     script to put right may be any of theirs. `BuildJdk`
@@ -72,7 +83,8 @@ logic in `buildSrc/`.
     out the mode and the server a build needs, `ServerHost` is Propel's side (one server at a time,
     by a name that only this project uses), `StateKeeper` fetches the state from the old server and
     makes it ready for the next, `Deployer` brings state and plugin into that one. `PluginNotices`
-    says once per session whose data is lost, and who cannot run.
+    says once per session whose data is lost, and who cannot run. `BuildNotices` says what a build that
+    worked still leaves open: a guessed Paper version, a library that Gradle did not find.
     `ServerPorts` is where the server is on this machine: Propel picks the numbers that it forwards to,
     so `--port` and each of the recipe's `network.ports` have a `PortRelay` that outlives the servers.
     `SessionRecord` (`.propel/session.json`) tells `propel dev exec`, another process, which server
@@ -100,8 +112,8 @@ logic in `buildSrc/`.
     with `new`, `init`, `clean`, `exec` and `warm` below it. `ExecCommand` **mirrors `propel box
     exec`**: its JSON and exit codes are the same, but for `--allow-old`. `failureOf` is how an error of
     Propel's reaches the user, by its class and error code alone, never its words.
-- **`gradle-plugin`** — `id("dev.propelmc")` in a user's build. The `propel { }` block generates
-  `plugin.yml`; `propelMetadata` and `propelMetadataFast` write `metadata.json`.
+- **`gradle-plugin`** — `id("dev.propelmc")`, which generates `plugin.yml` from a `propel { }` block. Nothing
+  here needs it, and no new project has it.
 - **`companion-plugin`** — the Bukkit plugin in the base snapshot. Loads the developer's plugin once
   per server, between the plugins it builds on and those that build on it (`Dependencies`), patches
   method bodies, reloads the dev world, shows the build's state in the game. `PluginInstaller` takes

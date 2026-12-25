@@ -1,6 +1,7 @@
 package dev.propelmc.cli.commands
 
 import dev.propelmc.cli.config.PropelToml
+import dev.propelmc.cli.config.ServerSource
 import java.io.File
 
 /** What `propel dev new` was told about the new project. */
@@ -12,7 +13,7 @@ internal data class ProjectSpec(
     val className: String,
     val packageName: String,
     val author: String,
-    val paperVersion: String,
+    val paper: ServerSource.Managed,
     val kotlin: Boolean,
     val eula: Boolean,
 )
@@ -53,9 +54,10 @@ internal class ProjectScaffolder(
     return buildMap {
       put("build.gradle.kts", ProjectTemplates.buildGradle(spec))
       put("settings.gradle.kts", ProjectTemplates.settingsGradle(spec.name))
-      put(PropelToml.FILE_NAME, StarterRecipe.text(spec.paperVersion, spec.eula))
+      put(PropelToml.FILE_NAME, StarterRecipe.text(spec.paper, spec.eula))
       put(".gitignore", ProjectTemplates.GITIGNORE)
       put("README.md", ProjectTemplates.readme(spec.displayName))
+      put("src/main/resources/plugin.yml", ProjectTemplates.pluginYml(spec))
       put("src/main/resources/config.yml", "# ${spec.displayName} configuration\n")
       put(
           "src/main/$language/$packagePath/${spec.className}.$extension",

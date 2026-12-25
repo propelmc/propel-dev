@@ -7,6 +7,7 @@ import dev.propelmc.cli.config.ProjectJars
 import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.PropelTomlException
 import dev.propelmc.cli.config.PropelTomlReader
+import dev.propelmc.cli.config.ServerSource
 import dev.propelmc.cli.config.isOwnPlugin
 import dev.propelmc.cli.gradle.ProjectMetadata
 import dev.propelmc.cli.propel.Blob
@@ -212,7 +213,14 @@ internal class ProjectRecipe(
   fun effective(metadata: ProjectMetadata): PropelToml =
       declared
           ?: StarterRecipe.recipe(
-              StarterRecipe.versionOf(projectDir, metadata) ?: Versions.PAPER_DEFAULT,
+              ServerSource.Managed(paperOf(metadata) ?: Versions.PAPER_DEFAULT),
               eula = true,
           )
+
+  /** Whether nothing says for which Paper the plugin is, so that [effective] has the default. */
+  fun isGuess(metadata: ProjectMetadata) = declared == null && paperOf(metadata) == null
+
+  /** What the build has found, as it knows better than its files do. */
+  private fun paperOf(metadata: ProjectMetadata) =
+      metadata.paperVersion.ifEmpty { StarterRecipe.versionOf(projectDir, metadata) }
 }

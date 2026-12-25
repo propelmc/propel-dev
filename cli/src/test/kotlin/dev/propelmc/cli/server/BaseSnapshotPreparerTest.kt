@@ -65,10 +65,9 @@ class BaseSnapshotPreparerTest {
   private var metadata =
       ProjectMetadata(
           jarPath = "build/libs/shop-1.0.0.jar",
-          paperApiVersion = "26.3",
+          paperVersion = "26.3",
           mainClass = "com.acme.shop.Shop",
           pluginName = "Shop",
-          projectDir = "/p",
           version = "1.0.0",
           depend = listOf("Vault"),
           softdepend = listOf("LuckPerms", "Vault"),
@@ -246,7 +245,7 @@ class BaseSnapshotPreparerTest {
 
   @Test
   fun `where the jars do not tell who waits, the companion gets to know the project's plugin`() {
-    metadata = metadata.copy(provides = listOf("Market"), loadbefore = listOf("Signs Plus"))
+    metadata = metadata.copy(provides = listOf("Market"), loadbefore = listOf("Signs_Plus"))
 
     prepare(recipe.copy(snapshot = SnapshotSpec(bake = true)))
 

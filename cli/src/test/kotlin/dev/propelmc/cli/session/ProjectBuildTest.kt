@@ -75,7 +75,6 @@ class ProjectBuildTest {
     val files =
         BuildFiles(
             shopMetadata(
-                project,
                 listOf("classes/java", "classes/kotlin").map(::file),
                 file("resources"),
                 listOf("a/lib.jar", "b/lib.jar", "missing.jar", "c/classes").map(::file),
@@ -108,7 +107,7 @@ class ProjectBuildTest {
   @Test
   fun `a project without resources or libraries sends its classes alone`() {
     write("classes/Shop.class")
-    val metadata = shopMetadata(project, listOf(file("classes")))
+    val metadata = shopMetadata(listOf(file("classes")))
     assertEquals(setOf("classes/0/Shop.class"), BuildFiles(metadata).files().keys)
   }
 

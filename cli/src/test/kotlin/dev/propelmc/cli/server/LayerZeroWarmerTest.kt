@@ -5,6 +5,7 @@ import dev.propelmc.cli.config.ModeSelection
 import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.PropelTomlReader
 import dev.propelmc.cli.config.ReloadMode
+import dev.propelmc.cli.config.ServerSource
 import dev.propelmc.cli.config.SnapshotTuning
 import dev.propelmc.cli.propel.PropelApiException
 import dev.propelmc.cli.testing.FakePropelHost
@@ -153,10 +154,13 @@ class LayerZeroWarmerTest {
 
   @Test
   fun `the starter recipe is the same one before and after it has been written`() {
-    val before = StarterRecipe.recipe("26.3", eula = true)
-    val after = recipe(StarterRecipe.text("26.3", eula = true))
+    val before = StarterRecipe.recipe(ServerSource.Managed("26.3"), eula = true)
+    val after = recipe(StarterRecipe.text(ServerSource.Managed("26.3"), eula = true))
     assertEquals(digest(before), digest(after))
-    assertNotEquals(digest(before), digest(StarterRecipe.recipe("1.21.11", eula = true)))
+    assertNotEquals(
+        digest(before),
+        digest(StarterRecipe.recipe(ServerSource.Managed("1.21.11"), eula = true)),
+    )
   }
 
   private fun digest(recipe: PropelToml) = warmer().order(recipe, lock = null).digest

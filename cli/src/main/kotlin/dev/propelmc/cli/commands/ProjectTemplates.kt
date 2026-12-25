@@ -1,36 +1,8 @@
 package dev.propelmc.cli.commands
 
 import dev.propelmc.cli.Versions
-import java.io.File
 
 internal object ProjectTemplates {
-
-  /**
-   * Lets a project resolve the `dev.propelmc` Gradle plugin from `~/.m2`. Shared between new
-   * projects and [InitCommand].
-   */
-  val PLUGIN_MANAGEMENT_BLOCK =
-      """
-      |pluginManagement {
-      |    repositories {
-      |        mavenLocal()
-      |        gradlePluginPortal()
-      |    }
-      |}
-      |
-      |"""
-          .trimMargin()
-
-  /**
-   * Whether this version's Gradle plugin was published to the local Maven repository, as a
-   * development checkout does. A released one is on the Gradle Plugin Portal.
-   */
-  fun gradlePluginInMavenLocal(): Boolean =
-      File(
-              System.getProperty("user.home"),
-              ".m2/repository/dev/propelmc/dev.propelmc.gradle.plugin/${Versions.propelDev()}",
-          )
-          .isDirectory
 
   fun buildGradle(spec: ProjectSpec): String {
     val plugins =
@@ -41,8 +13,8 @@ internal object ProjectTemplates {
                 "id(\"com.gradleup.shadow\") version \"${Versions.SHADOW}\"",
             )
         else listOf("java")
-    val paperApi = "io.papermc.paper:paper-api:${Versions.paperApi(spec.paperVersion)}"
-    val mockbukkit = Versions.mockbukkit(spec.paperVersion)
+    val paperApi = "io.papermc.paper:paper-api:${Versions.paperApi(spec.paper.version)}"
+    val mockbukkit = Versions.mockbukkit(spec.paper.version)
     val testDependencies =
         listOfNotNull(
             "testImplementation(\"$paperApi\")".takeIf { mockbukkit != null },
@@ -50,13 +22,13 @@ internal object ProjectTemplates {
             "testImplementation(\"org.junit.jupiter:junit-jupiter:${Versions.JUNIT}\")",
             "testRuntimeOnly(\"org.junit.platform:junit-platform-launcher\")",
         )
-    val java = Versions.java(spec.paperVersion)
+    val java = Versions.java(spec.paper.version)
     val toolchain =
         if (spec.kotlin) "kotlin { jvmToolchain($java) }"
         else "java { toolchain { languageVersion = JavaLanguageVersion.of($java) } }"
     return """
       |plugins {
-      |${indent(plugins + "id(\"dev.propelmc\") version \"${Versions.propelDev()}\"")}
+      |${indent(plugins)}
       |}
       |
       |group = "${spec.packageName}"
@@ -75,11 +47,14 @@ internal object ProjectTemplates {
       |${indent(testDependencies)}
       |}
       |
-      |propel {
-      |    mainClass = "${spec.packageName}.${spec.className}"
-      |    pluginName = "${spec.className}"
-      |    authors = listOf(${literal(spec.author)})
+      |tasks.processResources {
+      |    val version = project.version
+      |    inputs.property("version", version)
+      |    filesMatching("plugin.yml") { expand("version" to version) }
       |}
+      |
+      |// The classes use Mojang's names for Minecraft's own, so Paper has nothing to translate.
+      |tasks.jar { manifest { attributes("paperweight-mappings-namespace" to "mojang") } }
       |
       |tasks.test { useJUnitPlatform() }
       |"""
@@ -87,16 +62,26 @@ internal object ProjectTemplates {
   }
 
   fun settingsGradle(projectName: String): String =
-      (if (gradlePluginInMavenLocal()) PLUGIN_MANAGEMENT_BLOCK else "") +
-          """
-          |plugins {
-          |    // Downloads the JDK the build asks for when this machine does not have it.
-          |    id("org.gradle.toolchains.foojay-resolver-convention") version "${Versions.FOOJAY}"
-          |}
-          |
-          |rootProject.name = "$projectName"
-          |"""
-              .trimMargin()
+      """
+      |plugins {
+      |    // Downloads the JDK the build asks for when this machine does not have it.
+      |    id("org.gradle.toolchains.foojay-resolver-convention") version "${Versions.FOOJAY}"
+      |}
+      |
+      |rootProject.name = "$projectName"
+      |"""
+          .trimMargin()
+
+  /** Gradle puts the build's version in, and so reads the rest as a template, too. */
+  fun pluginYml(spec: ProjectSpec): String =
+      """
+      |name: ${spec.className}
+      |version: '${'$'}{version}'
+      |main: ${spec.packageName}.${spec.className}
+      |api-version: '${MINOR_VERSION.find(spec.paper.version)?.value}'
+      |authors: [${yamlInTemplate(spec.author)}]
+      |"""
+          .trimMargin()
 
   fun mainClass(spec: ProjectSpec): String {
     val enabled = literal("${spec.displayName} enabled!")
@@ -145,7 +130,7 @@ internal object ProjectTemplates {
   /** Null when there is no MockBukkit for the Paper version, and so no server to test against. */
   fun testClass(spec: ProjectSpec): String? =
       when {
-        Versions.mockbukkit(spec.paperVersion) == null -> null
+        Versions.mockbukkit(spec.paper.version) == null -> null
         spec.kotlin -> kotlinTest(spec)
         else -> javaTest(spec)
       }
@@ -247,7 +232,7 @@ internal object ProjectTemplates {
       |propel dev
       |```
       |
-      |`propel.toml` describes the server it runs on. Commit it together with `propel.lock`.
+      |`propel.toml` describes the server it runs on. Commit it, and everybody gets the same one.
       |
       |## Test and build
       |
@@ -258,6 +243,23 @@ internal object ProjectTemplates {
       |The plugin's jar is in `build/libs/`.
       |"""
           .trimMargin()
+
+  /** `1.21` for `1.21.11`: the plugin then loads on all of these. */
+  private val MINOR_VERSION = Regex("""^\d+\.\d+""")
+
+  /** Text in quotes for YAML, in a file that Gradle expands. */
+  private fun yamlInTemplate(text: String): String =
+      text
+          .map { char ->
+            when {
+              char == '"' || char == '\\' -> "\\$char"
+              char < ' ' -> "\\u%04x".format(char.code)
+              else -> "$char"
+            }
+          }
+          .joinToString("", "\"", "\"")
+          .replace("\\", "\\\\")
+          .replace("$", "\\$")
 
   private fun indent(lines: List<String>): String = lines.joinToString("\n") { "    $it" }
 

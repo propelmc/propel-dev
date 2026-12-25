@@ -50,10 +50,9 @@ internal class LiveLayersTest : SessionTestBase() {
   private val metadata by lazy {
     ProjectMetadata(
         jarPath = "build/libs/live.jar",
-        paperApiVersion = "1.21",
+        paperVersion = "1.21",
         mainClass = LivePlugin.mainClassOf(LivePlugin.NAME),
         pluginName = LivePlugin.NAME,
-        projectDir = project.path,
         version = "1.0",
         depend = listOf(LivePlugin.LIBRARY),
         classesDirs = listOf(classes.toString()),

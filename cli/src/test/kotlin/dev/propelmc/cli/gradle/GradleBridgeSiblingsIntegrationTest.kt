@@ -166,21 +166,11 @@ class GradleBridgeSiblingsIntegrationTest {
     }
   }
 
-  /** Writes the script of one that says that a build uses these [jars]. */
+  /** Writes a plugin's project that is built with these [jars]. */
   private fun writeWithJars(vararg jars: String) {
-    val paths = jars.joinToString { "\"\\\"\" + file(\"$it\").path + \"\\\"\"" }
-    write(
-        "build.gradle.kts",
-        """
-        tasks.register("propelMetadataFast") {
-          doLast {
-            val jars = listOf($paths).joinToString()
-            file("build/propel").mkdirs()
-            file("build/propel/metadata.json").writeText("{ jarPath: 'a.jar', localJars: [${'$'}jars] }")
-          }
-        }
-        """,
-    )
+    val paths = jars.joinToString { "\"$it\"" }
+    write("build.gradle.kts", "plugins { java }\ndependencies { compileOnly(files($paths)) }")
+    write("src/main/resources/plugin.yml", "name: Shop")
   }
 
   @Test
@@ -208,7 +198,7 @@ class GradleBridgeSiblingsIntegrationTest {
   @Test
   fun `a build of one project has none`() {
     write("settings.gradle.kts", "rootProject.name = \"one\"")
-    write("build.gradle.kts", """tasks.register("propelMetadataFast")""")
+    write("build.gradle.kts", "plugins { java }")
     bridge(root).use { bridge ->
       bridge.metadataFast()
       assertEquals(emptyList<File>(), bridge.dirs())
@@ -224,7 +214,7 @@ class GradleBridgeSiblingsIntegrationTest {
           from(project(":boats").tasks.named("jar"))
           into(layout.buildDirectory.dir("plugins"))
         }
-        tasks.register("propelMetadataFast") { dependsOn("classes", copyBoats) }
+        tasks.matching { it.name == "propelMetadataFast" }.configureEach { dependsOn(copyBoats) }
         """
   }
 }

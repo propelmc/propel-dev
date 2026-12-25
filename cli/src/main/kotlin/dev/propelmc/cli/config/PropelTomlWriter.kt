@@ -5,6 +5,29 @@ package dev.propelmc.cli.config
  * order of Propel's documentation, with the shorthand forms. Reading it back gives an equal recipe.
  */
 object PropelTomlWriter {
+  /** A key called `type` with its value, whether in a table of its own or not. */
+  private val TYPE = Regex("""\btype"?\s*=\s*("[^"\n]*"|'[^'\n]*')""")
+
+  /**
+   * The `propel.toml` [text] with [build] as the one that its server is to have, and else as it is.
+   * Null when it does not name the server in a way that this knows how to change.
+   */
+  fun withBuild(text: String, build: Long): String? {
+    val recipe = PropelTomlReader.read(text)
+    val managed = recipe.server.source as? ServerSource.Managed ?: return null
+    val wanted = recipe.copy(server = recipe.server.copy(source = managed.copy(build = build)))
+    return TYPE.findAll(text)
+        .map { text.replaceRange(checkNotNull(it.groups[1]).range, "\"${wanted.server.type}\"") }
+        // The others are in a comment, or the type of something else.
+        .firstOrNull { reads(it, wanted) }
+  }
+
+  private fun reads(text: String, recipe: PropelToml): Boolean =
+      try {
+        PropelTomlReader.read(text) == recipe
+      } catch (_: PropelTomlException) {
+        false
+      }
 
   /** [header] becomes a comment at the top, a `#` per line. */
   fun write(recipe: PropelToml, header: String? = null): String =
