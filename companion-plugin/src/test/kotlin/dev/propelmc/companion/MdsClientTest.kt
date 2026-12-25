@@ -70,11 +70,11 @@ class MdsClientTest {
 
   @Test
   fun `keeps what it knows when the service does not answer`() {
-    val client = client(timeoutMs = 100)
+    val client = client(timeoutMs = 1_000)
     service.publish(version = 1)
     client.refresh()
 
-    service.delayMs = 400
+    service.delayMs = 1_500
     assertEquals("secret", client.refresh().devToken)
     service.delayMs = 0
     service.status = 503
