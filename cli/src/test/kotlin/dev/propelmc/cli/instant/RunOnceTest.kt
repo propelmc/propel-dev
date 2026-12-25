@@ -1,126 +1,12 @@
 package dev.propelmc.cli.instant
 
-import java.io.File
-import java.net.URI
-import java.util.concurrent.ScheduledExecutorService
-import java.util.concurrent.TimeUnit
-import javax.tools.JavaFileObject
-import javax.tools.SimpleJavaFileObject
-import javax.tools.ToolProvider
+import dev.propelmc.cli.testing.RunOnceTestBase
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.io.TempDir
 
-/**
- * Which changed methods are patched, and which need a fresh server as nothing there would run them
- * again. The plugins are compiled by javac, so that calls and lambdas are as they are in real ones.
- */
-internal class RunOnceTest {
-
-  @TempDir lateinit var output: File
-
-  /** As much of Bukkit as these plugins need. The plugins' own classes are in `shop`. */
-  private val bukkit =
-      mapOf(
-          "org.bukkit.plugin.java.JavaPlugin" to
-              """
-              public class JavaPlugin {
-                public void onLoad() {}
-                public void onEnable() {}
-                public void onDisable() {}
-                public org.bukkit.scheduler.BukkitScheduler scheduler() { return null; }
-                public void setExecutor(org.bukkit.command.CommandExecutor executor) {}
-              }
-              """,
-          "org.bukkit.command.CommandExecutor" to
-              "public interface CommandExecutor { boolean onCommand(String[] args); }",
-          "org.bukkit.event.Listener" to "public interface Listener {}",
-          "org.bukkit.event.EventHandler" to "public @interface EventHandler {}",
-          "org.bukkit.scheduler.BukkitScheduler" to
-              """
-              public interface BukkitScheduler {
-                void runTask(Object plugin, Runnable task);
-                void runTaskTimer(Object plugin, Runnable task, long delay, long period);
-              }
-              """,
-          "org.bukkit.scheduler.BukkitRunnable" to
-              """
-              public abstract class BukkitRunnable implements Runnable {
-                public void runTaskLater(Object plugin, long delay) {}
-                public void runTaskTimer(Object plugin, long delay, long period) {}
-              }
-              """,
-          "io.papermc.paper.plugin.bootstrap.PluginBootstrap" to
-              "public interface PluginBootstrap { void bootstrap(Object context); }",
-          "io.papermc.paper.plugin.lifecycle.event.LifecycleEventManager" to
-              """
-              public interface LifecycleEventManager {
-                interface Handler { void run(Object event); }
-                void registerEventHandler(Object type, Handler handler);
-              }
-              """,
-          "kotlin.coroutines.Continuation" to
-              "public interface Continuation { void resumeWith(Object result); }",
-          "lib.SuspendingPlugin" to
-              """
-              public class SuspendingPlugin extends org.bukkit.plugin.java.JavaPlugin {
-                public Object onEnableAsync(kotlin.coroutines.Continuation next) { return null; }
-              }
-              """,
-          "lib.EasyPlugin" to
-              """
-              public abstract class EasyPlugin extends org.bukkit.plugin.java.JavaPlugin {
-                public final void onEnable() { start(); }
-                protected abstract void start();
-              }
-              """,
-      )
-
-  private class Source(fqcn: String, private val text: String) :
-      SimpleJavaFileObject(
-          URI.create("string:///${fqcn.replace('.', '/')}.java"),
-          JavaFileObject.Kind.SOURCE,
-      ) {
-    override fun getCharContent(ignoreEncodingErrors: Boolean) = text
-  }
-
-  private fun compile(name: String, classes: List<String>): BuildCandidate {
-    val shop = classes.associateBy { code ->
-      val type = checkNotNull(Regex("""(?:class|interface|enum|record) (\w+)""").find(code))
-      "shop.${type.groupValues[1]}"
-    }
-    val sources =
-        (bukkit + shop).map { (fqcn, code) ->
-          Source(fqcn, "package ${fqcn.substringBeforeLast('.')};\n$IMPORTS\n${code.trimIndent()}")
-        }
-    val directory = File(output, name)
-    directory.deleteRecursively()
-    directory.mkdirs()
-    val options = listOf("-d", directory.path, "-proc:none", "--release", "17", "-Xlint:none")
-    val javac = ToolProvider.getSystemJavaCompiler()
-    assertTrue(javac.getTask(null, null, null, options, null, sources).call(), "it compiles")
-    directory.listFiles { it.name != "shop" }.orEmpty().forEach { it.deleteRecursively() }
-    return BuildCandidate.capture(listOf(directory), null)
-  }
-
-  /**
-   * Why a plugin of these [classes] takes a fresh server when `BEFORE` in it becomes `AFTER`, or
-   * null if it is patched. The first class is the main one.
-   */
-  private fun reasonFor(vararg classes: String): String? {
-    val old = compile("old", classes.toList())
-    val new = compile("new", classes.map { it.replace("BEFORE", "AFTER") })
-    val result =
-        ChangeClassifier()
-            .classify(BuildCandidate(old.classes, emptyMap()), sameTree(new), "shop.Shop")
-    if (result.requirement == RedefineRequirement.BODY_ONLY) return null
-    assertEquals(EscalationKind.LIFECYCLE_BODY, result.escalations.first().kind, "$result")
-    return result.escalations.first().description
-  }
-
-  private fun sameTree(build: BuildCandidate) = BuildCandidate(build.classes, emptyMap())
+/** What only runs as the plugin starts, so that a patch of it changes nothing. */
+internal class RunOnceTest : RunOnceTestBase() {
 
   // ── onEnable and onLoad ─────────────────────────────────────────────
 
@@ -153,7 +39,9 @@ internal class RunOnceTest {
         )
     val before = """f("BEFORE");"""
     assertEquals("start changed on Middle — it already ran and won't rerun", reason("", before))
-    assertNull(reason("public void onDisable() { $before }"))
+    for (end in listOf("onDisable", "onPluginStop", "beforeShutdown", "unload", "onReload")) {
+      assertNull(reason("public void $end() { $before }"), end)
+    }
     assertNull(reason("@EventHandler void onJoin(Object e) { load(); } void load() { $before }"))
   }
 
@@ -179,17 +67,23 @@ internal class RunOnceTest {
 
   @Test
   fun `what Paper runs before the server is there`() {
-    val reason =
+    fun reason(type: String, method: String) =
         reasonFor(
             "class Shop extends JavaPlugin {}",
             """
-            class Boot implements PluginBootstrap {
-              public void bootstrap(Object context) { f("BEFORE"); }
+            class Boot implements $type {
+              public void $method(Object context) { f("BEFORE"); }
               $F
             }
             """,
         )
-    assertEquals("bootstrap changed on Boot — it already ran and won't rerun", reason)
+    for ((type, method) in
+        listOf("PluginBootstrap" to "bootstrap", "PluginLoader" to "classloader")) {
+      assertEquals(
+          "$method changed on Boot — it already ran and won't rerun",
+          reason(type, method),
+      )
+    }
   }
 
   // ── What only they call ─────────────────────────────────────────────
@@ -226,7 +120,8 @@ internal class RunOnceTest {
             "class Harbour extends Shops { void open() { $open } }",
         )
     assertEquals(
-        "the constructor changed on Shops — it only runs from onLoad, which won't rerun",
+        "the constructor or a field's first value changed on Shops — it only runs from onLoad, " +
+            "which won't rerun",
         reason(shops = """f("BEFORE");"""),
     )
     assertEquals(
@@ -245,7 +140,8 @@ internal class RunOnceTest {
             """class Harbour extends Quay { Harbour() { Base.f("BEFORE"); } }""",
         )
     val harbour =
-        "the constructor changed on Harbour — it only runs from onEnable, which won't rerun"
+        "the constructor or a field's first value changed on Harbour — it only runs from onEnable, " +
+            "which won't rerun"
     assertEquals(harbour, reason("@EventHandler void onJoin(Object event) { new Quay(); }"))
     val before = """f("BEFORE");"""
     assertEquals(
@@ -278,8 +174,8 @@ internal class RunOnceTest {
         ),
     )
     assertEquals(
-        "the constructor changed on Prices — it only runs from a static initializer, which " +
-            "won't rerun",
+        "the constructor or a field's first value changed on Prices — it only runs from a static " +
+            "initializer, which won't rerun",
         reasonFor(
             "class Shop extends JavaPlugin {}",
             """class Prices { static final Prices ALL = new Prices(); Prices() { f("BEFORE"); } $F }""",
@@ -324,6 +220,105 @@ internal class RunOnceTest {
   }
 
   @Test
+  fun `a class of its own that somebody runs once`() {
+    fun reason(start: String) =
+        reasonFor(
+            "class Shop extends JavaPlugin { public void onEnable() { $start } }",
+            """class Import extends BukkitRunnable { public void run() { f("BEFORE"); } $F }""",
+        )
+    val run = "run changed on Import — it only runs from onEnable, which won't rerun"
+    assertEquals(run, reason("scheduler().runTask(this, new Import());"))
+    assertEquals(run, reason("new Thread(new Import()).start();"))
+    assertEquals(
+        run,
+        reason("Runnable task = new Import(); Executors.newCachedThreadPool().submit(task);"),
+    )
+    assertEquals(run, reason("BukkitRunnable task = new Import(); task.runTaskLater(this, 20);"))
+    assertNull(reason("BukkitRunnable task = new Import(); task.runTaskTimer(this, 0, 20);"))
+    assertNull(reason("scheduler().runTaskTimer(this, new Import(), 0, 20);"))
+    // Somebody else's timer has nothing to do with it, not even after a cast.
+    val timer = "Runnable other = null; scheduler().runTaskTimer(this, other, 0, 20);"
+    assertEquals(run, reason("scheduler().runTask(this, (Runnable) (Object) new Import()); $timer"))
+  }
+
+  @Test
+  fun `everything that is known to run a lambda once`() {
+    val calls =
+        listOf(
+            "List.of(1).stream().forEach(one -> f(null));",
+            "Optional.of(1).ifPresent(one -> f(null));",
+            "list.forEach(one -> f(null));",
+            "list.removeIf(one -> f(null) > 0);",
+            "list.replaceAll(one -> f(null));",
+            "list.sort((one, other) -> f(null));",
+            "map.compute(1, (key, old) -> f(null));",
+            "map.computeIfAbsent(1, key -> f(null));",
+            "map.computeIfPresent(1, (key, old) -> f(null));",
+            "map.merge(1, 2, (old, more) -> f(null));",
+            "events.registerEventHandler(null, event -> f(null));",
+            "events.registerEventHandler(null, type.newHandler(event -> f(null)));",
+            "scheduler().runTask(this, () -> f(null));",
+            "scheduler().runTaskLater(this, () -> f(null), 20);",
+            "scheduler().scheduleSyncDelayedTask(this, () -> f(null));",
+            "scheduler().runTaskAsynchronously(this, () -> f(null));",
+            "scheduler().runTaskLaterAsynchronously(this, () -> f(null), 20);",
+            "scheduler().scheduleAsyncDelayedTask(this, () -> f(null));",
+            "new Thread(() -> f(null)).start();",
+            "Thread.startVirtualThread(() -> f(null));",
+            "Thread.ofVirtual().start(() -> f(null));",
+            "Thread.ofPlatform().unstarted(() -> f(null)).start();",
+            "CompletableFuture.runAsync(() -> f(null));",
+            "threads.execute(() -> f(null));",
+            "threads.submit(() -> f(null));",
+            "threads.schedule(() -> f(null), 1, TimeUnit.SECONDS);",
+            "region.execute(this, () -> f(null));",
+            "region.run(this, task -> f(null));",
+            "region.runNow(this, task -> f(null));",
+            "region.runDelayed(this, task -> f(null), 20);",
+        )
+    val later =
+        listOf(
+            "scheduler().runTaskTimer(this, () -> f(null), 0, 20);",
+            "threads.scheduleAtFixedRate(() -> f(null), 1, 1, TimeUnit.SECONDS);",
+        )
+    val fields =
+        "List<Integer> list; Map<Integer, Integer> map; ScheduledExecutorService threads; " +
+            "RegionScheduler region; LifecycleEventManager events; LifecycleEventManager.Type type;"
+    val methods = (calls + later).mapIndexed { at, call -> "void m$at() { $call }" }
+    val all = methods.indices.joinToString(" ") { "m$it();" }
+    val shop =
+        "class Shop extends JavaPlugin { $fields void onEnable() { $all } ${methods.joinToString(" ")} static int f(String text) { return 1; } }"
+    val classes =
+        compile("all", listOf(shop.replace("void onEnable", "public void onEnable")))
+            .classes
+            .values
+            .map { checkNotNull(Fingerprints.parse(it)) }
+    val graph = CallGraph(classes, "shop/Shop")
+    val lambdas = classes.single().methods.filter { it.name.startsWith("lambda$") }
+    val again =
+        lambdas
+            .filter { graph.onlyFrom("shop/Shop", it) == null }
+            .map { (calls + later)[it.name.split("$")[1].drop(1).toInt()] }
+    assertEquals((calls + later).size, lambdas.size)
+    assertEquals(later.toSet(), again.toSet())
+  }
+
+  @Test
+  fun `what the user calls a lambda that is not in a method`() {
+    val where = "changed on Shop — it only runs from"
+    fun reason(place: String) = reasonFor("class Shop extends JavaPlugin { $place $F }")
+    val call = """List.of(1).forEach(one -> f("BEFORE"));"""
+    assertEquals(
+        "a lambda of the constructor $where the plugin's constructor, which won't rerun",
+        reason("Shop() { $call }"),
+    )
+    assertEquals(
+        "a lambda of a static initializer $where a static initializer, which won't rerun",
+        reason("static { $call }"),
+    )
+  }
+
+  @Test
   fun `what a thread calls in a loop goes on being called`() {
     fun reason(fetch: String, run: String, start: String = "new Thread(this::run).start();") =
         reasonFor(
@@ -348,6 +343,10 @@ internal class RunOnceTest {
     val fetch = "fetch changed on Shop — it only runs from onEnable, which won't rerun"
     assertEquals(fetch, reason(before, "fetch(); while (isOpen) { } "))
     assertEquals(fetch, reason(before, "while (isOpen) { fetch(); }", "run();"))
+    // Such loops end by themselves, so a thread that began at the start is through with them.
+    assertEquals(fetch, reason(before, "for (int i = 0; i < 9; i++) fetch();"))
+    assertEquals(fetch, reason(before, "for (int one : List.of(1)) fetch();"))
+    assertEquals(fetch, reason(before, "for (int one : new int[9]) fetch();"))
     val task = "scheduler().runTask(this, this::run);"
     assertEquals(fetch, reason(before, "while (isOpen) { fetch(); }", task))
     assertNull(
@@ -405,226 +404,35 @@ internal class RunOnceTest {
     assertEquals(lambda, reason())
     assertEquals(lambda, reason("scheduler().runTaskTimer(this, () -> { }, 0, 20);"))
     // Nobody can tell which lambdas come to it.
-    for (every in listOf("task", "() -> task.run()")) {
+    for (every in listOf("task", "() -> task.run()", "task::run")) {
       val body = "shop.scheduler().runTaskTimer(shop, $every, 0, 20);"
       assertNull(reason(tasks = "static void every(Shop shop, Runnable task) { $body }"), every)
     }
   }
 
   @Test
-  fun `a lambda is called so in Kotlin, too`() {
-    val lambda = "onEnable\$lambda\$0"
-    val reason =
+  fun `what the user calls what kotlinc has names of its own for`() {
+    fun reason(name: String) =
         reasonFor(
             """
             class Shop extends JavaPlugin {
-              public void onEnable() { $lambda(); }
-              static void $lambda() { f("BEFORE"); }
+              public void onEnable() { $name(); }
+              static void $name() { f("BEFORE"); }
               $F
             }
             """
         )
-    assertEquals(
-        "a lambda of onEnable changed on Shop — it only runs from onEnable, which won't rerun",
-        reason,
-    )
-  }
-
-  // ── What something else can call ────────────────────────────────────
-
-  @Test
-  fun `an event, a command and the end of the plugin run it again`() {
-    fun reason(caller: String) =
-        reasonFor(
-            """
-            class Shop extends JavaPlugin implements Listener, CommandExecutor {
-              public void onEnable() { load(); }
-              void load() { f("BEFORE"); }
-              public boolean onCommand(String[] args) { return true; }
-              $caller
-              $F
-            }
-            """
-        )
-    assertEquals("load changed on Shop — it only runs from onEnable, which won't rerun", reason(""))
-    assertNull(reason("@EventHandler void onJoin(Object event) { load(); }"))
-    assertNull(reason("public void onDisable() { load(); }"))
-    assertNull(reason("public boolean onCommand(String args) { load(); return true; }"))
-    val again = "load(); if (more) onCommand(args, false); return true;"
-    assertNull(reason("public boolean onCommand(String[] args, boolean more) { $again }"))
-  }
-
-  @Test
-  fun `a class that has nothing of the server's`() {
-    fun reason(caller: String) =
-        reasonFor(
-            """
-            class Shop extends JavaPlugin {
-              public void onEnable() { load(); }
-              static void load() { f("BEFORE"); }
-              $F
-            }
-            """,
-            "class Commands { $caller }",
-        )
-    val load = "load changed on Shop — it only runs from onEnable, which won't rerun"
-    assertEquals(load, reason("void sell() { Shop.load(); }"))
-    assertNull(reason("@EventHandler void sell() { Shop.load(); }"))
-    assertNull(reason("public String toString() { Shop.load(); return null; }"))
-  }
-
-  @Test
-  fun `the code that counts is the new one`() {
-    // To javac, the condition is a constant: only the new code has the call.
-    val handler = """@EventHandler void onJoin(Object e) { if ("BEFORE" == "AFTER") load(); }"""
-    assertNull(
-        reasonFor(
-            """
-            class Shop extends JavaPlugin {
-              public void onEnable() { load(); }
-              void load() { f("BEFORE"); }
-              $handler
-              $F
-            }
-            """
-        )
-    )
-  }
-
-  @Test
-  fun `a lambda that is kept for later`() {
-    fun reason(call: String, more: String = "") =
-        reasonFor(
-            """
-            class Shop extends JavaPlugin implements Listener {
-              Map<String, Runnable> commands;
-              public void onEnable() { $call }
-              void load() { f("BEFORE"); }
-              $more
-              $F
-            }
-            """
-        )
-    assertNull(reason("setExecutor(args -> { load(); return true; });"))
-    assertNull(reason("scheduler().runTaskTimer(this, this::load, 0, 20);"))
-    assertNull(reason("Runnable task = () -> load(); scheduler().runTaskTimer(this, task, 0, 20);"))
-    val run = "@EventHandler void on(Object event) { commands.get(event).run(); }"
-    assertNull(reason("""commands.put("load", this::load);""", run))
-    assertNull(reason("add(this::load);", "void add(Runnable command) {} $run"))
-    val timer = "void every(Runnable task) { scheduler().runTaskTimer(this, task, 0, 20); }"
-    assertNull(reason("every(this::load);", timer))
-    assertNull(reason("load(); every(this::load);", timer))
-  }
-
-  @Test
-  fun `an interface of the plugin's own counts for its lambdas as for its classes`() {
-    fun reason(caller: String) =
-        reasonFor(
-            """
-            class Shop extends JavaPlugin implements Listener {
-              Part[] parts = { new Boats(), () -> load() };
-              void load() { f("BEFORE"); }
-              void startAll() { for (Part part : parts) part.start(); }
-              public void onEnable() { startAll(); }
-              $caller
-              $F
-            }
-            """,
-            "interface Part { void start(); }",
-            """class Boats implements Part { public void start() { } }""",
-        )
-    assertEquals("load changed on Shop — it only runs from onEnable, which won't rerun", reason(""))
-    assertNull(reason("@EventHandler void onJoin(Object event) { startAll(); }"))
-  }
-
-  @Test
-  fun `what nobody is known to call is patched`() {
-    assertNull(reasonFor("""class Shop extends JavaPlugin { void byName() { f("BEFORE"); } $F }"""))
-    assertNull(
-        reasonFor(
-            "class Shop extends JavaPlugin {}",
-            """class Api { public void sell() { f("BEFORE"); } $F }""",
-        )
-    )
-  }
-
-  @Test
-  fun `a reload command that calls onEnable does not make it run again`() {
-    val reason =
-        reasonFor(
-            """
-            class Shop extends JavaPlugin implements CommandExecutor {
-              public void onEnable() { load(); }
-              void load() { f("BEFORE"); }
-              public boolean onCommand(String[] args) { onDisable(); onEnable(); return true; }
-              $F
-            }
-            """
-        )
-    assertEquals("load changed on Shop — it only runs from onEnable, which won't rerun", reason)
-  }
-
-  // ── Kotlin ──────────────────────────────────────────────────────────
-
-  @Test
-  fun `what Kotlin makes of objects, default arguments and lambdas`() {
-    val name = "dev/propelmc/cli/instant/KotlinShop"
-    val classes =
-        listOf(name, "$name\$Prices", "$name\$Companion").map {
-          val bytes = checkNotNull(javaClass.getResourceAsStream("/$it.class")).readBytes()
-          checkNotNull(Fingerprints.parse(bytes))
-        }
-    val graph = CallGraph(classes, name)
-    val onlyFrom =
-        classes
-            .flatMap { type -> type.methods.map { it.name to graph.onlyFrom(type.name, it) } }
-            .toMap()
-    val start = listOf("load", "load\$default", "read", "onEnable\$lambda$0", "register")
-    assertEquals(start.associateWith { "onEnable" }, onlyFrom.filterKeys(start::contains))
-    assertEquals("a static initializer", onlyFrom["first"])
-    val later = listOf("onEnable\$lambda$2", "refresh", "price")
-    assertEquals(later.associateWith { null }, onlyFrom.filterKeys(later::contains))
-  }
-
-  private companion object {
-    const val F = "static int f(String text) { return text.length(); }"
-    const val IMPORTS =
-        "import java.util.*; import java.util.function.*; import org.bukkit.command.*; " +
-            "import org.bukkit.event.*; import org.bukkit.plugin.java.*; " +
-            "import org.bukkit.scheduler.*; import kotlin.coroutines.*; " +
-            "import io.papermc.paper.plugin.lifecycle.event.*; " +
-            "import io.papermc.paper.plugin.bootstrap.*;"
-  }
-}
-
-/**
- * As much of a plugin in Kotlin as [RunOnceTest] needs, where the compiler has shapes of its own.
- */
-@Suppress("unused")
-internal class KotlinShop(private val scheduler: ScheduledExecutorService) {
-  fun onEnable() {
-    load()
-    Prices.read()
-    register(this)
-    listOf(1).stream().map { it + 1 }.toList()
-    scheduler.scheduleAtFixedRate({ refresh() }, 0, 1, TimeUnit.SECONDS)
-  }
-
-  private fun load(name: String = "prices.yml") = name.length
-
-  private fun refresh() = Prices.price()
-
-  object Prices {
-    private val all = first()
-
-    private fun first() = System.nanoTime()
-
-    fun read() = all
-
-    fun price() = all
-  }
-
-  companion object {
-    fun register(shop: KotlinShop) = shop.hashCode()
+    for ((name, words) in
+        listOf(
+            "onEnable\$lambda\$0" to "a lambda of onEnable",
+            "_init_\$lambda\$0" to "a lambda of the constructor",
+            "prices_delegate\$lambda\$0" to "a lambda of prices",
+            "load\$default" to "load",
+        )) {
+      assertEquals(
+          "$words changed on Shop — it only runs from onEnable, which won't rerun",
+          reason(name),
+      )
+    }
   }
 }

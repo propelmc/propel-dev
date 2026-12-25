@@ -417,12 +417,21 @@ internal class ChangeClassifier {
   private fun wordsFor(name: String): String {
     val javac = name.removePrefix("lambda$")
     return when {
-      name == CallGraph.INIT -> "the constructor"
-      javac != name -> "a lambda of ${javac.substringBeforeLast('$')}"
-      KOTLIN_LAMBDA in name -> "a lambda of ${name.substringBefore(KOTLIN_LAMBDA)}"
-      else -> name
+      name == CallGraph.INIT -> "the constructor or a field's first value"
+      javac != name -> "a lambda of ${placeOf(javac.substringBeforeLast('$'))}"
+      KOTLIN_LAMBDA in name -> "a lambda of ${placeOf(name.substringBefore(KOTLIN_LAMBDA))}"
+      else -> name.removeSuffix("\$default") // Kotlin's, for a parameter's default value.
     }
   }
+
+  /** The method that a lambda is in, by what the compiler names the lambda after. */
+  private fun placeOf(name: String): String =
+      when (name) {
+        "new",
+        "_init_" -> "the constructor"
+        "static" -> "a static initializer"
+        else -> name.removeSuffix("_delegate") // Kotlin's, for `by lazy`.
+      }
 
   private fun simple(fqcn: String): String = fqcn.substringAfterLast('.')
 

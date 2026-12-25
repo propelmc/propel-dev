@@ -5,7 +5,6 @@ import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.ClassNode
 import org.objectweb.asm.tree.InvokeDynamicInsnNode
-import org.objectweb.asm.tree.JumpInsnNode
 import org.objectweb.asm.tree.MethodInsnNode
 import org.objectweb.asm.tree.MethodNode
 
@@ -18,11 +17,13 @@ internal data class MethodId(val owner: String, val name: String, val desc: Stri
  *
  * A method runs again if anything leads to it that the server may call at any time ([mayBeCalled]):
  * an event handler, a command, a lambda that somebody keeps. A lambda that goes to a library is
- * taken for kept, unless [AT_ONCE] or [THREADS] knows better. So a method that a library only calls
- * once, as with `by lazy`, is still patched for nothing.
+ * taken for kept, unless [RunsOnce] knows better. So a method that a library only calls once is
+ * still patched for nothing where nobody has said so there.
  */
 internal class CallGraph(classes: Collection<ClassNode>, private val mainClass: String) {
   private val classes = classes.associateBy { it.name }
+  private val declared =
+      this.classes.mapValues { (_, type) -> type.methods.map { it.name + it.desc }.toSet() }
   private val supertypes = this.classes.mapValues { (_, type) -> supertypesOf(type) }
   private val subtypes =
       supertypes
@@ -38,14 +39,18 @@ internal class CallGraph(classes: Collection<ClassNode>, private val mainClass: 
   /** Lambdas that the plugin hands to its own code, or puts somewhere, by what they implement. */
   private val kept = mutableListOf<Pair<MethodId, MethodId>>()
 
-  /** Types of lambdas that a method gives away without having made them. */
-  private val passedOn = mutableSetOf<String>()
-
-  /** The same to somebody who runs them once: who does it, by the lambdas' type. */
-  private val passedToRun = mutableMapOf<String, MutableSet<MethodId>>()
+  /** What a library may call at any time: lambdas, methods of an interface, objects by type. */
   private val givenAway = mutableSetOf<MethodId>()
+  private val givenTypes = mutableSetOf<String>()
 
-  /** What runs a single time, but maybe for as long as the plugin does. */
+  /** Types of what a method hands to somebody who runs it once: who does it, by the type. */
+  private val passedToRun = mutableMapOf<String, MutableSet<MethodId>>()
+  private val passedToThreads = mutableSetOf<String>()
+
+  /** What a method has run later, a single time. */
+  private val later = mutableSetOf<Pair<MethodId, MethodId>>()
+
+  /** The same, but maybe for as long as the plugin runs. */
   private val threads = mutableSetOf<MethodId>()
 
   private val starts: Map<MethodId, String>
@@ -58,18 +63,22 @@ internal class CallGraph(classes: Collection<ClassNode>, private val mainClass: 
 
   init {
     for (type in classes) for (method in type.methods) scan(type, method)
-    givenAway += threads.flatMap(::calledInLoops)
     for ((implemented, lambda) in kept) {
-      if (implemented.owner in passedOn) givenAway += lambda
+      if (implemented.owner in givenTypes || implemented in givenAway) givenAway += lambda
+      if (implemented.owner in passedToThreads) threads += lambda
       val callers = callersOf[implemented].orEmpty() + passedToRun[implemented.owner].orEmpty()
-      callers.forEach { calls.getOrPut(it, ::mutableSetOf) += lambda }
+      callers.forEach { called(it, setOf(lambda)) }
     }
     val called = calls.flatMap { (from, to) -> to - from }.toSet()
     val methods = classes.flatMap { type -> type.methods.map { type to it } }
     starts = methods.mapNotNull { (type, method) -> startOf(type, method, called) }.toMap()
+    givenAway += reach(threads) { it !in starts }.keys.flatMap(::calledInLoops)
     val roots = methods.filter { (type, method) -> mayBeCalled(type, method, called) }
-    again =
-        reach(roots.map { (type, method) -> idOf(type, method) } + givenAway) { it !in starts }.keys
+    val ids = roots.map { (type, method) -> idOf(type, method) }
+    val running = reach(ids + givenAway) { it !in starts }.keys
+    // One that has itself run once more, and again after that.
+    val restarting = later.filter { (from, task) -> from in reach(listOf(task)) { it !in running } }
+    again = running + reach(restarting.map { it.second }) { it !in starts }.keys
     atStart = reach(starts.keys) { true }
   }
 
@@ -96,10 +105,11 @@ internal class CallGraph(classes: Collection<ClassNode>, private val mainClass: 
     val isPlugins = isPlugin(type) && (method.desc == "()V" || method.desc == SUSPENDING)
     // The base class is a library's, with names of its own that nobody here knows.
     val isLibrarys = JAVA_PLUGIN !in outside && type.superName != OBJECT && id !in called
+    val isEnd = NOT_AT_START.any { method.name.contains(it, ignoreCase = true) }
     return when {
       method.name == CLINIT -> id to "a static initializer"
       method.name == INIT && isPlugin(type) -> id to "the plugin's constructor"
-      isPlugins && (method.name in LIFECYCLE || isLibrarys && method.name != ON_DISABLE) ||
+      isPlugins && (method.name in LIFECYCLE || isLibrarys && !isEnd) ||
           outside.any { method.name in BEFORE_THE_SERVER[it].orEmpty() } -> id to method.name
       else -> null
     }
@@ -113,130 +123,174 @@ internal class CallGraph(classes: Collection<ClassNode>, private val mainClass: 
 
   /**
    * Whether the server may call it at any time. By its annotation, or as the type is one of the
-   * server's as well and none of the plugin's own methods has [called] it.
+   * server's as well and none of the plugin's own methods has [called] it. That says nothing about
+   * a command, nor about a task that the server has as well.
    */
   private fun mayBeCalled(type: ClassNode, method: MethodNode, called: Set<MethodId>): Boolean {
     if (Fingerprints.hasDeveloperAnnotations(method)) return true
-    if (idOf(type, method) in called) return false
-    return method.name in OF_OBJECT || supertypes.getValue(type.name).any { it !in classes }
+    // It only has the `suspend fun` go on that made it.
+    if (type.superName == SUSPENDED) return false
+    return when {
+      idOf(type, method) !in called ->
+          method.name in OF_OBJECT || supertypes.getValue(type.name).any { it !in classes }
+      method.name in COMMAND && isPlugin(type) -> true
+      else -> (method.name in COMMAND || method.name in TASK) && isGiven(type)
+    }
   }
+
+  private fun isGiven(type: ClassNode) =
+      type.name in givenTypes || supertypes.getValue(type.name).any(givenTypes::contains)
 
   // ── Calls ───────────────────────────────────────────────────────────
 
+  private fun called(from: MethodId, whom: Set<MethodId>) {
+    calls.getOrPut(from, ::mutableSetOf) += whom
+  }
+
   private fun scan(type: ClassNode, method: MethodNode) {
     val from = idOf(type, method)
-    val code = method.instructions.toList()
-    val takers = mutableSetOf<Pair<MethodInsnNode, String>>()
-    code.forEachIndexed { at, step ->
-      when (step) {
-        is InvokeDynamicInsnNode -> {
-          val made = Type.getReturnType(step.desc).className.replace('.', '/')
-          val taker = takerOf(made, code.drop(at + 1))
-          if (taker != null) takers += taker to made
-          made(from, step, made, taker)
-        }
-        is MethodInsnNode -> {
-          val to = MethodId(step.owner, step.name, step.desc)
-          callersOf.getOrPut(to, ::mutableSetOf) += from
-          val isExact = step.opcode == Opcodes.INVOKESPECIAL || step.opcode == Opcodes.INVOKESTATIC
-          calls.getOrPut(from, ::mutableSetOf) += targetsOf(to, isExact)
-          // `new Import().runTaskLater(…)`: a task or a thread that is a class of the plugin's.
-          supertypes[step.owner]
-              .orEmpty()
-              .find { runsOnce(it, step.name) }
-              ?.let {
-                val run = targetsOf(MethodId(step.owner, "run", "()V"), isExact = false)
-                calls.getValue(from) += run
-                if (isThread(it, step.name)) threads += run
-              }
-        }
+    val handovers = Handovers(type.name, method, ::isOfLibrary)
+    val steps = method.instructions.filterIsInstance<MethodInsnNode>()
+    val atTheEnd = threadsForTheEnd(steps, handovers)
+    val takers = mutableMapOf<InvokeDynamicInsnNode, MutableList<Taker>>()
+    for (step in steps) {
+      val targets = calls(from, step)
+      val taker = Taker(step, isOwn = targets.isNotEmpty(), isForTheEnd = step in atTheEnd)
+      if (!taker.isOwn) startsTask(from, step, handovers)
+      for (argument in handovers.to(step)) {
+        for (lambda in argument.lambdas) takers.getOrPut(lambda, ::mutableListOf) += taker
+        if (!taker.isOwn) handsOver(from, argument, taker)
       }
     }
-    for (call in code.filterIsInstance<MethodInsnNode>()) {
-      if (call.owner in classes) continue
-      val types = typesOf(call.desc).filter { (call to it) !in takers }
-      if (!runsOnce(call.owner, call.name)) passedOn += types
-      else for (type in types) passedToRun.getOrPut(type, ::mutableSetOf) += from
+    for (step in method.instructions.filterIsInstance<InvokeDynamicInsnNode>()) {
+      for (taker in takers[step] ?: listOf(null)) made(from, step, taker)
     }
   }
 
-  /** The next call that takes a [type], which is as good as always the one that a lambda is for. */
-  private fun takerOf(type: String, code: List<Any>): MethodInsnNode? =
-      code.filterIsInstance<MethodInsnNode>().find { type in typesOf(it.desc) }
+  /** The method that something is handed to. */
+  private class Taker(call: MethodInsnNode, val isOwn: Boolean, isForTheEnd: Boolean) {
+    val isOnce = !isForTheEnd && RunsOnce.isOnce(call.owner, call.name)
+    val isLater = RunsOnce.isLater(call.owner, call.name)
+    val isThread = RunsOnce.isThread(call.owner, call.name)
+  }
 
-  private fun typesOf(desc: String) =
-      Type.getArgumentTypes(desc).filter { it.sort == Type.OBJECT }.map { it.internalName }
+  /** `addShutdownHook(new Thread(…))`: the constructors' calls among [steps]. */
+  private fun threadsForTheEnd(
+      steps: List<MethodInsnNode>,
+      handovers: Handovers,
+  ): List<MethodInsnNode> {
+    val hooks = steps.filter { it.name == SHUTDOWN_HOOK }.flatMap(handovers::to)
+    if (hooks.isEmpty()) return emptyList()
+    return steps.filter { step ->
+      val made = handovers.receiverOf(step)
+      step.name == INIT && made != null && hooks.any { made in it.from }
+    }
+  }
 
-  /** [from] makes a lambda of the type [type], or something else that names a method. */
-  private fun made(
+  /** The plugin's own methods that [step] can come to. */
+  private fun calls(from: MethodId, step: MethodInsnNode): Set<MethodId> {
+    val to = MethodId(step.owner, step.name, step.desc)
+    callersOf.getOrPut(to, ::mutableSetOf) += from
+    val isExact = step.opcode == Opcodes.INVOKESPECIAL || step.opcode == Opcodes.INVOKESTATIC
+    return targetsOf(to, isExact).also { called(from, it) }
+  }
+
+  /** `new Import().runTaskLater(…)`: a task or a thread that is a class of the plugin's. */
+  private fun startsTask(from: MethodId, step: MethodInsnNode, handovers: Handovers) {
+    val type = handovers.receiverOf(step)?.desc ?: step.owner
+    if (type !in classes) return
+    val libraries = supertypes.getValue(type).filter { it !in classes }
+    if (libraries.any { RunsOnce.isLater(it, step.name) }) {
+      val isThread = libraries.any { RunsOnce.isThread(it, step.name) }
+      runsOnce(from, bodiesOf(type), isLater = true, isThread)
+    } else if (step.name.startsWith(TIMER)) givenTypes += type
+  }
+
+  /** Whether a library can do something with an object of the class [type], or has it run. */
+  private fun isOfLibrary(type: String) =
+      type == THREAD || supertypes[type].orEmpty().any { it !in classes }
+
+  /** `run` of an object of the class [type]. */
+  private fun bodiesOf(type: String) = targetsOf(MethodId(type, "run", "()V"), isExact = false)
+
+  private fun runsOnce(
       from: MethodId,
-      step: InvokeDynamicInsnNode,
-      type: String,
-      taker: MethodInsnNode?,
+      bodies: Set<MethodId>,
+      isLater: Boolean,
+      isThread: Boolean,
   ) {
-    val isLambda = step.bsm.owner == LAMBDAS
-    val isKept = isLambda && (taker == null || taker.owner in classes)
+    called(from, bodies)
+    if (isLater) later += bodies.map { from to it }
+    if (isThread) threads += bodies
+  }
+
+  /** What becomes of an [argument] for a library's method, but for a lambda. */
+  private fun handsOver(from: MethodId, argument: Handovers.Argument, taker: Taker) {
+    for (type in argument.new.filter(classes::containsKey)) {
+      if (taker.isOnce) runsOnce(from, bodiesOf(type), taker.isLater, taker.isThread)
+      else givenTypes += type
+    }
+    if (!argument.isOther) return
+    if (!taker.isOnce) givenTypes += argument.types
+    else {
+      argument.types.forEach { passedToRun.getOrPut(it, ::mutableSetOf) += from }
+      if (taker.isThread) passedToThreads += argument.types
+    }
+  }
+
+  /**
+   * [from] makes a lambda for [taker], or something else that names a method. Null if nobody gets
+   * it, as it is put somewhere or returned.
+   */
+  private fun made(from: MethodId, step: InvokeDynamicInsnNode, taker: Taker?) {
     for (handle in step.bsmArgs.filterIsInstance<Handle>()) {
       val body = MethodId(handle.owner, handle.name, handle.desc)
+      callersOf.getOrPut(body, ::mutableSetOf) += from // For `Runnable::run`.
       val lambdas = targetsOf(body, isExact = handle.tag == Opcodes.H_INVOKESTATIC)
       when {
-        isKept -> {
+        step.isLambda && (taker == null || taker.isOwn) -> {
+          val type = Type.getReturnType(step.desc).internalName
           val implemented = MethodId(type, step.name, (step.bsmArgs[0] as Type).descriptor)
           kept += lambdas.map { implemented to it }
         }
-        isLambda && taker != null && runsOnce(taker.owner, taker.name) -> {
-          calls.getOrPut(from, ::mutableSetOf) += lambdas
-          if (isThread(taker.owner, taker.name)) threads += lambdas
-        }
-        else -> givenAway += lambdas
+        step.isLambda && taker != null && taker.isOnce ->
+            runsOnce(from, lambdas, taker.isLater, taker.isThread)
+        else -> givenAway += lambdas + body
       }
     }
   }
 
-  /** Whether what [method] of [type] is given runs at once, or later but a single time. */
-  private fun runsOnce(type: String, method: String) =
-      isAmong(AT_ONCE, type, method) || isThread(type, method)
-
-  private fun isThread(type: String, method: String) = isAmong(THREADS, type, method)
-
-  private fun isAmong(takers: Map<String, Set<String>>, type: String, method: String) =
-      takers.any { (types, names) ->
-        type.startsWith(types) && (names.isEmpty() || method in names)
-      }
-
-  /** A thread that has long begun still comes to these. */
-  private fun calledInLoops(thread: MethodId): Set<MethodId> {
-    val type = classes.getValue(thread.owner)
-    val code = type.methods.first { idOf(type, it) == thread }.instructions
-    val loops =
-        code.filterIsInstance<JumpInsnNode>().map { code.indexOf(it.label)..code.indexOf(it) }
-    return code
-        .filter { step -> loops.any { code.indexOf(step) in it } }
-        .flatMap { step ->
-          when (step) {
-            is MethodInsnNode -> listOf(MethodId(step.owner, step.name, step.desc))
-            is InvokeDynamicInsnNode ->
-                step.bsmArgs.filterIsInstance<Handle>().map { MethodId(it.owner, it.name, it.desc) }
-            else -> emptyList()
-          }
-        }
-        .flatMap { targetsOf(it, isExact = false) }
-        .toSet()
+  /** What a [method] that runs in a thread calls in loops: one that has long begun gets there. */
+  private fun calledInLoops(method: MethodId): Set<MethodId> {
+    val node = classes.getValue(method.owner).methods.first { it.name + it.desc == method.key }
+    return callsInLoops(node.instructions).flatMap { targetsOf(it, isExact = false) }.toSet()
   }
 
   /** The plugin's methods that a call of [method] can come to, or the one if it [isExact]. */
   private fun targetsOf(method: MethodId, isExact: Boolean): Set<MethodId> {
     if (method.owner !in classes) return emptySet()
-    fun declares(type: String) =
-        classes[type]?.methods.orEmpty().any { it.name == method.name && it.desc == method.desc }
-    val above =
-        generateSequence(listOf(method.owner)) { types ->
-          types.mapNotNull(classes::get).flatMap(::parentsOf).ifEmpty { null }
-        }
-    val own = above.firstNotNullOfOrNull { types -> types.find(::declares) }
-    val below = if (isExact) emptySet() else subtypes[method.owner].orEmpty().filter(::declares)
-    return (listOfNotNull(own) + below).map { method.copy(owner = it) }.toSet()
+    val types =
+        listOf(method.owner) + if (isExact) emptyList() else subtypes[method.owner].orEmpty()
+    return types.mapNotNull { inherited(it, method) }.toSet()
   }
+
+  /** The [method] that an object of the class [type] has: its own, or the nearest one above it. */
+  private fun inherited(type: String, method: MethodId): MethodId? {
+    val seen = mutableSetOf<String>()
+    var types = listOf(type)
+    while (types.isNotEmpty()) {
+      types
+          .find { method.key in declared[it].orEmpty() }
+          ?.let {
+            return method.copy(owner = it)
+          }
+      types = types.mapNotNull(classes::get).flatMap(::parentsOf).filter(seen::add)
+    }
+    return null
+  }
+
+  private val MethodId.key
+    get() = name + desc
 
   /** What [from] leads to, each with what [starts] calls the first of it. */
   private fun reach(
@@ -278,13 +332,22 @@ internal class CallGraph(classes: Collection<ClassNode>, private val mainClass: 
     const val INIT = "<init>"
     private const val OBJECT = "java/lang/Object"
     private const val JAVA_PLUGIN = "org/bukkit/plugin/java/JavaPlugin"
-    private const val LAMBDAS = "java/lang/invoke/LambdaMetafactory"
+    private const val THREAD = "java/lang/Thread"
+    private const val SHUTDOWN_HOOK = "addShutdownHook"
 
-    private const val ON_DISABLE = "onDisable"
+    /** How all those of a `BukkitRunnable` begin that run it again and again. */
+    private const val TIMER = "runTaskTimer"
+
     private val LIFECYCLE = setOf("onEnable", "onLoad", "onEnableAsync", "onLoadAsync")
+
+    /** What is in the names that base classes have for the other end. */
+    private val NOT_AT_START = setOf("disable", "stop", "shutdown", "unload", "reload")
 
     /** A `suspend fun` without parameters. MCCoroutine's plugins start with some. */
     private const val SUSPENDING = "(Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
+
+    /** What kotlinc makes a class of for each `suspend fun` that can really pause. */
+    private const val SUSPENDED = "kotlin/coroutines/jvm/internal/ContinuationImpl"
 
     /** What Paper calls as the server starts, by who says so. */
     private val BEFORE_THE_SERVER =
@@ -296,47 +359,7 @@ internal class CallGraph(classes: Collection<ClassNode>, private val mainClass: 
 
     private val OF_OBJECT = setOf("toString", "equals", "hashCode")
 
-    /** Who runs a lambda now or soon, and then lets go of it. All methods where empty. */
-    private val AT_ONCE =
-        mapOf(
-            "java/util/stream/" to emptySet(),
-            "java/util/Optional" to emptySet(),
-            "java/" to
-                setOf(
-                    "forEach",
-                    "removeIf",
-                    "replaceAll",
-                    "sort",
-                    "compute",
-                    "computeIfAbsent",
-                    "computeIfPresent",
-                    "merge",
-                ),
-            "org/bukkit/scheduler/" to
-                setOf(
-                    "runTask",
-                    "runTaskLater",
-                    "scheduleSyncDelayedTask",
-                ),
-            // Commands and the like, which the server asks for as it starts.
-            "io/papermc/paper/plugin/lifecycle/" to setOf("registerEventHandler", "newHandler"),
-        )
-
-    /** The same off the server's thread, where one may loop for as long as the plugin runs. */
-    private val THREADS =
-        mapOf(
-            "java/lang/Thread" to setOf(INIT, "start", "unstarted", "startVirtualThread"),
-            "java/util/concurrent/CompletableFuture" to emptySet(),
-            "java/util/concurrent/" to setOf("execute", "submit", "schedule"),
-            "org/bukkit/scheduler/" to
-                setOf(
-                    "runTaskAsynchronously",
-                    "runTaskLaterAsynchronously",
-                    "scheduleAsyncDelayedTask",
-                ),
-            // Of the four, only one is off the server's thread. The names are the same.
-            "io/papermc/paper/threadedregions/scheduler/" to
-                setOf("run", "runDelayed", "runNow", "execute"),
-        )
+    private val TASK = setOf("run", "execute")
+    private val COMMAND = setOf("onCommand", "onTabComplete")
   }
 }

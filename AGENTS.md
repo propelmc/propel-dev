@@ -142,8 +142,9 @@ logic in `buildSrc/`.
 
 1. **Patch:** only method bodies changed, so `InstantLane` replaces them in the running server. Not if
    nothing would run one again: `CallGraph` finds what only `onEnable()`, a constructor or a static initializer
-   that has run leads to. New code that looks tested but never ran is worse than a second of waiting, so a new
-   way to call something later needs a rule there and a case in `RunOnceTest`.
+   that has run leads to. New code that looks tested but never ran is worse than a second of waiting, so who
+   runs a lambda once is listed in `RunsOnce`, with a case in `RunOnceTest` for each. What calls something
+   again has its cases in `RunsAgainTest`.
 2. **Swap:** the state is pulled, the same snapshot restored in the old server's place (its players
    are handed over), and state and plugin pushed into it. Also when `propel.toml` or a file it names
    changed, if the snapshot turns out to be the same.
