@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 
 class DevCommandTest : RenderTestBase() {
@@ -30,6 +31,11 @@ class DevCommandTest : RenderTestBase() {
   ): Pair<DevCommand, RecordingTerminal> {
     val (ui, terminal) = newUi(keys, isTty)
     return DevCommand(ui, newPrompts(terminal), environment) { sessions += it } to terminal
+  }
+
+  @BeforeEach
+  fun aProject() {
+    write("build.gradle.kts", "")
   }
 
   private fun writeRecipe(eula: Boolean = true) {
@@ -147,6 +153,20 @@ class DevCommandTest : RenderTestBase() {
     assertEquals(0, newCommand().first.exitCode(), "nobody types anything the second time")
     assertEquals(2, sessions.size)
     assertFalse(file("propel.toml").exists())
+  }
+
+  @Test
+  fun `where there is no project, nobody is asked to accept anything`() {
+    file("build.gradle.kts").delete()
+    write("paper/src/main/resources/plugin.yml", "name: Shop")
+    val (cmd, t) = newCommand(DOWN + ENTER)
+
+    assertEquals(1, cmd.exitCode())
+
+    assertTrue(sessions.isEmpty())
+    assertFalse(t.writes.any { "EULA" in it }, "${t.writes}")
+    t.assertEmittedInOrder("There is no Gradle project in this directory", "'cd paper'")
+    t.assertViewClosed()
   }
 
   @Test

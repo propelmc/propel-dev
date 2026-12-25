@@ -7,7 +7,7 @@ Live development of Minecraft plugins, on [Propel](https://github.com/propelmc/p
 ```bash
 propel dev             # start the dev server and reload on every save
 propel dev new         # a new plugin project, in Java or Kotlin
-propel dev init        # add Propel Dev to an existing Gradle project
+propel dev init        # write a propel.toml for the plugin project that is here
 propel dev clean       # delete the dev world
 propel dev warm        # prepare the base server ahead of the first start
 propel dev exec CMD    # run a console command on the running dev server
@@ -21,6 +21,12 @@ the players and the plugin's data as they were, and the data of the plugins that
 online is handed over and stays connected.
 Only a server of another kind, as after a change to the memory or the version in `propel.toml`, has to
 be joined again.
+
+Any Gradle build of a plugin will do, from Gradle 7.3 on: it needs the `java` or Kotlin JVM plugin and a
+`plugin.yml` or `paper-plugin.yml` in `src/main/resources`, but nothing of Propel's. So it builds just as
+well where there is no Propel. A project with the `dev.propelmc` Gradle plugin goes on working. All that the
+plugin still does is to generate `plugin.yml` from the `propel { }` block. If you write that file yourself,
+take out both. Everything that Gradle said in the last build is in `.propel/build.log`.
 
 | Key         |                                                |
 |-------------|------------------------------------------------|
@@ -149,6 +155,9 @@ tasks.matching { it.name in listOf("propelMetadata", "propelMetadataFast") }.con
   dependsOn(copyBoats)
 }
 ```
+
+The session adds these two tasks to every build that it runs. In any other they are not there, and Gradle
+leaves the hook alone.
 
 ```toml
 plugins = ["build/server-plugins/Boats.jar"]

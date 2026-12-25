@@ -248,7 +248,7 @@ internal class ParallelStartTest : SessionTestBase() {
   @Test
   fun `a project without the Gradle plugin keeps no early server`() {
     runOnce()
-    gradle.nextMetadataFastResult = MetadataResult.PluginNotApplied
+    gradle.nextMetadataFastResult = MetadataResult.NoPlugin
     whileItStarts()
     val running = begin()
     running.thread.join(5_000)
@@ -418,7 +418,7 @@ internal class ParallelStartTest : SessionTestBase() {
                 },
             "for a plugin that loaded natively" to
                 {
-                  leaveBuildOf(shop.copy(load = "STARTUP"))
+                  leaveBuildOf(shop.copy(startsEarly = true))
                   begin()
                 },
         )

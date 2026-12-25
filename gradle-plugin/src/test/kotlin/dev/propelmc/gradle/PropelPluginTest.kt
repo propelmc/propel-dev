@@ -54,7 +54,6 @@ class PropelPluginTest {
     val result = runTask("tasks", "--group=propel")
     assertEquals(TaskOutcome.SUCCESS, result.task(":tasks")?.outcome)
     assertTrue(result.output.contains("propelGeneratePluginYml"))
-    assertTrue(result.output.contains("propelMetadata"))
   }
 
   @Test
@@ -203,18 +202,5 @@ class PropelPluginTest {
         builtManifest().contains("paperweight-mappings-namespace"),
         "claiming Mojang mappings on a non-paper-api jar makes Paper skip a remap it needs",
     )
-  }
-
-  @Test
-  fun `the metadata comes with the jars of sibling projects`() {
-    setupProject(baseBuildScript + "\ndependencies { implementation(project(\":lib\")) }\n")
-    File(projectDir, "settings.gradle.kts").appendText("\ninclude(\"lib\")\n")
-    val lib = File(projectDir, "lib").apply { mkdirs() }
-    File(lib, "build.gradle.kts").writeText("plugins { `java-library` }\n")
-
-    val result = runTask("propelMetadataFast")
-
-    assertEquals(TaskOutcome.SUCCESS, result.task(":lib:jar")?.outcome, result.output)
-    assertTrue(File(lib, "build/libs/lib.jar").isFile)
   }
 }

@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test
 
 class ReloadModeTest {
 
-  private val plugin = ProjectMetadata("build/libs/a.jar", "26.3", "a.A", "A", "/p", "1")
+  private val plugin = ProjectMetadata("build/libs/a.jar", "26.3", "a.A", "A", "1")
 
   private fun select(
       metadata: ProjectMetadata = plugin,
@@ -32,9 +32,8 @@ class ReloadModeTest {
   fun `a plugin that has to be there at boot falls back to native and says why`() {
     for ((metadata, reason) in
         listOf(
-            plugin.copy(bootstrapper = "a.Boot", paperPlugin = true) to "PluginBootstrap",
             plugin.copy(paperPlugin = true) to "paper-plugin.yml",
-            plugin.copy(load = "startup") to "load: STARTUP",
+            plugin.copy(startsEarly = true) to "load: STARTUP",
         )) {
       val selection = select(metadata)
       assertEquals(ReloadMode.NATIVE, selection.mode)
@@ -47,7 +46,7 @@ class ReloadModeTest {
   fun `native on request needs no reason`() {
     assertEquals(
         ModeSelection(ReloadMode.NATIVE, reason = null, instant = true),
-        select(plugin.copy(load = "STARTUP"), requested = RequestedMode.NATIVE),
+        select(plugin.copy(startsEarly = true), requested = RequestedMode.NATIVE),
     )
   }
 

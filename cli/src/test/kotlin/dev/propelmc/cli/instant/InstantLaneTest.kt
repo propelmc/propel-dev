@@ -38,12 +38,10 @@ class InstantLaneTest {
   private fun metadata(): ProjectMetadata =
       ProjectMetadata(
           jarPath = "build/libs/test.jar",
-          paperApiVersion = "1.21.4",
+          paperVersion = "1.21.4",
           mainClass = "com.example.MainPlugin",
           pluginName = "TestPlugin",
-          projectDir = tempDir.absolutePath,
           version = "1.0.0",
-          classesDir = classesDir().absolutePath,
           classesDirs = listOf(classesDir().absolutePath),
           resourcesDir = "",
       )
@@ -310,7 +308,7 @@ class InstantLaneTest {
 
   @Test
   fun `empty class-output dirs escalate before classification`() {
-    val bare = metadata().copy(classesDir = "", classesDirs = emptyList())
+    val bare = metadata().copy(classesDirs = emptyList())
     val setup = setup(metadata = bare)
     seed(setup)
 

@@ -64,10 +64,8 @@ data class ModeSelection(val mode: ReloadMode, val reason: String?, val instant:
 
     private fun bootTimeReason(metadata: ProjectMetadata): String? =
         when {
-          metadata.bootstrapper.isNotEmpty() -> "PluginBootstrap requires boot-time load"
           metadata.paperPlugin -> "paper-plugin.yml requires boot-time load"
-          metadata.load.equals("STARTUP", ignoreCase = true) ->
-              "load: STARTUP requires boot-time load"
+          metadata.startsEarly -> "load: STARTUP requires boot-time load"
           else -> null
         }
   }

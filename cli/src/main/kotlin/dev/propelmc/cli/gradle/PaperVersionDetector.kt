@@ -19,6 +19,9 @@ internal object PaperVersionDetector {
             file
                 .readLines()
                 .filter { it.contains("paper", ignoreCase = true) }
-                .firstNotNullOfOrNull { VERSION.find(it)?.groupValues?.get(1) }
+                .firstNotNullOfOrNull(::versionIn)
           }
+
+  /** The Minecraft version in [text], such as the version of Paper's API. */
+  fun versionIn(text: String): String? = VERSION.find(text)?.groupValues?.get(1)
 }

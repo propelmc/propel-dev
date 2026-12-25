@@ -56,6 +56,7 @@ internal class ProjectScaffolder(
       put(PropelToml.FILE_NAME, StarterRecipe.text(spec.paperVersion, spec.eula))
       put(".gitignore", ProjectTemplates.GITIGNORE)
       put("README.md", ProjectTemplates.readme(spec.displayName))
+      put("src/main/resources/plugin.yml", ProjectTemplates.pluginYml(spec))
       put("src/main/resources/config.yml", "# ${spec.displayName} configuration\n")
       put(
           "src/main/$language/$packagePath/${spec.className}.$extension",

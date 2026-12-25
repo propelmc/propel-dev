@@ -47,7 +47,6 @@ internal abstract class SessionTestBase {
   protected lateinit var gradle: FakeGradleBridge
   protected val shop by lazy {
     shopMetadata(
-        project,
         listOf(file("build/classes/java/main")),
         runtimeClasspath = listOf(file("libs/money-1.0.jar")),
     )

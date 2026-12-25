@@ -97,10 +97,9 @@ class LiveSessionTest {
   private val metadata =
       ProjectMetadata(
           jarPath = "build/libs/live.jar",
-          paperApiVersion = "1.21",
+          paperVersion = "1.21",
           mainClass = LivePlugin.mainClassOf(LivePlugin.NAME),
           pluginName = LivePlugin.NAME,
-          projectDir = ".",
           version = "1.0",
           depend = listOf(LivePlugin.LIBRARY),
       )

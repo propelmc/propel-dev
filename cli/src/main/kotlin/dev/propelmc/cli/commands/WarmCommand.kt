@@ -7,6 +7,7 @@ import com.github.ajalt.clikt.parameters.options.option
 import dev.propelmc.cli.Versions
 import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.gradle.GradleBridge
+import dev.propelmc.cli.gradle.ProjectFiles
 import dev.propelmc.cli.ui.TerminalUI
 import java.io.File
 
@@ -67,7 +68,7 @@ internal class WarmCommand(
     StarterRecipe.versionOf(projectDir, metadata)?.let {
       return it
     }
-    if (buildFileIn(projectDir) != null) {
+    if (ProjectFiles.isGradleProject(projectDir)) {
       ui.block {
         warning("No Paper version found in the build, so this is for ${Versions.PAPER_DEFAULT}")
         status("Build the project first, or name another one with --paper")

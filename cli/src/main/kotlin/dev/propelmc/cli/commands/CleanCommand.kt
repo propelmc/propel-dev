@@ -5,6 +5,7 @@ import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
+import dev.propelmc.cli.gradle.GradleBridge
 import dev.propelmc.cli.session.DevState
 import dev.propelmc.cli.session.Key
 import dev.propelmc.cli.session.SessionLock
@@ -69,8 +70,10 @@ internal class CleanCommand(
   private fun clean() {
     withoutSession {} // Before the user is asked about what cannot be done.
     // The lock stays: whoever waits for it would have another file than whoever comes after. The
-    // record is none of the user's, and a session that was killed may have left it.
-    val present = stateDir.listFiles().orEmpty().filter { it.name !in SESSION_FILES }
+    // record is none of the user's, and a session that was killed may have left it. Neither are
+    // those that each build makes again.
+    val unnamed = if (all) SESSION_FILES else SESSION_FILES + GradleBridge.FILES
+    val present = stateDir.listFiles().orEmpty().filter { it.name !in unnamed }
     val (doomed, kept) =
         present
             .flatMap { if (all || it.name != DevState.NATIVE_DIR) listOf(it) else contentsOf(it) }

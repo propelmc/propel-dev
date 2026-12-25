@@ -366,11 +366,11 @@ internal class RunningServerTest : SessionTestBase() {
     assertEquals("download_failed", refused { exec("list") })
     host.buildProblem = { null }
 
-    gradle.nextMetadataFastResult = MetadataResult.PluginNotApplied
+    gradle.nextMetadataFastResult = MetadataResult.NoPlugin
     round(WAITING) { write("build.gradle.kts", "// nothing") }
     val gone = refusal { exec("list") }.problem
     assertEquals(RoundProblem.BUILD_FAILED, gone.code)
-    assertTrue("not applied" in gone.message)
+    assertEquals("There is no plugin in this project any more", gone.message)
   }
 
   @Test

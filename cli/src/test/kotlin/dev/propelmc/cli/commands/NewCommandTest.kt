@@ -143,12 +143,22 @@ class NewCommandTest : RenderTestBase() {
 
     val main = file("plugins/Shop/src/main/kotlin/me/jdoe/shop/Shop.kt").readText()
     assertTrue(main.contains("\"The Shop enabled!\""), main)
+    val plugin = file("plugins/Shop/src/main/resources/plugin.yml").readText()
+    assertTrue(plugin.contains("J. Doe"), plugin)
     val build = file("plugins/Shop/build.gradle.kts").readText()
-    assertTrue(build.contains("listOf(\"J. Doe\")"), build)
     assertTrue(build.contains("paper-api:26.3.build.+"), build)
     assertEquals("paper@26.3", recipe("plugins/Shop").server.type)
     assertEquals(true, recipe("plugins/Shop").server.eula)
     assertFalse(t.writes.any { it.contains("EULA") }, "nothing is left to accept")
+  }
+
+  @Test
+  fun `no class is called as one that its file imports`() {
+    for ((directory, main) in listOf("test" to "TestMain", "java-plugin" to "JavaPluginMain")) {
+      assertEquals(0, newCommand().first.exitCode(directory))
+      val source = file("$directory/src/main/java/me/alex/${directory.replace("-", "")}/$main.java")
+      assertTrue(source.isFile, "$source")
+    }
   }
 
   @Test
@@ -223,7 +233,7 @@ class NewCommandTest : RenderTestBase() {
     assertEquals(0, newCommand(keys).first.exitCode())
 
     assertTrue(file("shop-two/src/main/kotlin/com/acme/shop/ShopTwo.kt").isFile)
-    assertTrue(file("shop-two/build.gradle.kts").readText().contains("listOf(\"Sam\")"))
+    assertTrue("Sam" in file("shop-two/src/main/resources/plugin.yml").readText())
     assertEquals(true, recipe("shop-two").server.eula)
     assertEquals(
         setOf("paper@1.21.11", "paper@26.3") - recipe("shop-two").server.type,

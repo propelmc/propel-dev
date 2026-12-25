@@ -133,9 +133,10 @@ class PluginYmlValidatorTest {
     val result = PluginYmlValidator.validate(description, server, logger())
     assertTrue(result is PluginYmlValidator.Result.Reject)
     val msg = (result as PluginYmlValidator.Result.Reject).message
-    assertTrue(msg.contains("WorldGuard"))
-    assertTrue(msg.contains("not loaded"))
-    assertTrue(msg.contains("propel.toml"), "error must say where to add it: $msg")
+    assertTrue(
+        msg.startsWith("'MyPlugin' depends on 'WorldGuard', which this server does not have")
+    )
+    assertTrue(msg.contains("plugins = [\"modrinth:worldguard@VERSION\"]"), msg)
   }
 
   @Test

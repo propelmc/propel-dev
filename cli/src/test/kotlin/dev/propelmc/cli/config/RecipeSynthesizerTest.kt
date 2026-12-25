@@ -28,10 +28,9 @@ class RecipeSynthesizerTest {
   private val metadata =
       ProjectMetadata(
           jarPath = "build/libs/shop-1.0.0.jar",
-          paperApiVersion = "26.3",
+          paperVersion = "26.3",
           mainClass = "com.acme.shop.Shop",
           pluginName = "Shop",
-          projectDir = "/p",
           version = "1.0.0",
       )
   private val dynamic = ModeSelection(ReloadMode.DYNAMIC, null, instant = true)

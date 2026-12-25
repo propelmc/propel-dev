@@ -141,11 +141,11 @@ internal class PropelDevSessionTest : SessionTestBase() {
   }
 
   @Test
-  fun `a project without the Gradle plugin is told how to get it`() {
-    gradle.nextMetadataFastResult = MetadataResult.PluginNotApplied
+  fun `a project without a plugin is told what one needs`() {
+    gradle.nextMetadataFastResult = MetadataResult.NoPlugin
     val failure = failureOf { begin() }
-    assertTrue("dev.propelmc" in failure.message!!)
-    assertTrue(failure.hints.any { "propel dev init" in it })
+    assertEquals("There is no plugin in this project", failure.message)
+    assertTrue(failure.hints.any { "src/main/resources/plugin.yml" in it })
     assertEquals("close", gradle.calls.last())
   }
 

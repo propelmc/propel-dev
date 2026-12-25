@@ -45,12 +45,11 @@ internal object StarterRecipe {
 
   /**
    * The Minecraft version of a project without a `propel.toml`: the one that its build names, or
-   * else the api-version that its [last build][metadata] wrote. That comes second, as it is 1.21
-   * for 1.21.11. Null when neither says, which is when [Versions.PAPER_DEFAULT] has to do.
+   * else the one that its [last build][metadata] found. Null when neither says, which is when
+   * [Versions.PAPER_DEFAULT] has to do.
    */
   fun versionOf(projectDir: File, metadata: ProjectMetadata?): String? =
-      PaperVersionDetector.detect(projectDir)
-          ?: metadata?.paperApiVersion?.takeIf { it.firstOrNull()?.isDigit() == true }
+      PaperVersionDetector.detect(projectDir) ?: metadata?.paperVersion?.ifEmpty { null }
 
   fun text(paperVersion: String, eula: Boolean): String =
       PropelTomlWriter.write(recipe(paperVersion, eula), HEADER)

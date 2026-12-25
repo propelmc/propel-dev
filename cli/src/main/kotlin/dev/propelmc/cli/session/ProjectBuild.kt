@@ -44,7 +44,7 @@ internal class ProjectBuild(val projectDir: File, private val gradle: GradleBrid
  */
 internal class BuildFiles(private val metadata: ProjectMetadata) {
   private val classes =
-      metadata.effectiveClassesDirs.withIndex().associate { (i, dir) -> "classes/$i" to File(dir) }
+      metadata.classesDirs.withIndex().associate { (i, dir) -> "classes/$i" to File(dir) }
   private val libraries =
       metadata.runtimeClasspath
           .map(::File)

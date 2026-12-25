@@ -145,7 +145,7 @@ class WarmCommandTest : RenderTestBase() {
   @Test
   fun `it is the one that the last build would give a session`() {
     write("build.gradle.kts", "plugins { id(\"our-conventions\") }")
-    leaveBuild(canonicalTempDir, shopMetadata(canonicalTempDir).copy(paperApiVersion = "26.2"))
+    leaveBuild(canonicalTempDir, shopMetadata().copy(paperVersion = "26.2"))
     val (cmd, t) = newCommand()
     assertEquals(0, cmd.exitCode("--eula"))
     t.assertEmittedInOrder("paper@26.2", "Base server ready")

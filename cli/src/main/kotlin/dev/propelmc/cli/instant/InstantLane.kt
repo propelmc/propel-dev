@@ -82,7 +82,7 @@ internal class InstantLane(
     return when {
       !companion.isConnected -> InstantOutcome.Escalate("server not running")
       confirmed == null -> InstantOutcome.Escalate("no confirmed baseline yet")
-      build.effectiveClassesDirs.isEmpty() ->
+      build.classesDirs.isEmpty() ->
           InstantOutcome.Escalate("no class output dirs in build metadata")
       companion.capability == RedefineCapability.NONE ->
           InstantOutcome.Escalate("server JVM reports no redefine capability")
@@ -174,7 +174,7 @@ internal class InstantLane(
   /** The output of [build] as it is on disk now. */
   fun capture(build: ProjectMetadata): BuildCandidate =
       BuildCandidate.capture(
-          build.effectiveClassesDirs.map(::File),
+          build.classesDirs.map(::File),
           build.resourcesDir.takeIf { it.isNotEmpty() }?.let(::File),
           captureCache,
           build.runtimeClasspath.map(::File),

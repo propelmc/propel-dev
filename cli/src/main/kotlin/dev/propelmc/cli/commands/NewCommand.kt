@@ -155,7 +155,8 @@ internal class NewCommand(
   private fun words(slug: String): List<String> =
       slug.split('-').map { it.replaceFirstChar(Char::uppercase) }
 
-  private fun className(slug: String): String = words(slug).joinToString("")
+  private fun className(slug: String): String =
+      words(slug).joinToString("").let { if (it in IMPORTED) "${it}Main" else it }
 
   private fun packageName(author: String, slug: String): String {
     val owner = author.lowercase().replace(Regex("[^a-z0-9]"), "").trimStart { it.isDigit() }
@@ -169,6 +170,9 @@ internal class NewCommand(
   private fun defaultAuthor(): String = System.getProperty("user.name") ?: "author"
 
   private companion object {
+    /** What the first classes import, none of which can then be called the same. */
+    val IMPORTED = setOf("JavaPlugin", "MockBukkit", "Test", "BeforeEach", "AfterEach", "Override")
+
     val PACKAGE = Regex("""[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*""")
 
     /** Lowercase words Java or Kotlin reserve, which a package segment must not be. */

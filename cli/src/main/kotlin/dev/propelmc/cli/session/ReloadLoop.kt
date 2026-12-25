@@ -8,6 +8,7 @@ import dev.propelmc.cli.config.PropelTomlException
 import dev.propelmc.cli.config.UnsupportedRecipeException
 import dev.propelmc.cli.config.path
 import dev.propelmc.cli.gradle.MetadataResult
+import dev.propelmc.cli.gradle.ProjectFiles
 import dev.propelmc.cli.gradle.ProjectMetadata
 import dev.propelmc.cli.instant.BaselineTracker
 import dev.propelmc.cli.instant.BuildCandidate
@@ -191,20 +192,10 @@ internal class ReloadLoop(
         return result.metadata
       }
       is MetadataResult.TaskFailed -> buildFailed(current, began, result.reason)
-      MetadataResult.PluginNotApplied -> {
-        if (isFirst) {
-          throw SessionFailedException(
-              "This project does not apply the dev.propelmc Gradle plugin",
-              listOf(
-                  "Add it to an existing project with 'propel dev init'",
-                  "Or start a new one with 'propel dev new'",
-              ),
-          )
-        }
-        problems.say(
-            RoundProblem.BUILD_FAILED,
-            "The dev.propelmc Gradle plugin is not applied any more",
-        )
+      MetadataResult.NoPlugin -> {
+        val hints = ProjectFiles.wayOut(options.projectDir)
+        if (isFirst) throw SessionFailedException("There is no plugin in this project", hints)
+        problems.say(RoundProblem.BUILD_FAILED, "There is no plugin in this project any more")
         current?.link?.sendStatus(CompanionWire.STATE_ERROR, message = "Build failed")
       }
     }

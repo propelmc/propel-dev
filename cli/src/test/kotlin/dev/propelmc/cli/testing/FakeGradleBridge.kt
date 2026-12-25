@@ -23,10 +23,9 @@ class FakeGradleBridge(
     var nextMetadata: ProjectMetadata? =
         ProjectMetadata(
             jarPath = "build/libs/test.jar",
-            paperApiVersion = "1.21.4",
+            paperVersion = "1.21.4",
             mainClass = "com.example.TestPlugin",
             pluginName = "TestPlugin",
-            projectDir = "/fake/project",
             version = "1.0.0",
         ),
     var nextMetadataFast: ProjectMetadata? = nextMetadata,
@@ -34,7 +33,7 @@ class FakeGradleBridge(
 
   /**
    * Explicit override for [metadata]. When null, falls back to [nextMetadata] (non-null → Success,
-   * null → PluginNotApplied). Set this directly to script [MetadataResult.TaskFailed].
+   * null → NoPlugin). Set this directly to script [MetadataResult.TaskFailed].
    */
   var nextMetadataResult: MetadataResult? = null
 
@@ -77,7 +76,7 @@ class FakeGradleBridge(
   }
 
   private fun deriveResult(meta: ProjectMetadata?): MetadataResult =
-      meta?.let { MetadataResult.Success(it) } ?: MetadataResult.PluginNotApplied
+      meta?.let { MetadataResult.Success(it) } ?: MetadataResult.NoPlugin
 
   override fun cancel() {
     calls += "cancel"

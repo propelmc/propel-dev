@@ -18,7 +18,7 @@ class ProjectRecipeTest {
   @TempDir lateinit var temp: File
   private val project by lazy { temp.canonicalFile }
 
-  private val metadata = shopMetadata().copy(paperApiVersion = "1.21")
+  private val metadata = shopMetadata().copy(paperVersion = "1.21")
 
   private fun write(path: String, text: String) =
       File(project, path).apply {
@@ -82,7 +82,7 @@ class ProjectRecipeTest {
 
   @Test
   fun `and for a current one when nothing says which`() {
-    val type = recipe().effective(metadata.copy(paperApiVersion = "")).server.type
+    val type = recipe().effective(metadata.copy(paperVersion = "")).server.type
     assertTrue(type.matches(Regex("paper@\\d.*")), type)
   }
 

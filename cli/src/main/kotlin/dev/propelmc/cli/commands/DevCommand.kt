@@ -25,6 +25,7 @@ import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.RequestedMode
 import dev.propelmc.cli.gradle.GradleBridge
 import dev.propelmc.cli.gradle.PaperVersionDetector
+import dev.propelmc.cli.gradle.ProjectFiles
 import dev.propelmc.cli.propel.PropelEnvironment
 import dev.propelmc.cli.session.BackgroundLayerWarmer
 import dev.propelmc.cli.session.EarlyStart
@@ -180,6 +181,9 @@ internal class DevCommand(
     try {
       ui.header(Versions.propelDev())
       val projectDir = File(System.getProperty("user.dir"))
+      if (!ProjectFiles.isGradleProject(projectDir)) {
+        ui.fail("There is no Gradle project in this directory", ProjectFiles.wayOut(projectDir))
+      }
       val recipe = readRecipe(projectDir)
       if (recipe == null) requireEula(projectDir)
       val options =

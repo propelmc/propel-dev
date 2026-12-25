@@ -221,10 +221,10 @@ internal class ReloadLoopTest : SessionTestBase() {
   }
 
   @Test
-  fun `the Gradle plugin may go and come back`() {
+  fun `the plugin may go and come back`() {
     beginAndWatch()
     val server = host.live
-    gradle.nextMetadataFastResult = MetadataResult.PluginNotApplied
+    gradle.nextMetadataFastResult = MetadataResult.NoPlugin
     round(WAITING) { write("build.gradle.kts", "// nothing") }
     assertEquals(server, host.live)
     gradle.nextMetadataFastResult = null
