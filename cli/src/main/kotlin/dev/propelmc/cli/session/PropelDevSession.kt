@@ -118,9 +118,9 @@ internal class PropelDevSession(
   /**
    * Ends the session from another thread, and waits until the world is saved and the server gone.
    * When that takes too long, the server goes without a word: nobody is left to use it, and it
-   * would hold its memory until the next session. Calling it again changes nothing.
+   * would hold its memory until the next session. False then. Calling it again changes nothing.
    */
-  fun stop() {
+  fun stop(): Boolean {
     synchronized(lock) {
       stopping = true
       worker?.interrupt()
@@ -128,10 +128,11 @@ internal class PropelDevSession(
     }
     // Only then, or the session would take the build for a failed one.
     services.gradle.cancel()
-    if (finished.await(services.limits.shutdownMs, TimeUnit.MILLISECONDS)) return
+    if (finished.await(services.limits.shutdownMs, TimeUnit.MILLISECONDS)) return true
     val kill = Thread({ host?.killAll() }, "session-last-kill").apply { isDaemon = true }
     kill.start()
     kill.join(services.limits.lastKillMs)
+    return false
   }
 
   private fun finish() {
