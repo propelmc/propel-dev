@@ -3,6 +3,7 @@ package dev.propelmc.cli.session
 import dev.propelmc.cli.Versions
 import dev.propelmc.cli.commands.CleanCommand
 import dev.propelmc.cli.commands.StarterRecipe
+import dev.propelmc.cli.commands.withEula
 import dev.propelmc.cli.config.ProjectJars
 import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.PropelTomlException
@@ -48,6 +49,8 @@ internal object EulaRecord {
 internal class ProjectRecipe(
     private val projectDir: File,
     initial: PropelToml?,
+    /** Whether the user has accepted the Minecraft EULA for the session, whatever the file says. */
+    private val isAccepted: Boolean = false,
     private val read: (File) -> PropelToml? = PropelTomlReader::readProject,
 ) {
   /** What the file says, or null without one. Any thread may read it. */
@@ -91,14 +94,14 @@ internal class ProjectRecipe(
     mustReload = true
     // Before it is read, as somebody may save it right after.
     val asRead = serverFiles().filterKeys(recipeItself::contains)
-    val recipe = read(projectDir)
+    val recipe = read(projectDir)?.let { if (isAccepted) it.withEula() else it }
     if (recipe?.server?.eula == false) {
       throw PropelTomlException(
           PropelToml.FILE_NAME,
           listOf("server.eula: the Minecraft EULA is not accepted"),
       )
     }
-    if (recipe == null && !EulaRecord.isAccepted(projectDir)) {
+    if (recipe == null && !isAccepted && !EulaRecord.isAccepted(projectDir)) {
       throw PropelTomlException(
           PropelToml.FILE_NAME,
           listOf("the file is gone, and with it the accepted Minecraft EULA"),

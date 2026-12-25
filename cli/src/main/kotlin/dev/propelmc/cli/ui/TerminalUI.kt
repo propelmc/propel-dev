@@ -24,11 +24,16 @@ import kotlin.concurrent.withLock
  * above the pinned footer, spinner frame management — all live in [BlockState] and are
  * unit-testable without a real terminal.
  *
- * [quiet] is `propel --quiet`: no [header], and the commands leave out what only decorates (the
- * next steps after `dev new`, the session's opening summary). What the user needs to act on, such
- * as what `dev clean` deletes or where to join the server, is never left out.
+ * [quiet] is `propel --quiet`: no [header], no [hint], and the commands leave out what only
+ * decorates (the session's opening summary). What the user needs to act on, such as what `dev
+ * clean` deletes or where to join the server, is never left out. [verbose] is `propel --verbose`:
+ * the runtime's own words below an error.
  */
-class TerminalUI(terminal: Terminal, val quiet: Boolean = false) {
+class TerminalUI(
+    private val terminal: Terminal,
+    var quiet: Boolean = false,
+    var verbose: Boolean = false,
+) {
   companion object {
     private const val SPINNER_FRAME_INTERVAL_MS = 80L
     private const val SPINNER_THREAD_JOIN_TIMEOUT_MS = 200L
@@ -47,12 +52,22 @@ class TerminalUI(terminal: Terminal, val quiet: Boolean = false) {
   }
 
   private val lock = ReentrantLock()
-  private val state = BlockState(terminal.isTty, widthProvider = { terminal.width })
+
+  /** Only once something is drawn: it takes a moment to find out about the terminal. */
+  private val state by lazy { BlockState(terminal.isTty) { terminal.width } }
   private val renderer = BlockRenderer(Writer(terminal))
+
+  private var hasDrawn = false
 
   /** Drives [state] under the lock and renders the resulting ops. */
   private inline fun run(block: BlockState.() -> List<RenderOp>) {
-    lock.withLock { renderer.render(state.block()) }
+    lock.withLock { render(state.block()) }
+  }
+
+  private fun render(ops: List<RenderOp>) {
+    if (ops.isEmpty()) return
+    hasDrawn = true
+    renderer.render(ops)
   }
 
   // ── Block lifecycle (internal — invoked by block { } / phase { }) ──
@@ -139,10 +154,10 @@ class TerminalUI(terminal: Terminal, val quiet: Boolean = false) {
   private fun emit(text: String) = run { emit(text) }
 
   /**
-   * Prints [text] as it is, for a program to read (`--doctor --json`): no indent, no colour, and
-   * not left out when [quiet].
+   * Prints [text] as it is on stdout, for a program to read: what a command was asked for, with no
+   * indent and no colour, and not left out when [quiet]. All else that this prints is on stderr.
    */
-  fun data(text: String) = run { data(text) }
+  fun data(text: String) = terminal.writeData(text)
 
   /** Prints a server log line above the pinned footer. */
   fun serverLog(line: String) = run { serverLog(line) }
@@ -165,9 +180,9 @@ class TerminalUI(terminal: Terminal, val quiet: Boolean = false) {
 
   /**
    * Marks the end of a "view". Emits one trailing blank line so the shell prompt has breathing
-   * room. Idempotent within a view (reset by [header]).
+   * room, if there is any. Idempotent within a view (reset by [header]).
    */
-  fun endView() = run { endView() }
+  fun endView() = run { if (hasDrawn) endView() else emptyList() }
 
   // ── Typed status emitters ──────────────────────────────────────────
 
@@ -199,6 +214,11 @@ class TerminalUI(terminal: Terminal, val quiet: Boolean = false) {
 
   fun status(message: String) {
     emit("  ${dim(message)}")
+  }
+
+  /** What can be done next, where nothing is wrong. Left out when [quiet]. */
+  fun hint(message: String) {
+    if (!quiet) status(message)
   }
 
   fun change(message: String) {
@@ -241,8 +261,8 @@ class TerminalUI(terminal: Terminal, val quiet: Boolean = false) {
   fun <T> spin(message: String, block: () -> T): T {
     val autoBlock = lock.withLock {
       val auto = !state.isBlockActive
-      if (auto) renderer.render(state.beginBlock(BlockState.BlockType.PERSIST))
-      renderer.render(state.setSpinner(message, null))
+      if (auto) render(state.beginBlock(BlockState.BlockType.PERSIST))
+      render(state.setSpinner(message, null))
       auto
     }
 
@@ -252,7 +272,7 @@ class TerminalUI(terminal: Terminal, val quiet: Boolean = false) {
             {
               // A sleep would hold up whatever follows a step until the end of the frame.
               while (!done.await(SPINNER_FRAME_INTERVAL_MS, TimeUnit.MILLISECONDS)) {
-                lock.withLock { if (done.count > 0) renderer.render(state.tickSpinner()) }
+                lock.withLock { if (done.count > 0) render(state.tickSpinner()) }
               }
             },
             "spinner",
@@ -267,7 +287,7 @@ class TerminalUI(terminal: Terminal, val quiet: Boolean = false) {
       thread.join(SPINNER_THREAD_JOIN_TIMEOUT_MS)
       lock.withLock {
         val ops = state.clearSpinner() + if (autoBlock) state.endBlock() else emptyList()
-        renderer.render(ops)
+        render(ops)
       }
     }
   }

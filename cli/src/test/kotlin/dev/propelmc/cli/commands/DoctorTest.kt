@@ -15,7 +15,6 @@ import java.nio.file.attribute.PosixFilePermissions
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeFalse
@@ -58,7 +57,7 @@ class DoctorTest {
   fun `the bundled runtime is the one to run on`() {
     Files.createDirectories(jdk)
     runtime = Doctor.JavaRuntime(Runtime.Version.parse("21.0.9"), jdk, jdk) { true }
-    assertEquals(listOf("PASS", "bundled Java 21.0.9"), said("java"))
+    assertEquals(listOf("PASS", "bundled Java 21.0.9"), said("dev.java"))
   }
 
   @Test
@@ -72,7 +71,7 @@ class DoctorTest {
             "Java 25 at /usr/lib/jvm/25, not the one bundled in $jdk",
             "Start Propel Dev as 'propel dev'",
         ),
-        said("java"),
+        said("dev.java"),
     )
   }
 
@@ -80,7 +79,7 @@ class DoctorTest {
   fun `an installation whose runtime is gone is not held against another`() {
     runtime =
         Doctor.JavaRuntime(Runtime.Version.parse("21"), Path.of("/usr/lib/jvm/21"), jdk) { true }
-    assertEquals(listOf("PASS", "Java 21 at /usr/lib/jvm/21"), said("java"))
+    assertEquals(listOf("PASS", "Java 21 at /usr/lib/jvm/21"), said("dev.java"))
   }
 
   @Test
@@ -92,7 +91,7 @@ class DoctorTest {
             "Java 17.0.2 at /j: Propel Dev needs 21 or later",
             "Run Propel Dev on Java 21 or later",
         ),
-        said("java"),
+        said("dev.java"),
     )
     runtime = Doctor.JavaRuntime(Runtime.version(), Path.of("/j"), null) { it != "java.net.http" }
     assertEquals(
@@ -101,7 +100,7 @@ class DoctorTest {
             "Java ${Runtime.version()} at /j lacks java.net.http",
             "Run Propel Dev on a full Java 21 or later",
         ),
-        said("java"),
+        said("dev.java"),
     )
   }
 
@@ -111,10 +110,10 @@ class DoctorTest {
     runtime = Doctor.JavaRuntime(Runtime.Version.parse("21"), jdk, jdk) { it != "java.net.http" }
     assertEquals(
         listOf("FAIL", "bundled Java 21 lacks java.net.http", Doctor.REINSTALL),
-        said("java"),
+        said("dev.java"),
     )
     runtime = Doctor.JavaRuntime(Runtime.Version.parse("17"), jdk, jdk) { true }
-    assertEquals(Doctor.REINSTALL, check("java").fix)
+    assertEquals(Doctor.REINSTALL, check("dev.java").fix)
   }
 
   @Test
@@ -131,7 +130,7 @@ class DoctorTest {
   fun `the jars of this build are whole`() {
     assertEquals(
         listOf("PASS", "the companion plugin and the agent are readable"),
-        said("jars"),
+        said("dev.jars"),
     )
   }
 
@@ -140,48 +139,48 @@ class DoctorTest {
     embedded = { EmbeddedJars(jar("Main.class"), ByteArray(0)) }
     assertEquals(
         listOf("FAIL", "the companion is incomplete; the agent is no jar"),
-        said("jars"),
+        said("dev.jars"),
     )
     runtime = Doctor.JavaRuntime(Runtime.version(), jdk, jdk) { true }
-    assertEquals(Doctor.REINSTALL, check("jars").fix, "an installation is installed again")
+    assertEquals(Doctor.REINSTALL, check("dev.jars").fix, "an installation is installed again")
   }
 
   @Test
   fun `jars that are not there are said to be so`() {
     embedded = { error("propel-dev-agent.bin is missing") }
-    assertEquals("propel-dev-agent.bin is missing", check("jars").summary)
+    assertEquals("propel-dev-agent.bin is missing", check("dev.jars").summary)
     embedded = { throw IOException("disk") }
-    assertEquals("they cannot be read: disk", check("jars").summary)
+    assertEquals("they cannot be read: disk", check("dev.jars").summary)
   }
 
   // ── JDK ─────────────────────────────────────────────────────────────
 
   @Test
   fun `the JDK for Gradle is said with where it was found`() {
-    assertEquals(listOf("PASS", "this JVM"), said("jdk"))
+    assertEquals(listOf("PASS", "this JVM"), said("dev.jdk"))
     buildJdk = BuildJdk.Choice.Home(Path.of("/opt/jdk"), "JAVA_HOME")
-    assertEquals(listOf("PASS", "/opt/jdk (JAVA_HOME)"), said("jdk"))
+    assertEquals(listOf("PASS", "/opt/jdk (JAVA_HOME)"), said("dev.jdk"))
     buildJdk = BuildJdk.Choice.Missing
     assertEquals(
         listOf("WARN", "no JDK found", BuildJdk.MISSING),
-        said("jdk"),
+        said("dev.jdk"),
     )
   }
 
   @Test
   fun `a JDK that cannot be looked for costs no other check`() {
     val doctor = Doctor(project, runtime, { embedded() }, { error("broken") })
-    val jdk = doctor.checks().single { it.id == "jdk" }
+    val jdk = doctor.checks().single { it.id == "dev.jdk" }
     assertEquals(Status.WARN, jdk.status)
     assertTrue(jdk.summary.contains("broken"), jdk.summary)
-    assertEquals(listOf("java", "jars", "jdk"), doctor.checks().map { it.id })
+    assertEquals(listOf("dev.java", "dev.jars", "dev.jdk"), doctor.checks().map { it.id })
   }
 
   // ── Recipe ──────────────────────────────────────────────────────────
 
   @Test
   fun `outside a project there is no recipe to check`() {
-    assertEquals(listOf("java", "jars", "jdk"), doctor().checks().map { it.id })
+    assertEquals(listOf("dev.java", "dev.jars", "dev.jdk"), doctor().checks().map { it.id })
   }
 
   @Test
@@ -189,24 +188,24 @@ class DoctorTest {
     File(project, "settings.gradle").writeText("")
     assertEquals(
         listOf("SKIP", "this project has none: 'propel dev init' writes one"),
-        said("recipe"),
+        said("dev.recipe"),
     )
   }
 
   @Test
   fun `a recipe is valid, or says what is wrong with it`() {
     File(project, "propel.toml").writeText("[server]\ntype = \"paper@1.21.11\"\neula = true\n")
-    assertEquals(listOf("PASS", "valid, for paper@1.21.11"), said("recipe"))
+    assertEquals(listOf("PASS", "valid, for paper@1.21.11"), said("dev.recipe"))
 
     File(project, "propel.toml").writeText("[server]\ntype = 1\n")
-    val broken = check("recipe")
+    val broken = check("dev.recipe")
     assertEquals(Status.FAIL to "Correct propel.toml", broken.status to broken.fix)
     // `propel doctor` shows the detail only with -v: the summary has to say what is wrong.
     assertEquals(broken.detail.orEmpty().lines().first(), broken.summary.substringBefore(", and "))
     assertTrue(broken.summary.isNotBlank() && "problem" !in broken.summary, broken.summary)
 
     File(project, "propel.toml").writeText("[server]\ntype = 1\neula = 2\n")
-    val two = check("recipe")
+    val two = check("dev.recipe")
     val problems = two.detail.orEmpty().lines()
     assertTrue(problems.size > 1, "${two.detail}")
     assertEquals("${problems.first()}, and ${problems.size - 1} more", two.summary)
@@ -218,7 +217,7 @@ class DoctorTest {
     val file = File(project, "propel.toml").apply { writeText("[server]\n") }
     Files.setPosixFilePermissions(file.toPath(), PosixFilePermissions.fromString("---------"))
     assumeFalse(file.canRead(), "root reads it anyway")
-    val check = check("recipe")
+    val check = check("dev.recipe")
     assertEquals(Status.FAIL, check.status)
     assertTrue(check.summary.startsWith("it cannot be read: "), check.summary)
   }
@@ -234,7 +233,7 @@ class DoctorTest {
     assertEquals(1, doctor().run(TerminalUI(terminal, quiet = true), json = true))
 
     val checks =
-        JsonParser.parseString(terminal.writes.single()).asJsonObject.getAsJsonArray("checks")
+        JsonParser.parseString(terminal.data.single()).asJsonObject.getAsJsonArray("checks")
     val rows = checks.map { it.asJsonObject }
     assertEquals(listOf("pass", "pass", "warn", "fail"), rows.map { it.get("status").asString })
     assertEquals(
@@ -254,20 +253,20 @@ class DoctorTest {
 
     assertEquals(0, doctor().run(TerminalUI(terminal), json = false))
 
-    val text = terminal.writes.joinToString("\n")
-    listOf(
-            "JDK for Gradle: no JDK found",
-            BuildJdk.MISSING,
-            "propel.toml: this project has none",
-            "Propel Dev is ready",
-        )
-        .forEach { assertTrue(text.contains(it), text) }
-    assertFalse(text.contains("{"), text)
+    assertEquals(emptyList<String>(), terminal.writes, "it is what was asked for, so on stdout")
+    val said = terminal.data
+    val missing = said.indexOf("⚠ JDK for Gradle: no JDK found")
+    assertEquals("  ${BuildJdk.MISSING}", said[missing + 1], "$said")
+    assertTrue(
+        "- propel.toml: this project has none: 'propel dev init' writes one" in said,
+        "$said",
+    )
+    assertEquals("✓ Propel Dev is ready", said.last())
 
     File(project, "propel.toml").writeText("[server]\ntype = 1\n")
     val failed = RecordingTerminal()
     assertEquals(1, doctor().run(TerminalUI(failed), json = false))
-    assertTrue(failed.writes.any { it.contains("Propel Dev has a problem") }, "${failed.writes}")
-    assertTrue(failed.writes.any { it.contains("Correct propel.toml") }, "${failed.writes}")
+    assertTrue("  Correct propel.toml" in failed.data, "${failed.data}")
+    assertEquals("✗ Propel Dev has a problem", failed.data.last())
   }
 }

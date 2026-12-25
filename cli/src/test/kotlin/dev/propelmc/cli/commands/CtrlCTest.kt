@@ -7,44 +7,54 @@ import dev.propelmc.cli.session.SessionLimits
 import dev.propelmc.cli.session.SessionServices
 import dev.propelmc.cli.testing.FakeCompanion
 import dev.propelmc.cli.testing.SessionTestBase
-import dev.propelmc.cli.ui.EXIT_CANCELLED
 import dev.propelmc.cli.ui.InteractivePrompts
 import dev.propelmc.cli.ui.RecordingTerminal
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import sun.misc.Signal
 import sun.misc.SignalHandler
 
-/** How `propel dev` ends the program when somebody presses Ctrl-C, which is a SIGINT. */
+/**
+ * How `propel dev` ends the program when somebody presses Ctrl-C, which is a SIGINT, or `kill`
+ * sends a SIGTERM. [OwnProcessTest] looks at a program that really ends.
+ */
 internal class CtrlCTest : SessionTestBase() {
 
   private val interrupt = Signal("INT")
-  private lateinit var before: SignalHandler
-  private val ends = LinkedBlockingQueue<Int>()
+  private val kill = Signal("TERM")
+  private val before = mutableMapOf<Signal, SignalHandler>()
   private var worker: Thread? = null
 
   @BeforeEach
-  fun setUpSignal() {
-    before = Signal.handle(interrupt, SignalHandler.SIG_DFL)
-    assumeTrue(before != SignalHandler.SIG_IGN, "whoever started this ignores it, as nohup does")
+  fun setUpSignals() {
+    for (signal in listOf(interrupt, kill)) {
+      before[signal] = Signal.handle(signal, SignalHandler.SIG_DFL)
+      val isIgnored = before[signal] == SignalHandler.SIG_IGN
+      assumeFalse(isIgnored, "whoever started this ignores it, as nohup does")
+    }
   }
 
   @AfterEach
-  fun tearDownSignal() {
-    Signal.handle(interrupt, before)
+  fun tearDownSignals() {
+    before.forEach(Signal::handle)
     worker?.join(patienceMs)
   }
 
-  /** Presses it in a session that watches, after what [happens] there. */
-  private fun endedByCtrlC(
+  private fun endedByCtrlC(limits: SessionLimits = this.limits, happens: () -> Unit = {}) =
+      endedBy(interrupt, limits, happens)
+
+  /** Sends it to a session that watches, after what [happens] there. */
+  private fun endedBy(
+      signal: Signal,
       limits: SessionLimits = this.limits,
       happens: () -> Unit = {},
   ): Int? {
+    val ends = LinkedBlockingQueue<Int>()
     val recipe = PropelTomlReader.readProject(project)
     val options = DevOptions(project, recipe, RequestedMode.AUTO, false, true, null, 0)
     val services =
@@ -54,8 +64,11 @@ internal class CtrlCTest : SessionTestBase() {
       worker = Thread { runSession(options, ui, prompts, services, ends::add) }.apply { start() }
     }
     happens()
-    Signal.raise(interrupt)
-    return ends.poll(patienceMs, TimeUnit.MILLISECONDS)
+    Signal.raise(signal)
+    // The signal's thread and the session's: whichever is first, the program ends the same.
+    val (first, second) = List(2) { ends.poll(patienceMs, TimeUnit.MILLISECONDS) }
+    assertEquals(first, second)
+    return first
   }
 
   @Test
@@ -66,17 +79,26 @@ internal class CtrlCTest : SessionTestBase() {
   }
 
   @Test
+  fun `a kill ends one just as well, and has an exit code of its own`() {
+    assertEquals(143, endedBy(kill))
+    assertSaid("Server stopped")
+    host.behavior = FakeCompanion.Behavior(pullProblem = "no room")
+    assertEquals(143, endedBy(kill))
+    assertSaid("The world could not be saved: no room")
+  }
+
+  @Test
   fun `but one that does not end in time is`() {
     val inNoTime = SessionLimits(shutdownMs = 0, lastKillMs = 100)
 
-    assertEquals(EXIT_CANCELLED, endedByCtrlC(inNoTime))
+    assertEquals(ExitCodes.CANCELLED, endedByCtrlC(inNoTime))
   }
 
   @Test
   fun `and one whose world cannot be put away`() {
     host.behavior = FakeCompanion.Behavior(pullProblem = "no room")
 
-    assertEquals(EXIT_CANCELLED, endedByCtrlC())
+    assertEquals(ExitCodes.CANCELLED, endedByCtrlC())
     assertSaid("The world could not be saved: no room")
   }
 
@@ -84,7 +106,7 @@ internal class CtrlCTest : SessionTestBase() {
   fun `and one whose server does not answer any more`() {
     host.behavior = FakeCompanion.Behavior(ignores = "pullDelta")
 
-    assertEquals(EXIT_CANCELLED, endedByCtrlC(SessionLimits(finalSaveMs = 100)))
+    assertEquals(ExitCodes.CANCELLED, endedByCtrlC(SessionLimits(finalSaveMs = 100)))
     assertSaid("The server did not save its world")
   }
 
@@ -92,7 +114,7 @@ internal class CtrlCTest : SessionTestBase() {
   fun `and one whose server is gone by then`() {
     host.behavior = FakeCompanion.Behavior(diesOn = "pullDelta")
 
-    assertEquals(EXIT_CANCELLED, endedByCtrlC())
+    assertEquals(ExitCodes.CANCELLED, endedByCtrlC())
     assertSaid("The server did not save its world")
   }
 
@@ -100,7 +122,7 @@ internal class CtrlCTest : SessionTestBase() {
   fun `and one whose server has crashed, until there is another`() {
     val crash = { round(WAITING) { host.live!!.end() } }
 
-    assertEquals(EXIT_CANCELLED, endedByCtrlC(happens = crash))
+    assertEquals(ExitCodes.CANCELLED, endedByCtrlC(happens = crash))
     assertSaid("What changed in the world since the last reload is lost")
     val crashAndAnother = {
       crash()

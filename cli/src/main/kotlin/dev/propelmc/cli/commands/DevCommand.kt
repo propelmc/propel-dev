@@ -1,45 +1,40 @@
 package dev.propelmc.cli.commands
 
-import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
-import com.github.ajalt.clikt.core.MultiUsageError
 import com.github.ajalt.clikt.core.ProgramResult
-import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.core.context
-import com.github.ajalt.clikt.core.parse
 import com.github.ajalt.clikt.core.subcommands
 import com.github.ajalt.clikt.output.MordantHelpFormatter
-import com.github.ajalt.clikt.output.ParameterFormatter
+import com.github.ajalt.clikt.parameters.options.check
 import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
-import com.github.ajalt.clikt.parameters.options.versionOption
 import com.github.ajalt.clikt.parameters.types.enum
 import com.github.ajalt.clikt.parameters.types.int
-import com.github.ajalt.clikt.parameters.types.long
 import com.github.ajalt.clikt.parameters.types.restrictTo
 import com.github.ajalt.mordant.rendering.TextColors
 import com.github.ajalt.mordant.rendering.TextStyles
 import dev.propelmc.cli.Versions
+import dev.propelmc.cli.config.HumanDuration
 import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.RequestedMode
 import dev.propelmc.cli.gradle.GradleBridge
 import dev.propelmc.cli.gradle.PaperVersionDetector
-import dev.propelmc.cli.gradle.ProjectFiles
+import dev.propelmc.cli.propel.PropelClient
+import dev.propelmc.cli.propel.PropelConnection
 import dev.propelmc.cli.propel.PropelEnvironment
 import dev.propelmc.cli.session.BackgroundLayerWarmer
 import dev.propelmc.cli.session.EarlyStart
 import dev.propelmc.cli.session.EulaRecord
 import dev.propelmc.cli.session.PropelDevSession
-import dev.propelmc.cli.session.SessionFailedException
+import dev.propelmc.cli.session.SessionLock
 import dev.propelmc.cli.session.SessionServices
-import dev.propelmc.cli.ui.EXIT_CANCELLED
 import dev.propelmc.cli.ui.InteractivePrompts
-import dev.propelmc.cli.ui.PromptCancelledException
 import dev.propelmc.cli.ui.TerminalUI
 import dev.propelmc.cli.watch.FileWatcher
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.system.exitProcess
 import sun.misc.Signal
 
@@ -53,6 +48,8 @@ internal data class DevOptions(
     /** The host port players join on, or null to let Propel pick one. */
     val port: Int?,
     val debounceMs: Long,
+    /** Whether the user has accepted the Minecraft EULA on the command line. */
+    val eula: Boolean = false,
     /** Whether the first server may start while Gradle still compiles. */
     val parallelStart: Boolean = true,
     /** Whether to make the base snapshot from a server that other projects share. */
@@ -71,33 +68,37 @@ internal data class DevOptions(
  * The program: `propel dev` runs `propel-dev` with what follows `dev` (`propel dev new x` is
  * `propel-dev new x`), so this is `propel dev` itself. Without a subcommand it is the dev session:
  * reads and checks everything the session needs, then hands over to [startSession], which returns
- * when it is over. `new`, `init`, `clean`, `exec` and `warm` are its subcommands, and `--doctor` is
- * what `propel doctor` asks of it ([Doctor]).
+ * when it is over. `new`, `init`, `clean`, `exec`, `warm` and `help` are its subcommands, and
+ * `--doctor` is what `propel doctor` asks of it ([Doctor]).
  */
 internal class DevCommand(
-    private val ui: TerminalUI,
+    ui: TerminalUI,
     private val prompts: InteractivePrompts,
-    private val environment: Map<String, String> = System.getenv(),
-    services: SetupServices = SetupServices(WarmUp(ui, environment = environment)),
+    environment: PropelEnvironment = PropelEnvironment(),
+    propel: ((String) -> Unit) -> PropelClient = PropelConnection(environment)::open,
+    private val services: SetupServices = SetupServices(WarmUp(ui, propel, environment)),
     private val doctor: () -> Doctor = { Doctor(File(System.getProperty("user.dir"))) },
-    private val startSession: (DevOptions) -> Unit = { runSession(it, ui, prompts) },
-) : CliktCommand(name = "propel dev") {
+    private val startSession: (DevOptions) -> Unit = {
+      runSession(it, ui, prompts, SessionServices(GradleBridge(it.projectDir, ui), propel))
+    },
+) : PropelCommand("propel dev", ui, environment) {
   override val invokeWithoutSubcommand = true
+  override val answersInJson
+    get() = checkUp
 
   private val checkUp by
       option("--doctor", help = "Check that Propel Dev can work here, and exit").flag()
-  private val json by option("--json", help = "With --doctor: answer in JSON").flag()
-
   private val freshWorld by
       option("--fresh-world", help = "Start the dev world and all data over first").flag()
   private val noInstant by
       option("--no-instant", help = "Restart the server for every change, even in method bodies")
           .flag()
-  private val noLayered by
+  private val refresh by
+      option("--refresh", help = "Have propel.toml name Paper's newest build first").flag()
+  private val noLayers by
       option(
-              "--no-layered",
-              help =
-                  "Build a server of the project's own, rather than start from one that all share",
+              "--no-layers",
+              help = "Build the server as a whole, rather than on one that all projects share",
           )
           .flag()
   private val port by
@@ -105,14 +106,14 @@ internal class DevCommand(
           .int()
           .restrictTo(1..MAX_PORT)
   private val debounce by
-      option("--debounce", help = "Quiet time after a save before rebuilding, in milliseconds")
-          .long()
-          .restrictTo(0L..MAX_DEBOUNCE_MS)
+      durationOption("--debounce", "Quiet time after a save before rebuilding (default: 300ms)")
           .default(FileWatcher.DEFAULT_DEBOUNCE_MS)
+          .check({ "${HumanDuration(it)} is too long, 1m is the most" }) { it <= MAX_DEBOUNCE_MS }
   private val mode by
       option("--mode", help = "native makes the plugin part of the server's own startup")
           .enum<RequestedMode> { it.name.lowercase() }
           .default(RequestedMode.AUTO)
+  private val eula by eulaOption()
 
   init {
     context {
@@ -132,124 +133,83 @@ internal class DevCommand(
     }
     // No completion option: Clikt would name its functions after "propel dev", which no shell
     // takes, and `propel dev …` is `propel`'s to complete.
-    versionOption(Versions.propelDev(), message = { "propel-dev $it" })
     subcommands(
-        NewCommand(ui, prompts, services = services),
-        InitCommand(ui, prompts, services),
-        CleanCommand(ui, prompts),
-        ExecCommand(ui, environment),
-        WarmCommand(ui, services),
+        NewCommand(ui, prompts, environment, services),
+        InitCommand(ui, prompts, environment, services),
+        CleanCommand(ui, prompts, environment),
+        ExecCommand(ui, environment) { propel {} },
+        WarmCommand(ui, environment, services),
+        HelpCommand(ui, environment, ::parseArguments),
     )
-  }
-
-  /**
-   * What `main` runs. Arguments that `exec` does not take end as everything else that is wrong with
-   * them does, for scripts to tell.
-   */
-  fun parseArguments(args: List<String>) {
-    try {
-      parse(args)
-    } catch (e: UsageError) {
-      // Several at once come in one that belongs to no command.
-      val all = listOf(e) + (e as? MultiUsageError)?.errors.orEmpty()
-      val exec = all.firstNotNullOfOrNull { it.context?.command as? ExecCommand } ?: throw e
-      exec.refuse(e.formatMessage(exec.currentContext.localization, ParameterFormatter.Plain), args)
-    }
   }
 
   override fun help(context: Context) =
       "Live development of Minecraft plugins: start the dev server and reload on every save"
 
-  override fun run() {
-    val asJson = json || PropelEnvironment(environment::get).json
-    when {
-      currentContext.invokedSubcommand != null ->
-          if (checkUp || json) throw UsageError("--doctor and --json go before no subcommand")
-      checkUp -> checkUp(asJson)
-      asJson -> throw UsageError("--json goes with --doctor: the dev session has no JSON output")
-      else -> session()
-    }
-  }
-
-  /** `--doctor`: ends with 1 when a check failed. */
-  private fun checkUp(asJson: Boolean) {
-    val code = doctor().run(ui, asJson)
-    if (code != 0) throw ProgramResult(code)
+  override fun act() {
+    if (checkUp) {
+      val code = doctor().run(ui, inJson)
+      if (code != 0) throw ProgramResult(code)
+    } else session()
   }
 
   private fun session() {
-    try {
-      ui.header(Versions.propelDev())
-      val projectDir = File(System.getProperty("user.dir"))
-      if (!ProjectFiles.isGradleProject(projectDir)) {
-        ui.fail("There is no Gradle project in this directory", ProjectFiles.wayOut(projectDir))
-      }
-      if (ProjectFiles.isAbovePlugins(projectDir)) {
-        ui.fail("There is no plugin in this project", ProjectFiles.wayOut(projectDir))
-      }
-      val recipe = readRecipe(projectDir)
-      if (recipe == null) requireEula(projectDir)
-      val options =
-          DevOptions(
-              projectDir = projectDir,
-              recipe = recipe,
-              mode = mode,
-              freshWorld = freshWorld,
-              instant = !noInstant,
-              port = port,
-              debounceMs = debounce,
-              parallelStart = EarlyStart.isWanted(environment),
-              layered = !noLayered && Switches.wantsLayers(environment),
-              refreshBase = Switches.wantsNewBase(environment),
-              smartCold = BackgroundLayerWarmer.isWanted(environment),
-          )
-      describe(options)
-      startSession(options)
-    } finally {
-      ui.endView()
-    }
+    ui.header(Versions.propelDev())
+    val projectDir = File(System.getProperty("user.dir"))
+    requirePlugin(projectDir)
+    val declared = readRecipe(projectDir)
+    requireEula(projectDir, declared)
+    val recipe =
+        declared
+            ?.let { if (refresh) refreshed(projectDir, it) else it }
+            ?.let { if (eula) it.withEula() else it }
+    val options =
+        DevOptions(
+            projectDir = projectDir,
+            recipe = recipe,
+            mode = mode,
+            freshWorld = freshWorld,
+            instant = !noInstant,
+            port = port,
+            debounceMs = debounce,
+            eula = eula,
+            parallelStart = EarlyStart.isWanted(environment::variable),
+            layered = !noLayers && Switches.wantsLayers(environment),
+            refreshBase = refresh,
+            smartCold = BackgroundLayerWarmer.isWanted(environment::variable),
+        )
+    describe(options)
+    startSession(options)
   }
 
-  private fun readRecipe(projectDir: File): PropelToml? {
-    val recipe = ui.readRecipe(projectDir)
-    if (recipe?.server?.eula == false) {
-      ui.block {
-        error("The Minecraft EULA is not accepted")
-        eulaReminder()
-      }
-      throw ProgramResult(1)
-    }
-    return recipe
+  /** Not under a session that runs: it would take the new recipe, and this one ends right after. */
+  private fun refreshed(projectDir: File, recipe: PropelToml): PropelToml {
+    if (SessionLock.isHeld(projectDir)) throw SessionLock.alreadyRuns()
+    return services.refreshed(ui, projectDir, recipe)
   }
 
-  /** Without a `propel.toml` to say so, this asks once and remembers the answer if it is yes. */
-  private fun requireEula(projectDir: File) {
+  /**
+   * Without a [recipe] to say so, the user is asked once, and a yes is remembered. So is `--eula`
+   * there.
+   */
+  private fun requireEula(projectDir: File, recipe: PropelToml?) {
+    if (recipe != null) {
+      if (!eula && recipe.server.eula != true) throw eulaNotAccepted()
+      return
+    }
     if (EulaRecord.isAccepted(projectDir)) return
-    val accepted =
-        try {
-          prompts.askForEula()
-        } catch (_: PromptCancelledException) {
-          ui.cancelled()
-          throw ProgramResult(EXIT_CANCELLED)
-        }
-    if (!accepted) {
-      ui.block {
-        error("The Minecraft EULA is not accepted")
-        status("No server starts without it. To accept it, run this again in a terminal, or run")
-        status("'propel dev init' and set eula = true in propel.toml ($EULA_URL)")
-      }
-      throw ProgramResult(1)
-    }
-    rememberEula(projectDir)
-  }
-
-  private fun rememberEula(projectDir: File) {
+    if (!eula) askForEula()
     try {
       EulaRecord.accept(projectDir)
     } catch (e: IOException) {
-      ui.block { error("Could not remember that the EULA is accepted: ${e.message}") }
-      throw ProgramResult(1)
+      val problem = "Could not remember that the EULA is accepted: ${e.message}"
+      throw CommandFailed(INTERNAL, problem).because(e)
     }
+  }
+
+  private fun askForEula() {
+    if (!prompts.isInteractive) throw eulaNotAccepted()
+    if (!prompts.askForEula()) throw CommandFailed(CANCELLED, NO_EULA, listOf(EULA_HINT))
   }
 
   private fun describe(options: DevOptions) {
@@ -269,27 +229,43 @@ internal class DevCommand(
   private companion object {
     const val MAX_PORT = 65_535
     const val MAX_DEBOUNCE_MS = 60_000L
+    const val NO_EULA = "No server starts without the Minecraft EULA"
   }
 }
 
 /**
- * Runs a session until the program ends, which is when it saves the world. Ctrl-C is the way to end
- * one, and so no failure. Whatever else ends the program does so with its own exit code: a SIGTERM
- * with 143.
+ * Runs a session until somebody stops it, which is when it saves the world, and ends the program.
+ * Ctrl-C is the way to end one, and so no failure.
  */
 internal fun runSession(
     options: DevOptions,
     ui: TerminalUI,
     prompts: InteractivePrompts,
-    services: SessionServices = SessionServices(GradleBridge(options.projectDir, ui)),
+    services: SessionServices,
     exit: (Int) -> Unit = ::exitProcess,
 ) {
   val session = PropelDevSession(options, ui, prompts, services)
-  Runtime.getRuntime().addShutdownHook(Thread(session::stop, "session-stop"))
-  Signal.handle(Signal("INT")) { exit(if (session.stop()) 0 else EXIT_CANCELLED) }
-  try {
-    session.run()
-  } catch (e: SessionFailedException) {
-    ui.fail(e.message.orEmpty(), e.hints)
+  val isKilled = AtomicBoolean()
+  fun end() {
+    val endedWell = session.stop()
+    exit(
+        when {
+          isKilled.get() -> ExitCodes.TERMINATED
+          endedWell -> 0
+          else -> ExitCodes.CANCELLED
+        }
+    )
   }
+  Signal.handle(Signal("INT")) { end() }
+  // Not left to the hook below: JLine closes the terminal in one of its own, at the same time, and
+  // the session still has things to say.
+  Signal.handle(Signal("TERM")) {
+    isKilled.set(true)
+    end()
+  }
+  // For whatever else ends the program, such as a terminal that is closed.
+  Runtime.getRuntime().addShutdownHook(Thread(session::stop, "session-stop"))
+  session.run()
+  // The signal's thread may not have come as far, and without a word the program ends with 0.
+  end()
 }

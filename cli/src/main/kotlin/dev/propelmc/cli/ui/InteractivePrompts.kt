@@ -118,12 +118,11 @@ class InteractivePrompts(private val terminal: Terminal) {
 
   /**
    * Prompts the user for text input with an optional default (Vite-style). Shows a two-line active
-   * state with `›` prefix and dim placeholder, collapsing to a `◇` completed state after input. In
-   * TTY mode, uses raw input for placeholder replacement. Falls back to simple line input
-   * otherwise.
+   * state with `›` prefix and dim placeholder, collapsing to a `◇` completed state after input. Raw
+   * input makes the placeholder go with the first character.
    */
   fun prompt(label: String, default: String? = null): String {
-    if (!isTty) return promptFallback(label, default)
+    requireSomebody()
     while (true) {
       renderPromptActive(label, default)
       val entered = withRawTty { reader -> readPromptLine(default, reader) }
@@ -239,27 +238,12 @@ class InteractivePrompts(private val terminal: Terminal) {
     }
   }
 
-  /** Fallback prompt for non-TTY environments. */
-  private fun promptFallback(label: String, default: String?): String {
-    while (true) {
-      val suffix = if (default != null) " ${Ansi.dim("($default)")}" else ""
-      writer.write("  $label$suffix: ")
-      writer.flush()
-      val input = readlnOrNull()?.trim() ?: return default ?: cancelPrompt()
-      if (input.isNotEmpty()) return input
-      if (default != null) return default
-    }
-  }
-
   // ── Select (arrow-key menu) ────────────────────────────────────────
 
   /** A single option in a [select] menu. */
   data class SelectOption(val label: String, val description: String? = null)
 
-  /**
-   * Convenience overload taking plain string labels. Returns the selected index. On non-TTY
-   * terminals, falls back to a numbered list with line input.
-   */
+  /** Convenience overload taking plain string labels. Returns the selected index. */
   @JvmName("selectStrings")
   fun select(label: String, options: List<String>, note: String? = null, default: Int = 0): Int =
       select(label, options.map { SelectOption(it) }, note, default)
@@ -274,7 +258,7 @@ class InteractivePrompts(private val terminal: Terminal) {
       note: String? = null,
       default: Int = 0,
   ): Int {
-    if (!isTty) return selectFallback(label, options, default)
+    requireSomebody()
     renderSelectHeader(label, note)
     writer.write(Ansi.HIDE_CURSOR)
     renderSelectOptions(options, default)
@@ -367,22 +351,6 @@ class InteractivePrompts(private val terminal: Terminal) {
     writer.write(sb.toString())
   }
 
-  /** Fallback selection for non-TTY environments: numbered list with line input. */
-  private fun selectFallback(label: String, options: List<SelectOption>, default: Int): Int {
-    writer.writeLine()
-    writer.writeLine("  $label")
-    for ((i, option) in options.withIndex()) {
-      val descText = option.description?.let { " — $it" } ?: ""
-      val marker = if (i == default) " (default)" else ""
-      writer.writeLine("    ${i + 1}. ${option.label}$descText$marker")
-    }
-    writer.write("  Choice [${default + 1}]: ")
-    writer.flush()
-    val input = readlnOrNull()?.trim()
-    if (input.isNullOrEmpty()) return default
-    return (input.toIntOrNull()?.minus(1))?.coerceIn(0, options.size - 1) ?: default
-  }
-
   // ── Confirm (y/N) ──────────────────────────────────────────────────
 
   /**
@@ -393,6 +361,7 @@ class InteractivePrompts(private val terminal: Terminal) {
    * absent user cannot consent, whatever the default.
    */
   fun confirm(message: String, default: Boolean = false): Boolean {
+    requireSomebody()
     writer.writeLine()
     writer.write("  $message ${if (default) "(Y/n)" else "(y/N)"}: ")
     val answer = readlnOrNull()?.trim()?.lowercase() ?: return false
@@ -401,9 +370,11 @@ class InteractivePrompts(private val terminal: Terminal) {
   }
 
   /**
-   * Whether prompts can actually be answered — stdout is a TTY. Callers with a non-interactive
-   * fallback path check this before offering a prompt that would otherwise read an empty pipe.
+   * Whether somebody is there to answer. Every command looks at this before it asks: without, it
+   * says which option has the answer, or does without one.
    */
   val isInteractive: Boolean
     get() = isTty
+
+  private fun requireSomebody() = check(isTty) { "Nobody is here to be asked" }
 }

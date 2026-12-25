@@ -51,9 +51,11 @@ If the world cannot be saved, Ctrl-C ends with 130. A session that runs in the b
 | `--port N`        | the port to join on; Propel picks one otherwise                          |
 | `--fresh-world`   | start the dev world and all data over first                              |
 | `--no-instant`    | never patch, always take a fresh server                                  |
-| `--no-layered`    | make the snapshot in one piece, not in layers (see below)                |
+| `--no-layers`     | make the snapshot in one piece, not in layers (see below)                |
+| `--refresh`       | have `propel.toml` name the newest build of Paper first, and take it     |
 | `--mode native`   | load the plugin as the server starts; chosen by itself where it has to be |
-| `--debounce MS`   | how long the files have to be quiet before a build (300)                 |
+| `--debounce DUR`  | how long the files have to be quiet before a build (`300ms`)             |
+| `--eula`          | accept the Minecraft EULA, without a question                            |
 
 Scoreboards, command storage and maps start over with every fresh server, except in native mode. The
 dev world is loaded under its own name there, after an empty default world: a plugin that takes
@@ -96,8 +98,10 @@ that start with it. What a command is to set up in one of them belongs in the pl
 game, and it is kept.
 
 The world is kept in `.propel/`, which belongs in `.gitignore`. Without a `propel.toml` the session asks
-once about the Minecraft EULA; `propel dev init` writes a recipe instead. `propel dev clean` deletes the
-world and all data, and refuses while a session runs, where `r` + Enter does the same.
+once about the Minecraft EULA; `propel dev init` writes a recipe instead. The answer is kept in `.propel/`
+for later sessions, also that of `--eula`. Where a `propel.toml` says no, `--eula` is for one session alone.
+`propel dev clean` deletes the world and all data. It asks first, but not with `--yes`, and refuses while a
+session runs, where `r` + Enter does the same.
 
 ### Files from your project
 
@@ -221,6 +225,9 @@ It prints what the server logs in answer, also messages that a plugin sends as c
 `--expect` it waits for a line that matches the regular expression and prints that one alone. Use it for
 anything that answers late: without it, the command ends as soon as the log is quiet.
 
+The exit code is 0 as soon as the server has taken the command, also if it says "Unknown command". Only
+`--expect` makes it a check.
+
 It meets the plugin as you last saved it, also right after the save: the session looks at the files first,
 and the command waits for the build and the reload that follow. A command that a reload interrupts is sent
 to the new server as well.
@@ -245,15 +252,6 @@ Without a server, as after a crash, it fails too.
 | `--allow-old`    | if the last save did not build, use the server with the older code |
 | `--json`         | `{line, expect, matched, lines}`, errors on stderr                 |
 
-| Exit code |                                                                                    |
-|-----------|------------------------------------------------------------------------------------|
-| `0`       | the command ran, on what was last saved or with `--allow-old`                      |
-| `10`      | the expected line did not come                                                     |
-| `11`      | the server crashed, or could not be made or started                                |
-| `12`      | the last save did not build, or the plugin did not load                            |
-| `13`      | Propel's runtime does not answer, or has no room for the server                    |
-| `14`      | a wrong argument, a `propel.toml` that is refused, or no session here that answers |
-
 What is not watched is not waited for either. These saves go unnoticed:
 
 - in `buildSrc` or an included build
@@ -277,9 +275,10 @@ of a session starts from a snapshot that Propel makes once and keeps. From the s
 starts while Gradle still compiles. `PROPEL_DEV_PARALLEL_START=0` turns that off.
 
 `propel dev new` and `init` write the newest build of Paper into `propel.toml`, as in
-`type = "paper@1.21.11#133"`, so everybody who has the file gets the same server. `propel dev warm
---refresh` puts the newest one there. Without a number, the session takes the newest build that there is when
-it makes the snapshot, and keeps to it while that lasts, unless `PROPEL_DEV_REFRESH_BASE=1` is set.
+`type = "paper@1.21.11#133"`, so everybody who has the file gets the same server. `propel dev --refresh`
+puts the newest one there, and so does `propel dev warm --refresh`. Without a number, or without the file,
+the session takes the newest build that there is when it makes the snapshot. It keeps to that one while the
+snapshot lasts, or until `--refresh`.
 
 That snapshot is made in two layers. The lower one is the bare server, which all projects with the same
 version and settings share, so Paper starts once for all of them. On top of it comes a project's own,
@@ -294,13 +293,13 @@ a plugin in it, of a file that goes with one, or of a plugin that starts with yo
 layer made on the lower one, and from then on the sessions start from that. If the lower one is not there
 by then, as when both have expired, the server is built as a whole again. A reload that needs a snapshot of
 its own comes before the work in the background, and nothing is said when that does not work out.
-`PROPEL_DEV_SMART_COLD=0` has both layers made at once, and so has `PROPEL_DEV_REFRESH_BASE=1`.
+`PROPEL_DEV_SMART_COLD=0` has both layers made at once, and so has `--refresh`.
 
 `propel dev warm` makes the lower layer ahead of time, and is done at once if it is there. In a project
 it goes by `propel.toml`. With `--paper 26.3` it is the server that `propel dev new` gives a project of
 that version, so it needs no project at all. `--paper 26.3#40` asks for a certain build, here and in
 `propel dev new`. A project whose server was built as a whole gets that one with its next change, or with
-`PROPEL_DEV_REFRESH_BASE=1`. The command asks no questions, so it can run unattended, but only with an
+`propel dev --refresh`. The command asks no questions, so it can run unattended, but only with an
 accepted Minecraft EULA: `eula = true` in `propel.toml`, or `--eula`. Without a `propel.toml` it goes by the
 Paper version of the build.
 `propel dev new --warm` and `propel dev init --warm` do the same for the project they set up, which is done
@@ -310,9 +309,9 @@ arguments that name a file there, or with one of the settings below.
 
 Where a plugin has to be there as the server starts, or the recipe says something about that start
 (`warmup`, `ready`, `settle`, `prep` or `bake = true` under `[snapshot]`), the snapshot is built as a
-whole instead, and the session says why. `--no-layered` or `PROPEL_DEV_LAYERED=0` asks for that every
+whole instead, and the session says why. `--no-layers` or `PROPEL_DEV_LAYERED=0` asks for that every
 time, for example to see whether a plugin minds being loaded late. One that refuses is not tried again
-until it changes, or `PROPEL_DEV_REFRESH_BASE=1` is set.
+until it changes, or `--refresh` asks for it.
 
 Where `propel.toml` says nothing else, the server has 1536 MiB of memory and 2 to 6 CPUs, depending on
 the machine. Give it more with `memory_mib` under `[vm]`, or for all projects with
@@ -325,6 +324,33 @@ that on Paper before 1.20.5. With `egress = "nat"` it also spares each fresh ser
 
 `dev-cache` in `propel`'s directory (`PROPEL_HOME`, else `~/.propel`, or `%LOCALAPPDATA%\propel` on Windows) has copies of the plugins that were downloaded. What has not been needed for a
 month goes by itself, and all of it can be deleted at any time.
+
+### In scripts
+
+Every command takes these, before and after its name. `propel -q dev warm` means the same as
+`propel dev warm -q`.
+
+| Option            |                                                     |
+|-------------------|-----------------------------------------------------|
+| `--json`          | the answer as one line of JSON; only `exec` has one |
+| `-q`, `--quiet`   | only results, warnings and errors                   |
+| `-v`, `--verbose` | also what Propel's runtime says of an error         |
+| `--host URL`      | use the runtime at this address, not your own       |
+
+What was asked for goes to stdout, such as the lines that `exec` prints. All else goes to stderr, also
+what a session shows. With `--json` an error is one line of JSON on stderr. Where nobody can answer, a
+command that has a question ends with 14 and names the option that answers it.
+
+| Exit code    |                                                                                  |
+|--------------|----------------------------------------------------------------------------------|
+| `0`          | it worked; also a session that Ctrl-C has ended                                  |
+| `1`          | a bug in Propel Dev, or a check of `propel doctor` that failed                   |
+| `10`         | what `--expect` waits for did not come                                           |
+| `11`         | the server crashed, or could not be made or started, or a download failed        |
+| `12`         | the last save did not build, or the plugin did not load                          |
+| `13`         | Propel's runtime does not answer, is too old or has no room for the server; another session runs here; the port is taken |
+| `14`         | a wrong argument, a `propel.toml` that is refused, or no project or session here |
+| `130`, `143` | stopped by Ctrl-C or `kill` before the end, or a question was answered with no   |
 
 ## Install
 

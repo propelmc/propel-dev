@@ -1,30 +1,38 @@
 package dev.propelmc.cli.util
 
+import dev.propelmc.cli.testing.PseudoTerminal
+import dev.propelmc.cli.testing.TerminalQuestion
+import dev.propelmc.cli.testing.startMain
 import java.io.File
 import java.util.Locale
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.DisabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 
 class PlatformTest {
 
-  class JavaTwentyTwoConsole(private val terminal: Boolean) {
-    @Suppress("unused") // Called by name, as on a real console.
-    fun isTerminal(): Boolean = terminal
+  @Test
+  fun `nobody sits at a Gradle test worker`() {
+    assertFalse(Platform.isTerminal)
   }
 
   @Test
-  fun `a console is a terminal unless it says otherwise`() {
-    assertTrue(
-        Platform.isTerminal("console", String::class.java),
-        "Java 21 only has a console when there is a terminal",
-    )
-    val type = JavaTwentyTwoConsole::class.java
-    assertTrue(Platform.isTerminal(JavaTwentyTwoConsole(true), type))
-    assertFalse(Platform.isTerminal(JavaTwentyTwoConsole(false), type))
-    assertFalse(Platform.isTerminal, "a Gradle test worker has none")
+  @DisabledOnOs(OS.WINDOWS, disabledReason = "a test cannot open a terminal there")
+  fun `somebody does where the input and stderr are on a terminal, both of them`() {
+    PseudoTerminal().use { terminal ->
+      val screen = terminal.file
+      assertEquals("true", answerWith(input = screen, errors = screen))
+      assertEquals("false", answerWith(input = screen, errors = null))
+      assertEquals("false", answerWith(input = null, errors = screen))
+    }
+  }
+
+  private fun answerWith(input: File?, errors: File?): String {
+    val process = startMain(TerminalQuestion, input = input, errors = errors)
+    return process.inputStream.reader().use { it.readText().trim() }
   }
 
   @Test

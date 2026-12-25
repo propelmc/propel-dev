@@ -2,7 +2,6 @@ package dev.propelmc.cli
 
 import com.github.ajalt.clikt.parsers.CommandLineParser
 import dev.propelmc.cli.commands.DevCommand
-import dev.propelmc.cli.propel.PropelEnvironment
 import dev.propelmc.cli.ui.AnsiTerminal
 import dev.propelmc.cli.ui.InteractivePrompts
 import dev.propelmc.cli.ui.TerminalUI
@@ -19,7 +18,6 @@ fun main(args: Array<String>) {
   // Should the JVM exit while a prompt has the terminal in raw mode.
   Runtime.getRuntime()
       .addShutdownHook(Thread({ prompts.restoreTerminalIfNeeded() }, "terminal-restore"))
-  val ui = TerminalUI(terminal, quiet = PropelEnvironment().quiet)
-  val command = DevCommand(ui, prompts)
+  val command = DevCommand(TerminalUI(terminal), prompts)
   CommandLineParser.main(command) { command.parseArguments(args.toList()) }
 }

@@ -4,7 +4,7 @@ import dev.propelmc.cli.util.Platform
 
 /** ANSI color and cursor helpers. Colors are for a terminal only, and never with NO_COLOR set. */
 internal object Ansi {
-  private val useColor = Platform.isTerminal && System.getenv("NO_COLOR").isNullOrEmpty()
+  private val useColor by lazy { System.getenv("NO_COLOR").isNullOrEmpty() && Platform.isTerminal }
 
   private const val RESET = "\u001b[0m"
   private const val BOLD = "\u001b[1m"

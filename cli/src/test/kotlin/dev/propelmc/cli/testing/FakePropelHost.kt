@@ -111,7 +111,22 @@ internal class FakePropelHost : AutoCloseable {
   val calls: List<String>
     get() = daemon.requests.map { it.toString() }
 
+  /**
+   * Those that change something, but for the end of what an older version left behind, which every
+   * session begins with.
+   */
+  val changes: List<String>
+    get() =
+        calls.filter { "POST" in it || "DELETE" in it }.filterNot(OF_OLDER_VERSION::containsMatchIn)
+
   fun forgetCalls() = daemon.requests.clear()
+
+  /** What it was asked to start, the oldest first. */
+  val spawnRequests: List<JsonObject>
+    get() =
+        daemon.requests
+            .filter { "$it" == "POST /v1/instances" }
+            .map { JsonParser.parseString(it.text).asJsonObject }
 
   /** An error of Propel's, as it words one. */
   class Problem(val code: String, val message: String, val details: String = "{}") {
@@ -369,6 +384,9 @@ internal class FakePropelHost : AutoCloseable {
   private fun spawn(request: JsonObject): Reply {
     val snapshot = request.get("snapshot").asString
     val name = request.get("name").asString
+    if (request.has("owner") && Features.OWNER !in features) {
+      return problem(Problem("invalid_argument", "unknown field `owner`"))
+    }
     val isFull = servers.count { it.isUp && it.name != name } >= room
     val full = Problem("capacity_exhausted", "no memory").takeIf { isFull }
     (spawnProblem?.let(::problem) ?: expired(snapshot) ?: full?.let(::problem))?.let {
@@ -530,6 +548,7 @@ internal class FakePropelHost : AutoCloseable {
   }
 
   companion object {
+    private val OF_OLDER_VERSION = Regex("DELETE /v1/instances/dev-[0-9a-f]{12}(-next)?\\b(?!-)")
     /**
      * The features of a Firecracker runtime that matter here, by their names in its API document.
      */
@@ -540,6 +559,7 @@ internal class FakePropelHost : AutoCloseable {
             "instances.checkpoint",
             "instances.clock_offset",
             "instances.metadata",
+            "instances.owner",
             "networks",
             "plugins.resolve",
             "snapshots.cool",

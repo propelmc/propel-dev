@@ -116,6 +116,11 @@ internal class ServerHost(
    */
   private val loaded = mutableSetOf<String>()
 
+  init {
+    // Before anything needs their room. Only a session that was killed has left one.
+    untitledNameOf(projectDir).let { listOf(it, "$it-next") }.forEach(::discard)
+  }
+
   // ── The early server ────────────────────────────────────────────────
 
   /**
@@ -525,12 +530,27 @@ internal class ServerHost(
 
   companion object {
     private const val HASH_CHARS = 12
+    /** Propel takes 63 characters in all, with a "-next" at the end. */
+    private const val TITLE_CHARS = 40
+    private val NO_NAME = Regex("[^a-z0-9._-]+")
     private const val LOOKS = 3
     private const val LOOK_PAUSE_MS = 200L
     private const val LOG_MS = 5_000L
 
-    /** What the first server of a session in [projectDir] goes by. */
-    fun nameOf(projectDir: File): String =
+    /**
+     * What the first server of a session in [projectDir] goes by: the digits make it the only one,
+     * and the directory's name is for people. `propel` knows the servers of one session by what is
+     * up to there (`src/servers.rs` of `propelmc/propel`).
+     */
+    fun nameOf(projectDir: File): String {
+      val untitled = untitledNameOf(projectDir)
+      val directory = projectDir.canonicalFile.name
+      val title = directory.lowercase().replace(NO_NAME, "-").take(TITLE_CHARS).trim('-')
+      return if (title.isEmpty()) untitled else "$untitled-$title"
+    }
+
+    /** The same without the title, which is what older versions called their servers. */
+    private fun untitledNameOf(projectDir: File) =
         "dev-${Blob.of(projectDir.canonicalPath.toByteArray()).sha256.take(HASH_CHARS)}"
   }
 }

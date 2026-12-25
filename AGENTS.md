@@ -19,6 +19,10 @@ terminal). Propel Dev uses nothing of Propel but its HTTP API and forwarded port
 server process, a Paper download or a plugin registry client here. `commands/PaperBuilds` only asks PaperMC
 for a number: the newest build of a version, which a new `propel.toml` names.
 
+What all modules of Propel do alike is in `docs/module-contract.md` of `propelmc/propel`: the options, the
+exit codes, what goes to stdout, the words, the hints. **Look there before you add an option, an error or a
+message.** CI runs its `scripts/check-module.sh` on the release archive.
+
 A user's project knows nothing of Propel Dev, and builds without it. Never have a build, a template or a
 message ask for a Gradle plugin of ours.
 
@@ -81,7 +85,7 @@ logic in `buildSrc/`.
     once. `EarlyStart` is the first round's server, started while Gradle still compiles.
     `BackgroundLayerWarmer` has layer 0 made for a session that began without it. `Planner` works
     out the mode and the server a build needs, `ServerHost` is Propel's side (one server at a time,
-    by a name that only this project uses), `StateKeeper` fetches the state from the old server and
+    by a name that only this project uses and that ends with its directory's), `StateKeeper` fetches the state from the old server and
     makes it ready for the next, `Deployer` brings state and plugin into that one. `PluginNotices`
     says once per session whose data is lost, and who cannot run. `BuildNotices` says what a build that
     worked still leaves open: a guessed Paper version, a library that Gradle did not find.
@@ -109,9 +113,11 @@ logic in `buildSrc/`.
     whoever cannot wait (`lookNow`). A sibling or such a jar is only known once a build has used it, so
     what is older than the beginning of that build is no change.
   - `ui/`, `commands/`: terminal output, the Clikt commands. `DevCommand` is the root (`propel dev`),
-    with `new`, `init`, `clean`, `exec` and `warm` below it. `ExecCommand` **mirrors `propel box
-    exec`**: its JSON and exit codes are the same, but for `--allow-old`. `failureOf` is how an error of
-    Propel's reaches the user, by its class and error code alone, never its words.
+    with `new`, `init`, `clean`, `exec`, `warm` and `help` below it. All of them are a `PropelCommand`, which
+    has the options that every module takes and ends a command that comes to nothing: whoever cannot go
+    on throws a `CommandFailed` with one of Propel's error codes, and `ExitCodes` has the exit code for each.
+    `failureOf` is how an error of Propel's gets there, by its class and error code alone, never its words.
+    `ExecCommand` **mirrors `propel box exec`**: its JSON is the same, but for `--allow-old`.
 - **`gradle-plugin`** — `id("dev.propelmc")`, which generates `plugin.yml` from a `propel { }` block. Nothing
   here needs it, and no new project has it.
 - **`companion-plugin`** — the Bukkit plugin in the base snapshot. Loads the developer's plugin once
@@ -187,7 +193,7 @@ where it says nothing: Paper knows that of its own plugins, but would translate 
 What fails at runtime (a plugin that does not enable late, a Propel without checkpoints) throws a
 `LayerException`. In either case the server is **built as a whole**, the user is told why, and the session
 does not try the same layer 1 again. Nor does the next one if the plugins are to blame
-(`LayerProblemCache`), unless `PROPEL_DEV_REFRESH_BASE=1` asks for it. If they are not, the next one is
+(`LayerProblemCache`), unless `--refresh` asks for it. If they are not, the next one is
 free to try, but has what was built instead to start from, as below.
 
 Layer 1 is made beside the running server, under the second of a project's two names
@@ -367,9 +373,8 @@ here has to keep that: a newer Paper, for one, goes unnoticed until the snapshot
 | Variable | |
 |---|---|
 | `PROPEL_DEV_PARALLEL_START=0` | no early server |
-| `PROPEL_DEV_LAYERED=0` | the snapshot is built as a whole, as with `--no-layered`, and there is nothing to warm |
-| `PROPEL_DEV_SMART_COLD=0` | both layers are made at once when neither is there, not the server as a whole first, and one that was built so is not used. So it is with `PROPEL_DEV_REFRESH_BASE=1` |
-| `PROPEL_DEV_REFRESH_BASE=1` | the first time that a session needs a snapshot, Propel is asked to build it, and so looks for a newer Paper. So it is with `propel dev warm` and `--warm` |
+| `PROPEL_DEV_LAYERED=0` | the snapshot is built as a whole, as with `--no-layers`, and there is nothing to warm |
+| `PROPEL_DEV_SMART_COLD=0` | both layers are made at once when neither is there, not the server as a whole first, and one that was built so is not used. So it is with `--refresh` |
 | `PROPEL_DEV_MEMORY_MIB=N` | the server's memory in dynamic mode, where the recipe has neither `vm.memory_mib` nor `java.heap` (1536) |
 | `PROPEL_DEV_WARMUP_WORLD=1` | load a world before the snapshot |
 
@@ -382,9 +387,13 @@ here has to keep that: a newer Paper, for one, goes unnoticed until the snapshot
 - **The EULA is never accepted on the user's behalf**, not even by pressing Enter. Nor is a server
   warmed without it: `propel dev warm` takes `eula = true` in the recipe or `--eula` on that very
   command line, and `--warm` also a yes at the command's own prompt. What `propel dev` remembers of a
-  project without a recipe (`EulaRecord`) is good for its sessions alone.
+  project without a recipe (`EulaRecord`) is good for its sessions alone. `propel dev --eula` holds for
+  that session, and changes no `propel.toml`.
 - **A patch is applied only when both sides agree on what is running.** When in doubt, escalate
   with a named reason: a needless swap is cheap, stale code is not.
+- **Every server and every snapshot says that it is Propel Dev's**, by `owner` and by a name that begins with
+  `dev-`. `propel status` and `propel prune` go by that. A runtime that does not know `owner` refuses it, so
+  it is only sent where `Features` has it.
 - **`propel dev exec` runs on what was last saved, or fails and says why.** No pause makes that
   certain. It asks the session to look at the files, and whatever that finds is in the record as work
   to do before the answer goes out. After each round it asks again. So whoever puts something into the
@@ -443,7 +452,8 @@ here has to keep that: a newer Paper, for one, goes unnoticed until the snapshot
 
 ## Terminal output
 
-Everything printed goes through `TerminalUI`. Spacing comes from scopes, not from blank lines:
+Everything printed goes through `TerminalUI`, and to stderr. Only what a command was asked for goes to
+stdout, by `data(…)`: the lines of `exec`, the answer of `--doctor`. Spacing comes from scopes, not from blank lines:
 
 - `ui.block { … }` is one group of output. Its receiver is the `TerminalUI`, so `success(…)`,
   `info(…)`, `status(…)`, `warning(…)` and `error(…)` need no prefix. It closes itself, also on an
@@ -455,12 +465,17 @@ Everything printed goes through `TerminalUI`. Spacing comes from scopes, not fro
   grouping within one.
 - `ui.spin("…") { … }` shows a spinner, in the surrounding block if there is one.
 - `serverLog()` prints a log line above the pinned footer and may be called from anywhere.
-- A command calls `ui.endView()` in a `finally`.
+- `ui.hint(…)` is what can be done next where nothing is wrong. `-q` leaves it out. What to do about an
+  error or a warning is a `status(…)` below it.
 - Helpers deep down print through the typed functions directly and inherit the open block.
 - `beginBlock`, `endBlock` and `discardBlock` are implementation details.
+- Nothing is drawn once the JVM exits: JLine closes the terminal in a shutdown hook. So a session says its last
+  words before that, also after a SIGTERM (`runSession`).
 
 Questions go through `InteractivePrompts`, which cancels with `PromptCancelledException`. A command
-must also end when there is no terminal.
+must also end when there is no terminal: `isInteractive` says whether anybody can answer, by the terminal
+alone, as no command with a question takes `--json`. Without an answer it fails with `invalid_argument` and
+names the option that gives one.
 
 ## Testing
 

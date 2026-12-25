@@ -15,12 +15,21 @@ internal object Processes {
   const val TIMED_OUT = -1
 
   /**
-   * Runs [command] with no input, and passes on what it says on standard error as it says it. Its
-   * standard output is the answer. Throws an [IOException] when it cannot be run.
+   * Runs [command] with no input and with the [variables] on top of its environment, and passes on
+   * what it says on standard error as it says it. Its standard output is the answer. Throws an
+   * [IOException] when it cannot be run.
    */
-  fun run(command: List<String>, onLine: (String) -> Unit, timeoutMs: Long): Result {
+  fun run(
+      command: List<String>,
+      onLine: (String) -> Unit,
+      timeoutMs: Long,
+      variables: Map<String, String> = emptyMap(),
+  ): Result {
     val process =
-        ProcessBuilder(command).redirectInput(ProcessBuilder.Redirect.from(NULL_DEVICE)).start()
+        ProcessBuilder(command)
+            .redirectInput(ProcessBuilder.Redirect.from(NULL_DEVICE))
+            .apply { environment() += variables }
+            .start()
     val output = StringBuffer()
     val errors = StringBuffer()
     // A child of the command may hold its standard error open after it has ended: what comes then

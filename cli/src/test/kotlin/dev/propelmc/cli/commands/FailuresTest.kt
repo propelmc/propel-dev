@@ -39,7 +39,7 @@ class FailuresTest {
       )
 
   private fun failure(e: IOException, os: String = "Linux", verbose: Boolean = false) =
-      failureOf(e, os, verbose).let { listOf(it.headline) + it.hints }
+      failureOf(e, verbose, os).let { listOf(it.headline) + it.hints }
 
   @Test
   fun `a runtime that is too old is told to update`() {

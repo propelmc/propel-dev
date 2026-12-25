@@ -154,17 +154,13 @@ internal class PropelClient(
   }
 
   /** Restores a server and waits until it answers. */
-  fun spawnInstance(request: SpawnRequest): Instance =
-      read(
-          call(
-              jsonRequest(
-                  "POST",
-                  "/v1/instances",
-                  gson.toJsonTree(request),
-                  budgetMs = request.timeoutMs + request.waitCapacityMs,
-              )
-          )
-      )
+  fun spawnInstance(request: SpawnRequest): Instance {
+    val body = gson.toJsonTree(request).asJsonObject
+    // By this `propel status` and the other modules know whose it is.
+    if (features.knowsOwners) body.addProperty("owner", OWNER)
+    val budget = request.timeoutMs + request.waitCapacityMs
+    return read(call(jsonRequest("POST", "/v1/instances", body, budgetMs = budget)))
+  }
 
   /**
    * Replaces a server with a fresh one from the same snapshot, at the same address. The answer has
@@ -402,6 +398,9 @@ internal class PropelClient(
      * `connect --json`'s `api`. `scripts/module-manifest.sh` says the same as `engine.api`.
      */
     const val API_VERSION = "1"
+
+    /** Whose the servers are that this starts: the module's name, as `propel` has it. */
+    private const val OWNER = "dev"
 
     /**
      * The `error` of an answer in Propel's shape, `{code, message, retryable, details}`. [status]

@@ -1,5 +1,6 @@
 package dev.propelmc.cli.session
 
+import dev.propelmc.cli.commands.CommandFailed
 import dev.propelmc.cli.config.RequestedMode
 import dev.propelmc.cli.gradle.MetadataResult
 import dev.propelmc.cli.gradle.ProjectMetadata
@@ -56,7 +57,7 @@ internal class ParallelStartTest : SessionTestBase() {
       if (look != null) awaiting("look") { look in host.calls }
       Thread.sleep(50) // In which a server would have come.
       assertNull(host.live)
-      assertTrue(host.calls.none { "POST" in it || "DELETE" in it }, host.calls.toString())
+      assertEquals(emptyList<String>(), host.changes)
     }
   }
 
@@ -179,7 +180,8 @@ internal class ParallelStartTest : SessionTestBase() {
     beginAndWatch(layered = false)
     assertEquals(listOf("spawn snp_1"), servers())
     val asked = host.calls.filterNot { "/instances" in it }
-    assertEquals(setOf("GET /v1/snapshots/snp_1"), asked.toSet(), "everything else is here")
+    val needed = setOf("GET /v1/health", "GET /v1/snapshots/snp_1")
+    assertEquals(needed, asked.toSet(), "everything else is here")
   }
 
   @Test
@@ -252,7 +254,7 @@ internal class ParallelStartTest : SessionTestBase() {
     whileItStarts()
     val running = begin()
     running.thread.join(5_000)
-    assertTrue(running.failure is SessionFailedException)
+    assertTrue(running.failure is CommandFailed)
     assertNull(host.live)
   }
 

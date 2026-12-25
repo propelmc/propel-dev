@@ -1,10 +1,11 @@
 package dev.propelmc.cli.util
 
-import java.io.Console
 import java.io.File
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import java.util.Locale
+import org.jline.terminal.spi.SystemStream
+import org.jline.terminal.spi.TerminalProvider
 
 internal object Platform {
   private const val BYTES_PER_GB = 1_073_741_824.0
@@ -13,19 +14,19 @@ internal object Platform {
 
   val isWindows: Boolean = System.getProperty("os.name", "").lowercase().startsWith("windows")
 
-  /** Whether a person is at both ends: neither input nor output is a pipe or a file. */
-  val isTerminal: Boolean = System.console()?.let { isTerminal(it, Console::class.java) } ?: false
-
   /**
-   * Java 22 and later may answer `System.console()` for a pipe as well, and have
-   * `Console.isTerminal()` to tell. Java 21, which this is compiled for, has neither.
+   * Whether a person is at both ends: the input is typed, and stderr, where everything is drawn, is
+   * on a screen. Where stdout goes makes no difference.
    */
-  internal fun <T : Any> isTerminal(console: T, type: Class<T>): Boolean =
-      try {
-        type.getMethod("isTerminal").invoke(console) as Boolean
-      } catch (_: NoSuchMethodException) {
-        true
-      }
+  val isTerminal: Boolean by lazy {
+    try {
+      val streams = TerminalProvider.load("jni")
+      streams.isSystemStream(SystemStream.Input) && streams.isSystemStream(SystemStream.Error)
+    } catch (@Suppress("TooGenericExceptionCaught") _: Throwable) {
+      // No library for this system, or no place to put it: then JLine reads no keys either.
+      false
+    }
+  }
 
   /** [text] as a path, or null for one that no path can be, such as a `"` in it on Windows. */
   fun pathOf(text: String): Path? =

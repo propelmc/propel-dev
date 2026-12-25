@@ -213,7 +213,11 @@ class PropelConnectionTest {
               )
               .open()
         }
-    assertTrue("PROPEL_API_TOKEN" in e.message!!, e.message)
+    // It may just as well come from --host, so the variable is not to blame.
+    assertEquals(
+        "The runtime at http://10.0.0.2:7171 wants its token in PROPEL_API_TOKEN",
+        e.message,
+    )
     assertTrue(commands.isEmpty())
   }
 
@@ -377,6 +381,23 @@ class PropelConnectionTest {
     assertEquals("out\n", result.output)
     assertEquals("one\ntwo\n", result.errorOutput)
     assertEquals(listOf("one", "two"), heard)
+  }
+
+  @Test
+  fun `the runtime's program hears of --host, which only its environment tells`() {
+    assumeFalse(System.getProperty("os.name").startsWith("Windows"))
+    val engine = temp.resolve("propel-engine")
+    Files.writeString(engine, "#!/bin/sh\necho \"for ${'$'}PROPEL_HOST\" >&2\nexit 1\n")
+    engine.toFile().setExecutable(true)
+    val asked = environment("PROPEL_ENGINE" to "$engine")
+    asked.set(PropelEnvironment.HOST, "http://box.example:7171")
+    val heard = mutableListOf<String>()
+
+    assertThrows(PropelUnreachableException::class.java) {
+      PropelConnection(asked).open(heard::add)
+    }
+
+    assertEquals(listOf("for http://box.example:7171"), heard)
   }
 
   @Test

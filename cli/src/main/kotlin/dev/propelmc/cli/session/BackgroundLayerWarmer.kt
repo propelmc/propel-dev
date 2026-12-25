@@ -87,6 +87,6 @@ internal class BackgroundLayerWarmer(
     private const val SWITCH = "PROPEL_DEV_SMART_COLD"
 
     /** Whether the user has it, which is so unless they say no. */
-    fun isWanted(environment: Map<String, String>) = environment[SWITCH] != "0"
+    fun isWanted(environment: (String) -> String?) = environment(SWITCH) != "0"
   }
 }

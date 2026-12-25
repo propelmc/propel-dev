@@ -1,16 +1,17 @@
 package dev.propelmc.cli.commands
 
-import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
-import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import dev.propelmc.cli.gradle.GradleBridge
+import dev.propelmc.cli.propel.PropelApiException
+import dev.propelmc.cli.propel.PropelEnvironment
 import dev.propelmc.cli.session.DevState
 import dev.propelmc.cli.session.Key
 import dev.propelmc.cli.session.SessionLock
 import dev.propelmc.cli.session.SessionRecord
 import dev.propelmc.cli.ui.InteractivePrompts
+import dev.propelmc.cli.ui.PromptCancelledException
 import dev.propelmc.cli.ui.TerminalUI
 import dev.propelmc.cli.util.Platform
 import dev.propelmc.cli.world.DevWorldStore
@@ -28,24 +29,17 @@ import java.nio.file.attribute.BasicFileAttributes
  * a session runs, which would write its world back.
  */
 internal class CleanCommand(
-    private val ui: TerminalUI,
+    ui: TerminalUI,
     private val prompts: InteractivePrompts,
-) : CliktCommand(name = "clean") {
-  private val force by option("--force", "-f", help = "Do not ask for confirmation").flag()
+    environment: PropelEnvironment,
+) : PropelCommand("clean", ui, environment) {
+  private val yes by option("-y", "--yes", help = "Don't ask").flag()
   private val all by
-      option("--all", "-a", help = "Delete all local state: operators, EULA and logs too").flag()
+      option("--all", help = "Everything in .propel: operators and the accepted EULA too").flag()
   private val projectDir = File(System.getProperty("user.dir"))
   private val stateDir = File(projectDir, STATE_DIR)
 
   override fun help(context: Context) = "Delete the dev world"
-
-  override fun run() {
-    try {
-      clean()
-    } finally {
-      ui.endView()
-    }
-  }
 
   /** Never held while the user thinks: to others it would look as if a session ran. */
   private fun withoutSession(work: () -> Unit) {
@@ -54,20 +48,19 @@ internal class CleanCommand(
         try {
           SessionLock.take(projectDir)
         } catch (e: IOException) {
-          ui.block { error("Cannot write to $STATE_DIR: ${e.message}") }
-          throw ProgramResult(1)
+          throw CommandFailed(INTERNAL, "Cannot write to $STATE_DIR: ${e.message}").because(e)
         }
     if (lock == null) {
-      ui.block {
-        error("A 'propel dev' is running in this project")
-        status("Stop it first, or press ${Key.RESET_WORLD.howTo} there to start the world over")
-      }
-      throw ProgramResult(1)
+      throw CommandFailed(
+          PropelApiException.IN_USE,
+          "A 'propel dev' is running in this project",
+          listOf("Stop it first, or press ${Key.RESET_WORLD.howTo} there to start the world over"),
+      )
     }
     lock.use { work() }
   }
 
-  private fun clean() {
+  override fun act() {
     withoutSession {} // Before the user is asked about what cannot be done.
     // The lock stays: whoever waits for it would have another file than whoever comes after. The
     // record is none of the user's, and a session that was killed may have left it. Neither are
@@ -92,10 +85,7 @@ internal class CleanCommand(
       for (entry in doomed) info(label(entry), Platform.formatSize(Platform.size(entry)))
       keptLine(kept)
     }
-    if (!force && !prompts.confirm("Are you sure?")) {
-      ui.status("Cancelled")
-      return
-    }
+    if (!yes) confirm()
 
     withoutSession {
       ui.block {
@@ -104,6 +94,17 @@ internal class CleanCommand(
         success("Clean. The next 'propel dev' starts with a fresh world")
       }
     }
+  }
+
+  private fun confirm() {
+    if (!prompts.isInteractive) {
+      throw CommandFailed(
+          PropelApiException.INVALID_ARGUMENT,
+          "Nobody is here to say that this may go",
+          listOf("Add --yes to delete it without a question"),
+      )
+    }
+    if (!prompts.confirm("Are you sure?")) throw PromptCancelledException()
   }
 
   private fun contentsOf(directory: File): List<File> = directory.listFiles().orEmpty().toList()
@@ -118,8 +119,7 @@ internal class CleanCommand(
     try {
       deleteTree(entry.toPath())
     } catch (e: IOException) {
-      error("Could not delete $label: ${e.message}")
-      throw ProgramResult(1)
+      throw CommandFailed(INTERNAL, "Could not delete $label: ${e.message}").because(e)
     }
     success("Deleted $label")
   }

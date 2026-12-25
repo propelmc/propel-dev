@@ -9,9 +9,9 @@ import org.jline.terminal.TerminalBuilder
 import org.jline.utils.NonBlockingReader
 
 /**
- * Production [Terminal] implementation — writes to what `System.out` is when it is made, reads from
- * a lazily-built JLine terminal. A library's own prints can so be kept off the screen
- * ([dev.propelmc.cli.gradle.GradleBridge]) while the CLI's still get there.
+ * Production [Terminal] implementation — draws on `System.err`, reads from a lazily-built JLine
+ * terminal. What programs read goes to what `System.out` is when this is made, so that a library's
+ * own prints can be kept out of it ([dev.propelmc.cli.gradle.GradleBridge]).
  *
  * Exactly one instance exists in a running CLI process, constructed in `main` and threaded through
  * every command and helper. Single-writer by convention: [TerminalUI] and [InteractivePrompts] each
@@ -31,9 +31,11 @@ class AnsiTerminal : Terminal {
     private const val DEFAULT_WIDTH = 80
   }
 
+  private val screen: PrintStream = System.err
   private val out: PrintStream = System.out
 
-  override val isTty: Boolean = Platform.isTerminal
+  override val isTty: Boolean
+    get() = Platform.isTerminal
 
   override val width: Int
     get() = jline().size.columns.takeIf { it > 0 } ?: DEFAULT_WIDTH
@@ -47,8 +49,8 @@ class AnsiTerminal : Terminal {
             ?: TerminalBuilder.builder()
                 .system(true)
                 .dumb(true)
-                // JLine closes this one in a shutdown hook of its own, while the session still has
-                // things to say on the other.
+                // Where everything is drawn. JLine closes it in a shutdown hook of its own, so
+                // whoever has something to say at the end says it before the program exits.
                 .systemOutput(TerminalBuilder.SystemOutput.SysErrOrSysOut)
                 // Or JLine takes the JVM's own handler away, and Ctrl-C ends it without its hooks.
                 .nativeSignals(false)
@@ -57,15 +59,20 @@ class AnsiTerminal : Terminal {
       }
 
   override fun write(text: String) {
-    out.print(text)
+    screen.print(text)
   }
 
   override fun writeLine(text: String) {
+    screen.println(text)
+  }
+
+  override fun writeData(text: String) {
     out.println(text)
+    out.flush()
   }
 
   override fun flush() {
-    out.flush()
+    screen.flush()
   }
 
   override fun enterRawMode(): AutoCloseable {

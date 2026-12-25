@@ -179,6 +179,7 @@ internal abstract class SessionTestBase {
       /** Off, as most tests are about what comes of both layers, whatever is made of them first. */
       smartCold: Boolean = false,
       debounceMs: Long = 0,
+      eula: Boolean = false,
       recipe: PropelToml? = PropelTomlReader.readProject(project),
       propel: () -> PropelClient = host::client,
   ): Running {
@@ -191,6 +192,7 @@ internal abstract class SessionTestBase {
             instant = instant,
             port = port,
             debounceMs = debounceMs,
+            eula = eula,
             parallelStart = parallelStart,
             layered = layered,
             refreshBase = refreshBase,

@@ -1,9 +1,11 @@
 package dev.propelmc.cli.session
 
+import dev.propelmc.cli.commands.CommandFailed
 import dev.propelmc.cli.config.PropelTomlRules
 import dev.propelmc.cli.config.RecipeSynthesizer
 import dev.propelmc.cli.propel.HostAddress
 import dev.propelmc.cli.propel.Instance
+import dev.propelmc.cli.propel.PropelApiException
 import java.io.IOException
 
 /**
@@ -38,14 +40,15 @@ internal class ServerPorts(private val game: PortRelay?) : AutoCloseable {
    * For a server that is about to be connected to. Where Propel runs in a virtual machine, its
    * ports are only passed on to this one, and nothing stopped a relay from taking one of them. It
    * would then connect to itself, so the extra ones make way, and for [game] this throws a
-   * [SessionFailedException].
+   * [CommandFailed].
    */
   fun check(instance: Instance) {
     val own = instance.ownPorts()
     keepRelays { it !in own }
     val port = game?.address?.port ?: return
     if (port !in own) return
-    throw SessionFailedException(
+    throw CommandFailed(
+        PropelApiException.IN_USE,
         "Port $port is one that Propel uses itself",
         listOf("Choose another one with --port"),
     )

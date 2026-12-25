@@ -129,8 +129,8 @@ class EarlyStartTest {
 
   @Test
   fun `it is wanted unless somebody says no`() {
-    assertTrue(EarlyStart.isWanted(emptyMap()))
-    assertTrue(EarlyStart.isWanted(mapOf("PROPEL_DEV_PARALLEL_START" to "1")))
-    assertFalse(EarlyStart.isWanted(mapOf("PROPEL_DEV_PARALLEL_START" to "0")))
+    assertTrue(EarlyStart.isWanted({ null }))
+    assertTrue(EarlyStart.isWanted(mapOf("PROPEL_DEV_PARALLEL_START" to "1")::get))
+    assertFalse(EarlyStart.isWanted(mapOf("PROPEL_DEV_PARALLEL_START" to "0")::get))
   }
 }

@@ -451,7 +451,7 @@ abstract class PropelClientContract : PropelClientTestBase() {
       assertEquals(544.554171, instance.timingsMs["api_to_ready"])
       assertEquals(HostAddress("127.0.0.1", 25_620), instance.forwarded(25_565))
       assertNull(instance.forwarded(7_173))
-      val sent = daemon.requests.single()
+      val sent = daemon.requests.last()
       assertEquals("POST /v1/instances", sent.toString())
       assertEquals(
           JsonParser.parseString(

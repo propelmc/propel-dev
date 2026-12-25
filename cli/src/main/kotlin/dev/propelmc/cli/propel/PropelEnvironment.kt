@@ -4,6 +4,7 @@ import dev.propelmc.cli.util.Platform
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * What Propel Dev takes from its environment. `propel` runs `propel dev …` as `propel-dev …` with
@@ -20,6 +21,9 @@ import java.nio.file.Path
  * | `PROPEL_QUIET`   | `--quiet`: no header, nor what only decorates (`TerminalUI`)     |
  * | `PROPEL_VERBOSE` | how many `-v`: the runtime's own words below an error            |
  *
+ * The last four are also options of every command, which [set] them here, so that there is one
+ * place to look at. Empty and `0` mean no.
+ *
  * Run on its own, Propel Dev finds `propel-engine` on the `PATH`. Where the runtime answers, and
  * with which token, is only the runtime's to say ([PropelConnection]), unless `PROPEL_HOST` says it
  * and `PROPEL_API_TOKEN` has the token, as in CI or for a runtime on another machine ([direct]).
@@ -33,21 +37,30 @@ internal class PropelEnvironment(
     private val userHome: String? = System.getProperty("user.home"),
 ) {
   private val isWindows = osName.startsWith("Windows", ignoreCase = true)
+  private val asked = ConcurrentHashMap<String, String>()
+
+  /** What the command line says, by the name of the variable that it wins over. */
+  val fromCommandLine: Map<String, String>
+    get() = asked
+
+  fun set(name: String, value: String) {
+    asked[name] = value
+  }
 
   /** `PROPEL_HOST`, or null when this machine's own runtime is meant. */
   val explicitHost: String?
-    get() = variable("PROPEL_HOST")
+    get() = variable(HOST)
 
   /** Whether `--json` was asked for. */
   val json: Boolean
-    get() = isSet("PROPEL_JSON")
+    get() = isSet(JSON)
 
   val quiet: Boolean
-    get() = isSet("PROPEL_QUIET")
+    get() = isSet(QUIET)
 
   /** How many `-v`; 0 without. */
   val verbose: Int
-    get() = variable("PROPEL_VERBOSE")?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+    get() = variable(VERBOSE)?.toIntOrNull()?.coerceAtLeast(0) ?: 0
 
   /**
    * The runtime's program: `PROPEL_ENGINE`, else the first `propel-engine` in an absolute directory
@@ -99,7 +112,8 @@ internal class PropelEnvironment(
         )
       }
 
-  private fun variable(name: String): String? = env(name)?.takeIf { it.isNotEmpty() }
+  /** Null also for one that is empty. */
+  fun variable(name: String): String? = (asked[name] ?: env(name))?.takeIf { it.isNotEmpty() }
 
   private fun isSet(name: String) = variable(name).let { it != null && it != "0" }
 
@@ -118,10 +132,15 @@ internal class PropelEnvironment(
     return trimmed
   }
 
-  private companion object {
-    const val ENGINE = "propel-engine"
-    const val BYTE_ORDER_MARK = '\uFEFF'
-    const val MIN_HEADER_CHAR = 0x20
-    const val DEL_CHAR = 0x7F
+  companion object {
+    const val HOST = "PROPEL_HOST"
+    const val JSON = "PROPEL_JSON"
+    const val QUIET = "PROPEL_QUIET"
+    const val VERBOSE = "PROPEL_VERBOSE"
+
+    private const val ENGINE = "propel-engine"
+    private const val BYTE_ORDER_MARK = '\uFEFF'
+    private const val MIN_HEADER_CHAR = 0x20
+    private const val DEL_CHAR = 0x7F
   }
 }

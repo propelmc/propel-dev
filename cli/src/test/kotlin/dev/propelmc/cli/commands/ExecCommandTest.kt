@@ -1,8 +1,6 @@
 package dev.propelmc.cli.commands
 
-import com.github.ajalt.clikt.core.CliktError
 import com.github.ajalt.clikt.testing.CliktCommandTestResult
-import com.github.ajalt.clikt.testing.test
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import dev.propelmc.cli.propel.CreateSnapshotRequest
@@ -24,6 +22,7 @@ import dev.propelmc.cli.ui.assertViewClosed
 import java.io.IOException
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -50,7 +49,7 @@ class ExecCommandTest : RenderTestBase() {
   ): CliktCommandTestResult {
     val (ui, screen) = newUi(isTty = false)
     terminal = screen
-    return ExecCommand(ui, environment, propel).test(*args)
+    return ExecCommand(ui, environmentOf(environment), propel).result(*args)
   }
 
   /** A session that has come to rest with a server that answers [lines]. */
@@ -77,13 +76,18 @@ class ExecCommandTest : RenderTestBase() {
 
   private fun json(text: String): JsonObject = JsonParser.parseString(text).asJsonObject
 
-  private fun printed() = terminal.writes.joinToString("\n") { it.trimEnd() }.trim()
+  /** What a script reads. */
+  private fun printed() = terminal.data.joinToString("\n")
+
+  /** What is for people alone. */
+  private fun drawn() = terminal.writes.joinToString("\n") { it.trimEnd() }.trim()
 
   @Test
   fun `prints what the server logged and nothing else`() {
     serverThatSays("[12:00:00 INFO]: one", "[12:00:00 INFO]: two")
     assertEquals(0, run("shop list").statusCode)
     assertEquals("[12:00:00 INFO]: one\n[12:00:00 INFO]: two", printed())
+    assertEquals(emptyList<String>(), terminal.writes)
   }
 
   @Test
@@ -102,6 +106,7 @@ class ExecCommandTest : RenderTestBase() {
         "no shops",
     )
     terminal.assertViewClosed()
+    assertEquals("", printed())
   }
 
   @Test
@@ -172,22 +177,35 @@ class ExecCommandTest : RenderTestBase() {
     assertEquals(0, old.statusCode)
     assertEquals("old", printed())
     val note = Regex("The last build failed, so this is from the code of 3m\\d\\ds ago")
-    assertTrue(note.matches(old.stderr.trim()), old.stderr)
+    assertTrue(note.containsMatchIn(drawn()), drawn())
 
     val unmatched = run("list", "--allow-old", "--expect", "new", "--timeout", "50ms")
     assertEquals(10, unmatched.statusCode)
-    assertTrue(note.matches(unmatched.stderr.trim()), unmatched.stderr)
+    assertTrue(note.containsMatchIn(drawn()), drawn())
+  }
+
+  @Test
+  fun `only the end of a long build is shown, but every problem of a recipe`() {
+    val lines = (1..20).map { "line $it." }
+    fun shownOf(code: String): List<String> {
+      sessionWith(SessionRecord(problem = RoundProblem(code, "it failed", lines)))
+      run("list")
+      lock?.close()
+      return lines.filter { it in drawn() }
+    }
+    assertEquals(lines.takeLast(15), shownOf(RoundProblem.BUILD_FAILED))
+    assertEquals(lines, shownOf("recipe_invalid"))
   }
 
   @Test
   fun `with nothing old about it, --allow-old says nothing`() {
     serverThatSays("new")
-    val result = run("list", "--allow-old")
+    run("list", "--allow-old")
     assertEquals("new", printed())
-    assertEquals("", result.stderr)
+    assertEquals("", drawn())
     val unmatched = run("list", "--allow-old", "--expect", "old", "--timeout", "50ms")
     assertEquals(10, unmatched.statusCode)
-    assertEquals("", unmatched.stderr)
+    assertFalse("so this is from the code" in drawn(), drawn())
   }
 
   @Test
@@ -197,7 +215,7 @@ class ExecCommandTest : RenderTestBase() {
     for (problem in listOf(null, RoundProblem("build_failed", "The last build failed"))) {
       write(SessionRecord(server = id, problem = problem))
       val answer = run("list", "--allow-old", "--json")
-      assertEquals("", answer.stderr)
+      assertEquals("", answer.stderr + drawn())
       assertEquals(problem != null, json(printed()).get("old_code").asBoolean)
 
       val failed = run("list", "--allow-old", "--json", "--expect", "none", "--timeout", "50ms")
@@ -248,28 +266,21 @@ class ExecCommandTest : RenderTestBase() {
   private fun runAll(vararg args: String): Int {
     val (ui, screen) = newUi(isTty = false)
     terminal = screen
-    val root = DevCommand(ui, newPrompts(screen), environment = emptyMap())
-    return try {
-      root.parseArguments(args.toList())
-      0
-    } catch (e: CliktError) {
-      e.statusCode
-    }
+    return DevCommand(ui, newPrompts(screen), environmentOf()).exitCode(*args)
   }
 
   @Test
-  fun `arguments that it does not take are 14 too, but not those of other commands`() {
+  fun `arguments that it does not take are 14 too`() {
     assertEquals(14, runAll("exec"))
-    terminal.assertEmittedInOrder("missing argument COMMAND", "propel dev exec --help")
+    terminal.assertEmittedInOrder("Missing argument COMMAND", "propel dev exec --help")
     terminal.assertViewClosed()
     assertEquals(14, runAll("exec", "shop", "list"))
     assertEquals(14, runAll("exec", "list", "--bogus"))
     assertEquals(14, runAll("exec", "list", "--bogus", "--json"))
-    assertEquals("", printed(), "that goes to stderr")
+    assertEquals("", printed() + drawn(), "that goes to stderr, as JSON")
     assertEquals(14, runAll("exec", "shop", "list", "--bogus", "--nope"), "several at once")
     terminal.assertEmittedInOrder("--bogus", "--nope", "propel dev exec --help")
     assertEquals(0, runAll("exec", "--help"))
-    assertEquals(1, runAll("clean", "--bogus"))
   }
 
   @Test
@@ -317,9 +328,10 @@ class ExecCommandTest : RenderTestBase() {
             "not_found" to 14,
             "name_conflict" to 14,
             "durable_ineligible" to 14,
+            "cancelled" to 130,
             "internal" to 1,
         )
-    assertEquals(expected, expected.mapValues { (code, _) -> ExecCommand.exitCodeOf(code) })
+    assertEquals(expected, expected.mapValues { (code, _) -> ExitCodes.of(code) })
     assertTrue(run("--help").stdout.contains("--expect"))
   }
 }

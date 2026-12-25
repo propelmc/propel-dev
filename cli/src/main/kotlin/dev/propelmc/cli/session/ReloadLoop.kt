@@ -1,5 +1,6 @@
 package dev.propelmc.cli.session
 
+import dev.propelmc.cli.commands.CommandFailed
 import dev.propelmc.cli.commands.DevOptions
 import dev.propelmc.cli.commands.errorCodeOf
 import dev.propelmc.cli.commands.failureOf
@@ -120,8 +121,8 @@ internal class ReloadLoop(
   // ── Rounds ──────────────────────────────────────────────────────────
 
   /**
-   * Builds the plugin and starts a server with it. Throws a [SessionFailedException] for a project
-   * without a plugin: there is nothing that a session could run.
+   * Builds the plugin and starts a server with it. Throws a [CommandFailed] for a project without a
+   * plugin: there is nothing that a session could run.
    *
    * If an earlier session has left all that a server needs, one starts while Gradle compiles. It is
    * used if the build needs that very server, and is gone by the end of the round if not.
@@ -196,8 +197,8 @@ internal class ReloadLoop(
       is MetadataResult.TaskFailed -> buildFailed(current, began, result.reason)
       MetadataResult.NoPlugin -> {
         val hints = ProjectFiles.wayOut(options.projectDir)
-        if (isFirst) throw SessionFailedException("There is no plugin in this project", hints)
-        problems.say(RoundProblem.BUILD_FAILED, "There is no plugin in this project any more")
+        if (isFirst) throw CommandFailed(PropelApiException.NOT_FOUND, NO_PLUGIN, hints)
+        problems.say(RoundProblem.BUILD_FAILED, "$NO_PLUGIN any more")
         current?.link?.sendStatus(CompanionWire.STATE_ERROR, message = "Build failed")
       }
     }
@@ -333,7 +334,7 @@ internal class ReloadLoop(
     } catch (e: IOException) {
       e.rethrowInterrupt()
       (e as? PropelApiException)?.logTail?.forEach(ui::serverLog)
-      val failure = failureOf(e)
+      val failure = failureOf(e, ui.verbose)
       val lines = (e as? PropelApiException)?.problems.orEmpty() + failure.hints
       problems.say(errorCodeOf(e), failure.headline, lines = lines)
     }
@@ -559,4 +560,8 @@ internal class ReloadLoop(
       FileWatcher.pathOf(options.projectDir.resolve(file.src))
 
   private fun since(began: Long) = formatDurationMs(System.currentTimeMillis() - began)
+
+  private companion object {
+    const val NO_PLUGIN = "There is no plugin in this project"
+  }
 }

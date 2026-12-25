@@ -91,3 +91,18 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: ./scripts/smoke-bundle.ps1 (Get-Item cli/build/dist/propel-dev-*.zip).FullName $env:VERSION
+      # What every module of Propel has to do alike (docs/module-contract.md in propelmc/propel), as
+      # far as that shows without a runtime.
+      - uses: actions/checkout@v5
+        if: runner.os == 'Linux'
+        with:
+          repository: propelmc/propel
+          ref: 7cf4fb2f0b6ddc054dc844c16faa51eea6fc7604
+          path: build/propel
+      - name: module contract
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          mkdir build/module
+          tar -xzf cli/build/dist/propel-dev-*.tar.gz -C build/module
+          build/propel/scripts/check-module.sh build/module/bin/propel-dev

@@ -5,6 +5,7 @@ import dev.propelmc.cli.commands.WarmUp
 import dev.propelmc.cli.config.PropelTomlReader
 import dev.propelmc.cli.config.SnapshotTuning
 import dev.propelmc.cli.propel.PropelClient
+import dev.propelmc.cli.propel.PropelEnvironment
 import dev.propelmc.cli.propel.PropelUnreachableException
 import dev.propelmc.cli.server.DevCache
 import dev.propelmc.cli.server.EmbeddedJars
@@ -18,16 +19,16 @@ internal val testJars by lazy { EmbeddedJars(EmbeddedJars.load().companion, Byte
 internal fun testWarmUp(
     ui: TerminalUI,
     cacheDir: Path,
-    environment: Map<String, String> = emptyMap(),
+    environment: PropelEnvironment = PropelEnvironment({ null }),
     propel: (() -> PropelClient)? = null,
 ) =
     WarmUp(
         ui,
         { propel?.invoke() ?: throw PropelUnreachableException("Propel is not set up") },
+        environment,
         { testJars },
         { DevCache(cacheDir) },
         { SnapshotTuning(vcpus = 2) },
-        environment,
     )
 
 /** What PaperMC would say of any version. */

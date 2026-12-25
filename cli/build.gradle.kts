@@ -28,6 +28,7 @@ dependencies {
   runtimeOnly(libs.jline.terminal.jni)
 
   testImplementation(libs.junit.jupiter)
+  testImplementation(libs.jline.terminal.jni) // For a pseudo terminal.
   testRuntimeOnly(libs.junit.platform.launcher)
 }
 

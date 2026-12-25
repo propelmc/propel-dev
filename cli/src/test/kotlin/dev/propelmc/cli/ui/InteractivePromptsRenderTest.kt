@@ -17,8 +17,8 @@ import org.junit.jupiter.api.Test
  * a [RecordingTerminal], then asserts on the captured [RecordingTerminal.writes] for whole-line
  * output and the [RecordingTerminal.raw] string for partial-line ANSI sequences.
  *
- * `confirm()` and the non-TTY fallbacks read from `System.in` rather than the terminal, so those
- * tests redirect stdin via `System.setIn`.
+ * `confirm()` reads from `System.in` rather than the terminal, so its tests redirect stdin via
+ * `System.setIn`.
  *
  * Tests run with `NO_COLOR=1` so all assertions read as plain text.
  *
@@ -95,25 +95,6 @@ class InteractivePromptsRenderTest {
     assertFalse(t.writes.contains("  ◇  Plugin name:"))
   }
 
-  @Test
-  fun `non-TTY prompt fallback reads from stdin and prints inline default suffix`() {
-    stubStdin("entered\n")
-    val (prompts, t) = newPrompts(FakeReader(emptyList()), isTty = false)
-    val result = prompts.prompt("Author", default = "alex")
-    assertEquals("entered", result)
-    // Fallback writes "  Author (alex): " as a partial write. Check via raw.
-    assertTrue(t.raw.contains("Author"))
-    assertTrue(t.raw.contains("(alex)"))
-  }
-
-  @Test
-  fun `non-TTY prompt fallback returns default on empty input`() {
-    stubStdin("\n")
-    val (prompts, _) = newPrompts(FakeReader(emptyList()), isTty = false)
-    val result = prompts.prompt("Author", default = "alex")
-    assertEquals("alex", result)
-  }
-
   // ── select() ───────────────────────────────────────────────────────
 
   @Test
@@ -188,21 +169,13 @@ class InteractivePromptsRenderTest {
   }
 
   @Test
-  fun `non-TTY select fallback prints numbered list and reads stdin`() {
-    stubStdin("2\n")
+  fun `without a terminal, asking is a mistake of the command that does`() {
+    stubStdin("y\n")
     val (prompts, t) = newPrompts(FakeReader(emptyList()), isTty = false)
-    val idx = prompts.select("Lang", listOf("Java", "Kotlin"))
-    assertEquals(1, idx)
-    assertTrue(t.writes.any { it.contains("1. Java") })
-    assertTrue(t.writes.any { it.contains("2. Kotlin") })
-  }
-
-  @Test
-  fun `non-TTY select fallback returns default on empty input`() {
-    stubStdin("\n")
-    val (prompts, _) = newPrompts(FakeReader(emptyList()), isTty = false)
-    val idx = prompts.select("Lang", listOf("Java", "Kotlin"), default = 1)
-    assertEquals(1, idx)
+    assertThrows(IllegalStateException::class.java) { prompts.prompt("Name", default = "x") }
+    assertThrows(IllegalStateException::class.java) { prompts.select("Lang", listOf("Java")) }
+    assertThrows(IllegalStateException::class.java) { prompts.confirm("Sure?", default = true) }
+    assertEquals("", t.raw)
   }
 
   // ── confirm() ──────────────────────────────────────────────────────

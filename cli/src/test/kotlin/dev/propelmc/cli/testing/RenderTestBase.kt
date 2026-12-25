@@ -1,8 +1,10 @@
 package dev.propelmc.cli.testing
 
-import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.CliktError
-import com.github.ajalt.clikt.core.parse
+import com.github.ajalt.clikt.testing.CliktCommandTestResult
+import com.github.ajalt.clikt.testing.test
+import dev.propelmc.cli.commands.PropelCommand
+import dev.propelmc.cli.propel.PropelEnvironment
 import dev.propelmc.cli.ui.FakeReader
 import dev.propelmc.cli.ui.InteractivePrompts
 import dev.propelmc.cli.ui.RecordingTerminal
@@ -89,13 +91,21 @@ abstract class RenderTestBase {
   }
 
   /** Runs the command as `main` would and returns the exit code. */
-  protected fun CliktCommand.exitCode(vararg args: String): Int =
+  internal fun PropelCommand.exitCode(vararg args: String): Int =
       try {
-        parse(args.toList())
+        parseArguments(args.toList())
         0
       } catch (e: CliktError) {
         e.statusCode
       }
+
+  /** The same, with what it prints without a [TerminalUI]: its help, and failures in JSON. */
+  internal fun PropelCommand.result(vararg args: String): CliktCommandTestResult =
+      test(args.toList()) { parseArguments(it) }
+
+  /** An environment with nothing but [variables] in it. */
+  internal fun environmentOf(variables: Map<String, String> = emptyMap()) =
+      PropelEnvironment(variables::get, "Linux")
 
   /** A file of the project the command runs in. */
   protected fun file(path: String): File = File(canonicalTempDir, path)

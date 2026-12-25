@@ -101,6 +101,15 @@ internal class LayeredSessionTest : SessionTestBase() {
   }
 
   @Test
+  fun `every server is Propel Dev's, also the one that a snapshot is made in`() {
+    beginAndWatch()
+    round(WATCHING) { write("dev/lib.yml", "lib: 2 of them") }
+    val asked = host.spawnRequests
+    assertTrue(asked.any { it.get("name").asString.endsWith("-next") }, "$asked")
+    assertEquals(setOf("dev"), asked.map { it.get("owner")?.asString }.toSet())
+  }
+
+  @Test
   fun `the token that is in the snapshot opens no server of the session's`() {
     beginAndWatch()
     val (builder, server) = host.servers.first() to host.live!!
@@ -370,7 +379,7 @@ internal class LayeredSessionTest : SessionTestBase() {
       gradle.duringBuild = {}
       awaiting("look") { host.calls.any { it.startsWith("GET /v1/snapshots/dev-l1-") } }
       Thread.sleep(50) // In which a server would have come.
-      assertTrue(host.calls.none { "POST" in it || "DELETE" in it }, host.calls.toString())
+      assertEquals(emptyList<String>(), host.changes)
     }
     val events = eventsOf { begin() }
     assertEquals(listOf("spawn snp_1", "install [Lib.jar], waiting []"), events.ofServers().take(2))

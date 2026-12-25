@@ -12,6 +12,7 @@ import dev.propelmc.cli.ui.TerminalUI
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
+import java.lang.module.ModuleFinder
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.jar.JarInputStream
@@ -31,11 +32,11 @@ internal class Doctor(
     private val embedded: () -> EmbeddedJars = EmbeddedJars::load,
     private val buildJdk: () -> BuildJdk.Choice = { BuildJdk(projectDir).choose() },
 ) {
-  enum class Status {
-    PASS,
-    WARN,
-    FAIL,
-    SKIP,
+  enum class Status(val mark: String) {
+    PASS("✓"),
+    WARN("⚠"),
+    FAIL("✗"),
+    SKIP("-"),
   }
 
   class Check(
@@ -71,7 +72,9 @@ internal class Doctor(
               Runtime.version(),
               Path.of(System.getProperty("java.home")),
               bundledRuntime(),
-              hasModule = { ModuleLayer.boot().findModule(it).isPresent },
+              // Not only those that are loaded: Java 22 and later have an empty jdk.crypto.ec,
+              // which nothing loads.
+              hasModule = { ModuleFinder.ofSystem().find(it).isPresent },
           )
 
       /** `runtime/` beside the `lib/` that holds this program's jar, as in a release archive. */
@@ -94,30 +97,19 @@ internal class Doctor(
   /** Prints [checks] and says how it ends: 1 when one failed. */
   fun run(ui: TerminalUI, json: Boolean): Int {
     val checks = checks()
-    if (json) {
-      ui.data(toJson(checks))
-    } else {
-      ui.block {
-        checks.forEach { show(it) }
-        blank()
-        if (checks.none { it.status == Status.FAIL }) success("Propel Dev is ready")
-        else error("Propel Dev has a problem")
-      }
-      ui.endView()
+    val hasFailed = checks.any { it.status == Status.FAIL }
+    if (json) ui.data(toJson(checks))
+    else {
+      checks.flatMap(::linesOf).forEach(ui::data)
+      ui.data(if (hasFailed) "✗ Propel Dev has a problem" else "✓ Propel Dev is ready")
     }
-    return if (checks.any { it.status == Status.FAIL }) 1 else 0
+    return if (hasFailed) 1 else 0
   }
 
-  private fun TerminalUI.show(check: Check) {
-    val line = "${check.title}: ${check.summary}"
-    when (check.status) {
-      Status.PASS -> success(line)
-      Status.WARN -> warning(line)
-      Status.FAIL -> error(line)
-      Status.SKIP -> status(line)
-    }
-    if (check.status == Status.WARN || check.status == Status.FAIL) check.fix?.let(::status)
-    check.detail?.lines()?.forEach(::status)
+  private fun linesOf(check: Check): List<String> {
+    val fix = check.fix.takeIf { check.status == Status.WARN || check.status == Status.FAIL }
+    val more = listOfNotNull(fix) + check.detail?.lines().orEmpty()
+    return listOf("${check.status.mark} ${check.title}: ${check.summary}") + more.map { "  $it" }
   }
 
   // ── Checks ──────────────────────────────────────────────────────────
@@ -261,13 +253,14 @@ internal class Doctor(
     /** `propel update dev` keeps an installation of the same version as it is. */
     const val REINSTALL = "propel uninstall dev, then propel install dev"
 
-    private const val JAVA = "java"
+    /** Each begins with the name of the module that it is a check of. */
+    private const val JAVA = "dev.java"
     private const val JAVA_TITLE = "Java runtime"
-    private const val JARS = "jars"
+    private const val JARS = "dev.jars"
     private const val JARS_TITLE = "Companion and agent"
-    private const val JDK = "jdk"
+    private const val JDK = "dev.jdk"
     private const val JDK_TITLE = "JDK for Gradle"
-    private const val RECIPE = "recipe"
+    private const val RECIPE = "dev.recipe"
     private const val RECIPE_TITLE = "propel.toml"
     private const val PLUGIN_YML = "plugin.yml"
     private val GRADLE_FILES =
