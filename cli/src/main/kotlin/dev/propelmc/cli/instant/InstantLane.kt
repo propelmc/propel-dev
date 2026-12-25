@@ -88,8 +88,9 @@ internal class InstantLane(
           InstantOutcome.Escalate("server JVM reports no redefine capability")
       else -> {
         val candidate = capture(build)
-        val changes = classifier.classify(confirmed, candidate, build.mainClass)
-        when (changes.requirement) {
+        val changes = compare(confirmed, candidate, build.mainClass)
+        when (changes?.requirement) {
+          null -> InstantOutcome.Escalate("could not compare the classes")
           RedefineRequirement.NONE -> InstantOutcome.NoChange
           RedefineRequirement.UNSAFE ->
               InstantOutcome.Escalate(
@@ -101,6 +102,19 @@ internal class InstantLane(
       }
     }
   }
+
+  /**
+   * What changed, or null for classes that the [classifier] has trouble with. A fresh server has
+   * none, so the session goes on.
+   */
+  private fun compare(old: BuildCandidate, new: BuildCandidate, mainClass: String) =
+      try {
+        classifier.classify(old, new, mainClass)
+      } catch (@Suppress("TooGenericExceptionCaught") _: Exception) {
+        null
+      } catch (_: StackOverflowError) {
+        null
+      }
 
   /**
    * One [attempt] and its report: how the phase ended when the lane handled the rebuild, or null

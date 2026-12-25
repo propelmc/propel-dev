@@ -18,6 +18,8 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.objectweb.asm.MethodVisitor
+import org.objectweb.asm.Opcodes
 
 /**
  * Drives [InstantLane.attempt] with all-fake collaborators and real class files on disk: the
@@ -262,6 +264,32 @@ class InstantLaneTest {
 
     val escalate = assertInstanceOf(InstantOutcome.Escalate::class.java, outcome)
     assertTrue(escalate.reason.contains("method helper added"), escalate.reason)
+    assertTrue(setup.server.swaps.isEmpty())
+  }
+
+  @Test
+  fun `a class that cannot be analyzed gets a fresh server`() {
+    // It takes a value that isn't there, which no compiler writes.
+    val body: (MethodVisitor) -> Unit = { code ->
+      code.visitTypeInsn(Opcodes.NEW, "java/lang/Thread")
+      repeat(2) { code.visitInsn(Opcodes.POP) }
+      code.visitMethodInsn(Opcodes.INVOKESTATIC, "a/B", "c", "(Ljava/lang/Object;)V", false)
+      code.visitInsn(Opcodes.RETURN)
+    }
+    val broken =
+        BytecodeFixtures.generateClass(
+            "com/example/Broken",
+            methods = listOf(MethodSpec("f", body = body)),
+        )
+    writeClass("com.example.Broken", broken)
+    writeClass("com.example.Logic", bodyV(1))
+    val setup = setup()
+    seed(setup)
+    writeClass("com.example.Logic", bodyV(2))
+
+    assertNull(run(setup))
+    val said = setup.terminal.writes.joinToString("")
+    assertTrue("could not compare the classes — swapping the server" in said, said)
     assertTrue(setup.server.swaps.isEmpty())
   }
 
