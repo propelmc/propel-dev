@@ -530,7 +530,8 @@ internal class ReloadLoop(
                     mode +
                         (if (banner == InstantBanner.Armed) " + instant" else "") +
                         plan.selection.reason?.let { " ($it)" }.orEmpty(),
-            )
+            ) +
+            listOfNotNull(notices.startingWith(plan)?.let { "Start with it:" to it })
     if (lines == announced) return
     announced = lines
     ui.nextSection()

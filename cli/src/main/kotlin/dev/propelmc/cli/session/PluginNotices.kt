@@ -96,6 +96,16 @@ internal class PluginNotices(
     return look()
   }
 
+  /**
+   * The plugins that start over with the project's on every fresh server of [plan], with why and in
+   * the order in which they do. Null without any, and where only the server can tell.
+   */
+  fun startingWith(plan: Plan): String? {
+    if (plan.isNative) return null
+    val waiting = splitOf(plan, plan.metadata)?.waiting.orEmpty().sortedBy { it.start }
+    return waiting.joinToString { "${it.jar.descriptor.name} (${it.reason})" }.ifEmpty { null }
+  }
+
   private fun neverStart(plan: Plan, base: BaseSnapshot): List<String> {
     if (plan.isNative) return emptyList()
     val now = base.snapshot.id to plan.metadata.descriptor

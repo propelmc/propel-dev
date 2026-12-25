@@ -16,8 +16,11 @@ enum class LateStart {
   @SerializedName("after_plugin") AFTER_PLUGIN,
 }
 
-/** A plugin that is not in the snapshot, and gets its data before it starts. */
-class WaitingJar(val jar: PluginJar, val start: LateStart)
+/**
+ * A plugin that is not in the snapshot, and gets its data before it starts. [reason] tells the user
+ * what it has to do with theirs.
+ */
+class WaitingJar(val jar: PluginJar, val start: LateStart, val reason: String)
 
 /**
  * A server's plugins, each list in the order to load them in: those [staying] start with the
@@ -59,10 +62,14 @@ object PluginClassifier {
             all.map { if (it.name in waiting) checkNotNull(it.whenRunning) else it },
             project,
         )
+    val reasons = started.reasons()
     val (late, early) = graph.inLoadOrder().partition { it.name in waiting }
     return PluginSplit(
         staying = early.map { byName.getValue(it.name) },
-        waiting = late.map { WaitingJar(byName.getValue(it.name), graph.startOf(it)) },
+        waiting =
+            late.map {
+              WaitingJar(byName.getValue(it.name), graph.startOf(it), reasons.getValue(it.name))
+            },
         neverStart = early.filter(started::needsProject).map { byName.getValue(it.name) },
     )
   }

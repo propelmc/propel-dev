@@ -85,6 +85,25 @@ internal class PluginGraph(
     return left.map { it.name }.toSet()
   }
 
+  /**
+   * What each plugin that has to do with the project's has to do with it, for the user: the one
+   * between the two, over as few others as there can be, and which of them builds on the other.
+   */
+  fun reasons(): Map<String, String> {
+    val reasons = mutableMapOf<String, String>()
+    var reached = listOfNotNull(project)
+    while (reached.isNotEmpty()) {
+      reached = reached.flatMap { at ->
+        fun new(found: List<PluginDescriptor>, reason: String) = found.filter {
+          it != project && reasons.putIfAbsent(it.name, reason) == null
+        }
+        new(buildsOn(at), "${at.name} builds on it") +
+            new(all.filter { at in buildsOn(it) }, "builds on ${at.name}")
+      }
+    }
+    return reasons
+  }
+
   /** What [plugin] cannot start without, or would start differently. */
   private fun needs(plugin: PluginDescriptor): List<PluginDescriptor> =
       // One with an early start is enabled before all others. At best it finds them loaded and not
