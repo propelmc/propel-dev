@@ -229,14 +229,21 @@ internal abstract class SessionTestBase {
   /** Does something and waits until the session is done with it, and [ends] as it should. */
   protected fun <T> round(ends: String, act: () -> T): T {
     val before = screen.writes.size
+    val toldBefore = timesToldReady()
     val result = act()
     awaiting("a round that ends with \"$ends\"") {
       screen.writes.drop(before).any { WATCHING in it || WAITING in it }
     }
     val last = screen.writes.drop(before).first { WATCHING in it || WAITING in it }
     assertTrue(ends in last, "ended with \"$last\":\n${screen.raw}")
+    // What the server is told last gets there on its own time.
+    if (ends == WATCHING && host.live?.companion != null) {
+      awaiting("last word to the server") { timesToldReady() > toldBefore }
+    }
     return result
   }
+
+  private fun timesToldReady() = host.events.count { it == "status ready" }
 
   /** Forgets the events so far, does something, and returns the events of the round it starts. */
   protected fun eventsOf(ends: String = WATCHING, act: () -> Unit): List<String> {
