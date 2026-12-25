@@ -517,4 +517,10 @@ drafts the GitHub release; `.github/WORKFLOWS.md` has the secrets.
 - Kotlin with a Java 21 toolchain, formatted by ktfmt; the agent is Java.
 - [Conventional Commits](https://www.conventionalcommits.org/): `feat`, `fix`, `perf`, `refactor`,
   `docs`, `test`, `chore`, `ci`, `build`.
+  The subject, and so a PR's title, says literally what the commit changes: a verb first (add,
+  remove, fix, rename, reduce), then the command, setting or part that changed, in at most 72
+  characters. Someone who doesn't know the reason must still see what was done. The problem behind
+  it, what users notice and what was measured go into the body. So not
+  `fix(exec): run on what was last saved, or fail and say why`, but
+  `fix(exec): wait for pending reloads and fail after a failed build`.
 - No home directories, real names, email addresses or references to private notes in tracked files.
