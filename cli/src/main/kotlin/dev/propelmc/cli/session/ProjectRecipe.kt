@@ -216,7 +216,7 @@ internal class ProjectRecipe(
   fun effective(metadata: ProjectMetadata): PropelToml =
       declared
           ?: StarterRecipe.recipe(
-              ServerSource.Managed(paperOf(metadata) ?: Versions.PAPER_DEFAULT),
+              ServerSource.Managed(paperOf(metadata) ?: Versions.PAPER_UNNAMED),
               eula = true,
           )
 

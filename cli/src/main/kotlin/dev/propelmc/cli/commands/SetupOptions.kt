@@ -15,7 +15,7 @@ internal fun ParameterHolder.paperOption(help: String) =
     option("--paper", help = help, metavar = "version").convert {
       val (version, build) =
           PAPER.matchEntire(it)?.destructured
-              ?: fail("\"$it\" is not a version of Paper, like 1.21.11 or paper@1.21.11")
+              ?: fail("\"$it\" is not a version of Paper, like 26.3 or paper@26.3")
       ServerSource.Managed(version, build.toLongOrNull())
     }
 

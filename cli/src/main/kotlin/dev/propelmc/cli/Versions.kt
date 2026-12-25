@@ -1,22 +1,35 @@
 package dev.propelmc.cli
 
+import java.lang.module.ModuleDescriptor.Version
+
 /** The versions a new project is created with. Each is the project's to change afterwards. */
 internal object Versions {
-  /** Offered by `new`, newest first; pinned, because a template is only tested against these. */
+  /** What a new project was tried with, and `:cli:liveTest` passes on. The newest is first. */
   val PAPER = listOf("26.3", "1.21.11")
 
-  /** What the companion is built and tested against. */
-  const val PAPER_DEFAULT = "1.21.11"
+  /** For a new project. */
+  val PAPER_DEFAULT = PAPER.first()
+
+  /**
+   * For a project that is there and doesn't say which Paper it is for. This one stays: on a newer
+   * Paper, its dev world would be converted, and no longer open on this one.
+   */
+  const val PAPER_UNNAMED = "1.21.11"
 
   const val KOTLIN = "2.3.20"
   const val SHADOW = "9.4.1"
   const val JUNIT = "6.0.3"
   const val FOOJAY = "1.0.0"
 
+  /** The GitHub action that installs Propel. This tag moves on with each release. */
+  const val PROPEL_ACTION = "v0"
+
   /** From 26.1 on, Paper versions are calendar years and need Java 25. */
   private const val FIRST_CALENDAR_MAJOR = 26
   private const val CALENDAR_JAVA = 25
-  private const val EARLIER_JAVA = 21
+  private const val JAVA_BEFORE = 21
+  private const val OLDEST_JAVA = 17
+  private val FIRST_ON_JAVA_21 = Version.parse("1.20.5")
 
   /** MockBukkit publishes one artifact per Minecraft line. */
   private val MOCKBUKKIT =
@@ -29,7 +42,13 @@ internal object Versions {
   fun paperApi(minecraft: String): String =
       if (isCalendar(minecraft)) "$minecraft.build.+" else "$minecraft-R0.1-SNAPSHOT"
 
-  fun java(minecraft: String): Int = if (isCalendar(minecraft)) CALENDAR_JAVA else EARLIER_JAVA
+  /** The Java that [minecraft] needs, and so the newest that its server can load a plugin for. */
+  fun java(minecraft: String): Int =
+      when {
+        isCalendar(minecraft) -> CALENDAR_JAVA
+        Version.parse(minecraft) >= FIRST_ON_JAVA_21 -> JAVA_BEFORE
+        else -> OLDEST_JAVA
+      }
 
   /** MockBukkit's coordinates for [minecraft], or null when it has no release for it. */
   fun mockbukkit(minecraft: String): String? {

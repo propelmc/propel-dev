@@ -70,9 +70,10 @@ internal class WarmCommand(
     }
     if (ProjectFiles.isGradleProject(projectDir)) {
       ui.block {
-        warning("No Paper version found in the build, so this is for ${Versions.PAPER_DEFAULT}")
+        warning("No Paper version found in the build, so this is for ${Versions.PAPER_UNNAMED}")
         status("Build the project first, or name another one with --paper")
       }
+      return Versions.PAPER_UNNAMED
     }
     return Versions.PAPER_DEFAULT
   }

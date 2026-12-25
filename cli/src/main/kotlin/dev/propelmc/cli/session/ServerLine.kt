@@ -8,9 +8,9 @@ import java.time.DateTimeException
 import java.time.Instant
 
 /**
- * What the server from [snapshot] for [plan] is, for the user: `paper@1.21.11#69 · 1.5 GiB, 4
- * CPUs`. A plugin can feel all of that. Where the size is from [tuning], and so not Propel's own
- * default, it also says where to change it.
+ * What the server from [snapshot] for [plan] is, for the user: `paper@26.3#278 · 1.5 GiB, 4 CPUs`.
+ * A plugin can feel all of that. Where the size is from [tuning], and so not Propel's own default,
+ * it also says where to change it.
  */
 internal fun serverLine(plan: Plan, snapshot: Snapshot, tuning: SnapshotTuning): String {
   val (memoryMib, vcpus) = snapshot.fingerprint

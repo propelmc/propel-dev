@@ -16,7 +16,18 @@ internal data class ProjectSpec(
     val paper: ServerSource.Managed,
     val kotlin: Boolean,
     val eula: Boolean,
-)
+    /** Whether it gets what tests it without anybody there: the workflow and `AGENTS.md`. */
+    val ci: Boolean = true,
+) {
+  /** The plugin's command. The server's own keep their names, or are gone if they don't. */
+  val command = if (name in ServerCommands.ALL) "$name-plugin" else name
+
+  /** The repository that the project is to be a part of: GitHub looks for workflows at its top. */
+  val repository =
+      generateSequence(dir.absoluteFile.parentFile, File::getParentFile).find {
+        File(it, ".git").exists()
+      }
+}
 
 /** Writes a new project, or nothing: whatever stops it half-way, the directory is removed again. */
 internal class ProjectScaffolder(
@@ -56,7 +67,13 @@ internal class ProjectScaffolder(
       put("settings.gradle.kts", ProjectTemplates.settingsGradle(spec.name))
       put(PropelToml.FILE_NAME, StarterRecipe.text(spec.paper, spec.eula))
       put(".gitignore", ProjectTemplates.GITIGNORE)
-      put("README.md", ProjectTemplates.readme(spec.displayName))
+      put("README.md", ProjectTexts.readme(spec))
+      if (spec.ci) {
+        if (spec.repository == null) {
+          put(".github/workflows/test.yml", ProjectTexts.workflow(spec))
+        }
+        put("AGENTS.md", ProjectTexts.agents(spec))
+      }
       put("src/main/resources/plugin.yml", ProjectTemplates.pluginYml(spec))
       put("src/main/resources/config.yml", "# ${spec.displayName} configuration\n")
       put(

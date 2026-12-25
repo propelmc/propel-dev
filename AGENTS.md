@@ -23,8 +23,9 @@ What all modules of Propel do alike is in `docs/module-contract.md` of `propelmc
 exit codes, what goes to stdout, the words, the hints. **Look there before you add an option, an error or a
 message.** CI runs its `scripts/check-module.sh` on the release archive.
 
-A user's project knows nothing of Propel Dev, and builds without it. Never have a build, a template or a
-message ask for a Gradle plugin of ours.
+A user's project knows nothing of Propel Dev, and builds without it: only the workflow and the `AGENTS.md`
+that `new` writes name Propel, to try the plugin. Never have a build, a template or a message ask for a
+Gradle plugin of ours.
 
 ## Build & test
 
@@ -526,7 +527,10 @@ written by hand are fine for edge cases only.
   unloads or remaps, so a change there also needs `:cli:liveTest`, on a Paper of each world layout
   (26.3 and 1.21.11). `LiveSessionTest` goes through the steps with a snapshot that is built as a whole,
   for which 26.3 starts the server once, and 1.21.11 twice. `LiveLayersTest` runs whole sessions in
-  layers, one that comes to them from a cold start, and one that has to do without them. What it does not implement skips a test instead of failing it.
+  layers, one that comes to them from a cold start, and one that has to do without them. What MockBukkit does
+  not implement skips a test instead of failing it.
+- A newer Paper goes into `Versions.PAPER` once `:cli:liveTest` passes on it, and a new project in Java and in
+  Kotlin builds for it. The first in that list is what new projects get, and all examples name it.
 
 ## Packaging
 

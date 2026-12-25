@@ -47,7 +47,7 @@ internal object StarterRecipe {
   /**
    * The Minecraft version of a project without a `propel.toml`: the one that its build names, or
    * else the one that its [last build][metadata] found. Null when neither says, which is when
-   * [Versions.PAPER_DEFAULT] has to do.
+   * [Versions.PAPER_UNNAMED] has to do.
    */
   fun versionOf(projectDir: File, metadata: ProjectMetadata?): String? =
       PaperVersionDetector.detect(projectDir) ?: metadata?.paperVersion?.ifEmpty { null }

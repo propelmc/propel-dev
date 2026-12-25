@@ -229,12 +229,12 @@ class WarmCommandTest : RenderTestBase() {
   }
 
   @Test
-  fun `without a version it is the one of the build, or the usual one`() {
+  fun `without a version it is the one of the build, or outside a project that of a new one`() {
     newCommand().first.exitCode("--eula")
     write("build.gradle.kts", "compileOnly(\"io.papermc.paper:paper-api:26.1.2.build.+\")")
     newCommand().first.exitCode("--eula")
     assertEquals(
-        listOf("paper@1.21.11", "paper@26.1.2"),
+        listOf("paper@26.3", "paper@26.1.2"),
         host.recipes.map { PropelTomlReader.read(it).server.type },
     )
   }
@@ -255,6 +255,7 @@ class WarmCommandTest : RenderTestBase() {
     val (cmd, t) = newCommand()
     assertEquals(0, cmd.exitCode("--eula"))
     t.assertEmittedInOrder("No Paper version found in the build", "--paper", "Snapshot ready")
+    assertEquals("paper@1.21.11", PropelTomlReader.read(host.recipes.single()).server.type)
   }
 
   @Test
