@@ -428,10 +428,12 @@ The README has them for the user, under "Switches for trouble".
 - **Only who may write to the project has its session do something.** The loopback port is open to every user
   of the machine and to any page in a browser, so all that a connection to it brings about is a look at the
   files. A new request needs its file in `SessionRequest`, never a word on the port.
-- **`propel dev --detach` leaves a session that is ready, or none.** Whoever is told that it failed has
-  nothing to stop. The session in the background ends by itself when its first round comes to nothing, before
-  its record says so to anybody, and its error and exit code are the command's. Of several at once, one
-  starts the session and the others wait for it: they never end one that they did not start.
+- **`propel dev --detach` leaves a session that is ready, or none,** or with `timeout` one that will be either.
+  Whoever is told that it failed has nothing to stop. The session in the background ends by itself when its
+  first round comes to nothing, and its error and exit code are the command's. Whoever asks later finds the
+  reason in the record that it leaves (`start_problem`). Of several at once, one starts the session and the
+  others wait for it: they never end one that they did not start, and each is told whether it did
+  (`started`), so that no script ends the session that somebody has open in a terminal.
 - **A request to a session is done or refused, never taken for another one.** `ask` has made sure that the
   session took its file. A round deals with all that came at once, and the one that takes the most away wins.
 - **One load per server**, of the plugin and of each that waits for it. There is no unload, and there

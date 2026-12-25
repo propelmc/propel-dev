@@ -4,6 +4,7 @@ import dev.propelmc.cli.testing.FakeCompanion
 import dev.propelmc.cli.testing.SessionTestBase
 import dev.propelmc.cli.testing.freePort
 import dev.propelmc.cli.testing.loopbackServer
+import dev.propelmc.cli.util.TimeLimit
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -152,7 +153,11 @@ internal class RunningSessionTest : SessionTestBase() {
     host.buildGate = CountDownLatch(1)
     begin()
     awaiting("a snapshot") { SessionRecord.read(project)?.doing == "Preparing the snapshot" }
-    for (ask in listOf<() -> Unit>({ other.ready(300) }, { other.reload(limitMs = 300) })) {
+    for (ask in
+        listOf<() -> Unit>(
+            { other.ready(TimeLimit(300)) },
+            { other.reload(limit = TimeLimit(300)) },
+        )) {
       val began = System.nanoTime()
       val refusal = refusal(ask)
       assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began) in 300..3_000)
@@ -164,7 +169,7 @@ internal class RunningSessionTest : SessionTestBase() {
     save(1, "added")
     assertEquals("Preparing the snapshot", other.now().doing)
     host.buildGate.countDown()
-    val session = other.ready(20_000)
+    val session = other.ready(TimeLimit(20_000))
     assertEquals(host.live?.id, session.server)
     assertNull(session.doing)
     assertSaid("Reloading on a fresh server")
@@ -258,6 +263,24 @@ internal class RunningSessionTest : SessionTestBase() {
           assertTrue(SessionRequest.STOP.take(project))
           // The next one has begun by the time that anybody looks.
           write(".propel/session.json", """{"working":true,"pid":1}""")
+          lock.close()
+        }
+      }
+      assertNull(other.stop())
+      end.soon()
+    }
+  }
+
+  @Test
+  fun `one that fails as it is asked to end had no world to lose`() {
+    val lock = checkNotNull(SessionLock.take(project))
+    loopbackServer().use { server ->
+      val keeper = SessionRecord.Keeper(project, ui, server.localPort)
+      keeper.write(SessionRecord(working = true))
+      val end = CompletableFuture.runAsync {
+        server.accept().use {
+          assertTrue(SessionRequest.STOP.take(project))
+          keeper.write(SessionRecord(startProblem = RoundProblem("build_failed", "no")))
           lock.close()
         }
       }

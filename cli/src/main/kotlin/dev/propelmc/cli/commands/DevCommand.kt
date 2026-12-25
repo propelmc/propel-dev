@@ -20,6 +20,7 @@ import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.RequestedMode
 import dev.propelmc.cli.gradle.GradleBridge
 import dev.propelmc.cli.gradle.PaperVersionDetector
+import dev.propelmc.cli.propel.PropelApiException
 import dev.propelmc.cli.propel.PropelClient
 import dev.propelmc.cli.propel.PropelConnection
 import dev.propelmc.cli.propel.PropelEnvironment
@@ -34,6 +35,7 @@ import dev.propelmc.cli.session.SessionOptions
 import dev.propelmc.cli.session.SessionServices
 import dev.propelmc.cli.ui.InteractivePrompts
 import dev.propelmc.cli.ui.TerminalUI
+import dev.propelmc.cli.util.TimeLimit
 import dev.propelmc.cli.watch.FileWatcher
 import java.io.File
 import java.io.IOException
@@ -84,8 +86,8 @@ internal class DevCommand(
     propel: ((String) -> Unit) -> PropelClient = PropelConnection(environment)::open,
     private val services: SetupServices = SetupServices(WarmUp(ui, propel, environment)),
     private val doctor: () -> Doctor = { Doctor(File(System.getProperty("user.dir"))) },
-    private val startInBackground: StartInBackground = { directory, args, show ->
-      BackgroundSession(directory, BackgroundSession.commandFor(args), show).start()
+    private val startInBackground: StartInBackground = { directory, args, limit, show ->
+      BackgroundSession(directory, BackgroundSession.commandFor(args), show).start(limit)
     },
     private val startSession: (DevOptions) -> Unit = {
       runSession(it, ui, prompts, SessionServices(GradleBridge(it.projectDir, ui), propel))
@@ -103,6 +105,9 @@ internal class DevCommand(
               help = "Have it run in the background, and return once the server is ready",
           )
           .flag()
+
+  private val timeout by
+      durationOption("--timeout", "How long to wait with --detach (default: no limit)")
 
   /** What [detach] starts has this instead. */
   private val isDetached by option(Detach.IS_DETACHED, hidden = true).flag()
@@ -177,11 +182,12 @@ internal class DevCommand(
   }
 
   private fun session() {
+    val limit = limit()
     if (detach && inJson) ui.quiet = true // Its answer and an error are all that is printed.
     if (!isDetached) ui.header(Versions.propelDev())
     val projectDir = File(System.getProperty("user.dir"))
     requirePlugin(projectDir)
-    if (detach) return detach(projectDir)
+    if (detach) return detach(projectDir, limit)
     try {
       if (isDetached && SessionLock.isHeld(projectDir)) throw AlreadyRuns(projectDir)
       run(projectDir)
@@ -190,11 +196,18 @@ internal class DevCommand(
     }
   }
 
-  private fun detach(projectDir: File) {
+  private fun limit(): TimeLimit {
+    if (timeout != null && !detach && !isDetached) {
+      throw CommandFailed(PropelApiException.INVALID_ARGUMENT, "--timeout only goes with --detach")
+    }
+    return TimeLimit(timeout)
+  }
+
+  private fun detach(projectDir: File, limit: TimeLimit) {
     val typed = arguments.map { it.substringBefore('=') }
     val asked = SessionOptions.of(options(projectDir, null)).filterKeys { it in typed }
     val printError = { error: String -> echo(error, err = true) }.takeIf { inJson }
-    Detach(ui, projectDir, startInBackground, printError).run(arguments, asked) {
+    Detach(ui, projectDir, startInBackground, printError).run(arguments, asked, limit) {
       requireEula(projectDir, readRecipe(projectDir))
     }
   }

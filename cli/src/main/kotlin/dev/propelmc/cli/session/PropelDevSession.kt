@@ -90,6 +90,9 @@ internal class PropelDevSession(
    */
   private var goesOn = !options.inBackground
 
+  /** Why it ended before that, for those who ask later ([SessionRecord.startProblem]). */
+  private var startProblem: RoundProblem? = null
+
   /** What takes a while just now, for the [record]. */
   private var doing: String? = null
 
@@ -118,6 +121,11 @@ internal class PropelDevSession(
       work()
     } catch (e: InterruptedException) {
       if (!synchronized(lock) { stopping }) throw e
+    } catch (e: CommandFailed) {
+      val isEnded = goesOn || synchronized(lock) { stopping } // Nobody asks what became of those.
+      val problem = startProblem ?: RoundProblem(e.code, e.message, e.lines + e.hints)
+      startProblem = problem.takeUnless { isEnded }
+      throw e
     } finally {
       // From here on nobody may break off what saves the world.
       synchronized(lock) { worker = null }
@@ -211,7 +219,12 @@ internal class PropelDevSession(
       sayWorking()
       body().also {
         latest = loop.record()
-        latest.trouble?.takeUnless { goesOn }?.let { throw Detach.failed(it) }
+        latest.trouble
+            ?.takeUnless { goesOn }
+            ?.let {
+              startProblem = it
+              throw Detach.failed(it)
+            }
         sayDone()
       }
     }
@@ -299,8 +312,13 @@ internal class PropelDevSession(
     val startedWith = SessionOptions.of(options)
     val keeper = SessionRecord.Keeper(options.projectDir, ui, requests.port, startedWith)
     record = keeper
-    // `propel dev stop` finds it if the world could not be saved.
-    AutoCloseable { if (isWorldSaved) keeper.close() else keeper.write(latest) }.closedAtTheEnd()
+    // What is left behind is for `propel dev stop`, and for whoever asks what became of the start.
+    AutoCloseable {
+          val why = startProblem
+          if (why != null) keeper.write(SessionRecord(startProblem = why))
+          else if (isWorldSaved) keeper.close() else keeper.write(latest)
+        }
+        .closedAtTheEnd()
     sayWorking()
     ui.onStep = ::sayWorking
     AutoCloseable { ui.onStep = {} }.closedAtTheEnd()

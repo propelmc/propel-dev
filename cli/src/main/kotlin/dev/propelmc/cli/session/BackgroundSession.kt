@@ -1,6 +1,7 @@
 package dev.propelmc.cli.session
 
 import dev.propelmc.cli.util.Platform
+import dev.propelmc.cli.util.TimeLimit
 import java.io.File
 import java.lang.ProcessBuilder.Redirect
 import java.nio.file.Files
@@ -16,22 +17,23 @@ internal class BackgroundSession(
     private val command: List<String>,
     private val show: (String) -> Unit,
 ) {
-  /** How it went: [session] is ready, or has ended with [exitCode]. */
+  /** How it went: [session] is ready, or still working, or has ended with [exitCode]. */
   class Start(val session: SessionRecord?, val exitCode: Int)
 
   private val said = LineReader()
 
   /**
-   * Starts it and waits until it is ready, however long that takes. If its first round comes to
-   * nothing, it ends by itself ([dev.propelmc.cli.commands.DevOptions.inBackground]).
+   * Starts it and waits until it is ready, or until [limit] is over: then it goes on without
+   * anybody waiting. If its first round comes to nothing, it ends by itself in either case
+   * ([dev.propelmc.cli.commands.DevOptions.inBackground]).
    */
-  fun start(): Start {
+  fun start(limit: TimeLimit = TimeLimit()): Start {
     val program =
         ProcessBuilder(command).directory(projectDir).redirectOutput(Redirect.DISCARD).start()
     program.outputStream.close()
     val cancel = Thread({ end(program) }, "background-session-cancel")
     Runtime.getRuntime().addShutdownHook(cancel)
-    val session = firstRest(program)
+    val session = firstRest(program, limit)
     try {
       Runtime.getRuntime().removeShutdownHook(cancel)
     } catch (_: IllegalStateException) {
@@ -42,14 +44,19 @@ internal class BackgroundSession(
   }
 
   /** Null when it has ended before. */
-  private fun firstRest(program: Process): SessionRecord? {
+  private fun firstRest(program: Process, limit: TimeLimit): SessionRecord? {
+    val beginning = TimeLimit(BEGIN_MS)
     while (true) {
       // Both before what it says is read, which has all of that then.
       val isOver = !program.isAlive
-      val session = recordOf(program)?.takeUnless { it.working }
+      val session = recordOf(program)
       showWhatCame(program)
       if (isOver) return null
-      if (session != null) return session
+      if (session != null && !session.working && session.startProblem == null) return session
+      // Whoever asks next is to find it, so it has the time to begin.
+      if (limit.isOver && (session != null || beginning.isOver)) {
+        return SessionRecord(working = true, doing = session?.doing)
+      }
       Thread.sleep(LOOK_MS)
     }
   }
@@ -76,6 +83,9 @@ internal class BackgroundSession(
   companion object {
     private const val LOOK_MS = 50L
     private const val END_MS = 30_000L
+
+    /** What it takes at the most until it says anything of itself, unless it hangs. */
+    private const val BEGIN_MS = 10_000L
 
     /**
      * What runs this program again with [args], out of the reach of the terminal: `setsid` has it

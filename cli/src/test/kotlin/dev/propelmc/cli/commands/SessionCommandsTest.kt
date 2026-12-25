@@ -169,6 +169,22 @@ class SessionCommandsTest : RenderTestBase() {
     }
   }
 
+  @Test
+  fun `one in the background that never was ready is gone, but not without a word`() {
+    endedWith(SessionRecord(startProblem = broken))
+    for (command in listOf("status", "reload")) {
+      assertEquals(12, run(command).statusCode)
+      terminal.assertEmittedInOrder(
+          "The last 'propel dev --detach' did not get ready: The last build failed",
+          "A.java:3: no",
+          "Nothing runs in the background now. Put that right and start it again",
+      )
+      assertEquals("build_failed", errorOf(run(command, "--json")).get("code").asString)
+    }
+    assertEquals(0, run("stop", "--json").statusCode)
+    assertEquals("""{"stopped":false}""", printed())
+  }
+
   // ── reload ──────────────────────────────────────────────────────────
 
   /** A session in the background may be told to answer so, and `logs` is where people look. */

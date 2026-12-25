@@ -3,6 +3,7 @@ package dev.propelmc.cli.session
 import dev.propelmc.cli.config.HumanDuration
 import dev.propelmc.cli.propel.PropelApiException
 import dev.propelmc.cli.util.Platform
+import dev.propelmc.cli.util.TimeLimit
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -15,19 +16,26 @@ internal class NoServerException(
     val hint: String,
     /** What the session says while it is still working. */
     val session: SessionRecord? = null,
-    /** Whether there is a session at all. */
-    val isThere: Boolean = true,
+    /** There is none, and no word of what became of the last one. Another one can be started. */
+    val isNone: Boolean = false,
 ) : Exception(problem.message) {
   companion object {
-    fun noSession() =
-        NoServerException(
-            RoundProblem(
-                PropelApiException.NOT_FOUND,
-                "No 'propel dev' is running in this project",
-            ),
-            "Start one there with 'propel dev'",
-            isThere = false,
-        )
+    /** What to do when a session in the background has ended before it was ready. */
+    const val START_AGAIN = "Nothing runs in the background now. Put that right and start it again"
+
+    /** [last] is what the last one has left behind. */
+    fun noSession(last: SessionRecord?): NoServerException {
+      last?.startProblem?.let {
+        val message = "The last 'propel dev --detach' did not get ready: ${it.message}"
+        return NoServerException(it.copy(message = message), START_AGAIN)
+      }
+      val problem = "No 'propel dev' is running in this project"
+      return NoServerException(
+          RoundProblem(PropelApiException.NOT_FOUND, problem),
+          "Start one there with 'propel dev'",
+          isNone = true,
+      )
+    }
 
     /** It is suspended, or stuck, or cannot write its [SessionRecord], or is of another version. */
     fun silentSession(pid: Long?): NoServerException {
@@ -42,11 +50,11 @@ internal class NoServerException(
       )
     }
 
-    fun stillWorking(session: SessionRecord, limitMs: Long) =
+    fun stillWorking(session: SessionRecord, limit: TimeLimit) =
         NoServerException(
             RoundProblem(
                 PropelApiException.TIMEOUT,
-                "Still working after ${HumanDuration(limitMs)}" +
+                "Still working after ${HumanDuration(limit.ms ?: 0)}" +
                     session.doing?.let { ": $it" }.orEmpty(),
             ),
             "It goes on. 'propel dev status --wait' waits for it again, 'propel dev logs -f' shows it",
@@ -66,35 +74,33 @@ internal class RunningSession(
     if (hasLooked(it)) SessionRecord.read(projectDir) else null
   }
 
-  /** The same once it is done with all that it found, or is still at it when [limitMs] is over. */
-  fun atRest(limitMs: Long = Long.MAX_VALUE): SessionRecord {
-    val began = System.nanoTime()
+  /** The same once it is done with all that it found, or is still at it when [limit] is over. */
+  fun atRest(limit: TimeLimit = TimeLimit()): SessionRecord {
     while (true) {
       val session = now()
-      val left = limitMs - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began)
-      if (!session.working || left <= 0) return session
+      if (!session.working || limit.isOver) return session
       // The next look tells what was saved meanwhile, and that the session is still alive.
-      until(minOf(WORK_MS, left)) { !lastSaid().working }
+      until(minOf(WORK_MS, limit.leftMs)) { !lastSaid().working }
     }
   }
 
   /**
    * The session at rest, on a server with all that was saved before. Throws if it has none, or none
-   * within [limitMs].
+   * within [limit].
    */
-  fun ready(limitMs: Long = Long.MAX_VALUE): SessionRecord {
-    val session = atRest(limitMs)
-    if (session.working) throw NoServerException.stillWorking(session, limitMs)
+  fun ready(limit: TimeLimit = TimeLimit()): SessionRecord {
+    val session = atRest(limit)
+    if (session.working) throw NoServerException.stillWorking(session, limit)
     throw NoServerException(session.trouble ?: return session, session.whatIsLeft())
   }
 
   /** Has it take a fresh server, and returns once that is [ready]. */
   fun reload(
       how: SessionRequest = SessionRequest.RELOAD,
-      limitMs: Long = Long.MAX_VALUE,
+      limit: TimeLimit = TimeLimit(),
   ): SessionRecord {
     ask(how)
-    return ready(limitMs)
+    return ready(limit)
   }
 
   /** Ends it, and returns once it has ended: null, or why its world is not saved. */
@@ -103,9 +109,9 @@ internal class RunningSession(
     if (!until(END_MS) { !SessionLock.isHeld(projectDir) }) {
       throw NoServerException.silentSession(asked.pid)
     }
-    // One that ends as it should takes its record away.
+    // One that ends as it should takes its record away. One that never was ready had no world.
     val left = SessionRecord.read(projectDir)?.takeIf { it.pid == asked.pid } ?: return null
-    return left.problem ?: NOT_SAVED
+    return if (left.startProblem != null) null else left.problem ?: NOT_SAVED
   }
 
   /** The session takes a moment to notice that its [server] is gone. */
@@ -145,7 +151,9 @@ internal class RunningSession(
   private fun ofSession(ask: (SessionRecord) -> SessionRecord?): SessionRecord {
     var answer: SessionRecord? = null
     until(NEWS_MS) {
-      if (!SessionLock.isHeld(projectDir)) throw NoServerException.noSession()
+      if (!SessionLock.isHeld(projectDir)) {
+        throw NoServerException.noSession(SessionRecord.read(projectDir))
+      }
       answer = SessionRecord.read(projectDir)?.let(ask)
       answer != null
     }

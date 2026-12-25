@@ -222,18 +222,38 @@ internal class PropelDevSessionTest : SessionTestBase() {
     )
     assertNotSaid("No keys here")
     assertFalse(SessionLock.isHeld(project))
-    assertNull(SessionRecord.read(project))
+    val left = SessionRecord.read(project)
+    assertEquals("build_failed", left?.startProblem?.code)
+    assertNull(left?.problem)
 
     gradle.compiles = true
     host.behavior = FakeCompanion.Behavior(loadProblem = "no shop today")
     assertEquals("plugin_failed", failureOf { begin(isTty = false, inBackground = true) }.code)
     assertNull(host.live)
+    assertEquals("plugin_failed", SessionRecord.read(project)?.startProblem?.code)
 
     host.behavior = FakeCompanion.Behavior()
     round(WATCHING) { begin(isTty = false, inBackground = true) }
+    assertNull(SessionRecord.read(project)?.startProblem)
     gradle.compiles = false
     round(WAITING) { save(1, "added") }
     assertTrue(SessionLock.isHeld(project))
+  }
+
+  @Test
+  fun `why one never was ready is left behind only where nobody may have heard it`() {
+    val nowhere = { throw CommandFailed("daemon_unreachable", "nobody there", listOf("Look")) }
+    failureOf { begin(isTty = false, propel = nowhere) }
+    assertNull(SessionRecord.read(project), "it was said in the terminal")
+    failureOf { begin(isTty = false, inBackground = true, propel = nowhere) }
+    val problem = RoundProblem("daemon_unreachable", "nobody there", listOf("Look"))
+    assertEquals(problem, SessionRecord.read(project)?.startProblem)
+
+    host.buildGate = CountDownLatch(1)
+    val running = begin(isTty = false, inBackground = true)
+    awaiting("a session") { SessionRecord.read(project)?.doing == "Preparing the snapshot" }
+    running.stop()
+    assertNull(SessionRecord.read(project), "it was ended")
   }
 
   @Test

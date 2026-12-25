@@ -18,7 +18,8 @@ import java.nio.file.Path
  * exec` finds the server with it: by its name alone it could not tell the session's from one that a
  * snapshot is being made in, nor what runs there. Whether there is a session is for the
  * [SessionLock] to say: one that could not save its world leaves its record behind, with the
- * [problem], and so does one that was killed. **Its keys are in Propel's module contract.**
+ * [problem], one in the background that never was ready does with the [startProblem], and so does
+ * one that was killed. **Its keys are in Propel's module contract.**
  */
 internal data class SessionRecord(
     /** Whether there is something to do or being done that may change all that follows. */
@@ -41,6 +42,10 @@ internal data class SessionRecord(
     val doing: String? = null,
     /** What it was started with ([SessionOptions]). */
     val options: Map<String, String>? = null,
+    /**
+     * Why the session has ended before it was ready. Whoever has started it may not have waited.
+     */
+    val startProblem: RoundProblem? = null,
 ) {
   /** One of the server's ports by its [number] there, and its [address] on this machine. */
   data class Port(val number: Int, val address: String)

@@ -6,6 +6,7 @@ import dev.propelmc.cli.testing.StartOfASession
 import dev.propelmc.cli.testing.commandOf
 import dev.propelmc.cli.testing.startMain
 import dev.propelmc.cli.util.Platform
+import dev.propelmc.cli.util.TimeLimit
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
@@ -15,6 +16,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
@@ -71,6 +73,35 @@ internal class BackgroundSessionTest {
   }
 
   @Test
+  fun `when the time is over it goes on by itself`() {
+    val limit = TimeLimit(1)
+    val start = BackgroundSession(project, command(Thing.GO_WELL), said::add).start(limit)
+    assertEquals(true, start.session?.working)
+    assertTrue(limit.isOver)
+    val session = RunningSession(project).ready()
+    assertTrue(process(session).isAlive)
+    assertEquals(session.pid, SessionRecord.read(project)?.pid)
+  }
+
+  @Test
+  fun `one that fails when nobody waits any more is ended, and its reason is there`() {
+    val late = BackgroundSession(project, command(Thing.BUILD_FAILS), said::add).start(TimeLimit(1))
+    assertEquals(true, late.session?.working)
+    val session = SessionRecord.read(project)
+    ProcessHandle.of(checkNotNull(session?.pid)).ifPresent {
+      it.onExit().get(PATIENCE_S, TimeUnit.SECONDS)
+    }
+    assertFalse(SessionLock.isHeld(project))
+    val failure =
+        assertThrows(NoServerException::class.java) { RunningSession(project).now() }.problem
+    assertEquals("build_failed", failure.code)
+    assertEquals(
+        "The last 'propel dev --detach' did not get ready: The last build failed",
+        failure.message,
+    )
+  }
+
+  @Test
   fun `of two at once one starts the session, and both have the same answer`() {
     val session = command(Thing.GO_WELL).toTypedArray()
     val starters = List(2) { startMain(StartOfASession, "$project", *session) }
@@ -81,8 +112,10 @@ internal class BackgroundSessionTest {
     }
     val pid = RunningSession(project).ready().pid
     for (answer in answers) {
-      assertTrue("\"state\":\"ready\"" in answer && "\"pid\":$pid}" in answer, "$answers")
+      assertTrue("\"state\":\"ready\"" in answer && "\"pid\":$pid," in answer, "$answers")
     }
+    assertEquals(1, answers.count { "\"started\":true}" in it }, "$answers")
+    assertEquals(1, answers.count { "\"started\":false}" in it }, "$answers")
   }
 
   @Test

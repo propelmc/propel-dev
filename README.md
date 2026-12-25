@@ -278,7 +278,7 @@ propel dev --detach        # returns once the server is ready, or fails and says
 propel dev status          # whether the server has what was last saved, and where to join
 propel dev reload          # build and take a fresh server, whatever has changed
 propel dev logs -f         # what the session says and has said, until it ends
-propel dev stop            # save the world, stop the server and end the session
+propel dev stop            # save the world, stop the server and end the session, whoever has started it
 ```
 
 `--detach` goes with all options of a session, and prints the address to join at. If the server doesn't get
@@ -289,35 +289,41 @@ itself may end first then, and what has changed in the world since the last relo
 
 Where a session runs already, in a terminal too, `--detach` waits until that one is ready and prints its
 address. So it does no harm to run it once more. It only fails if you give an option that the session was not
-started with, such as another `--port`.
+started with, such as another `--port`. It says whether it has started the session: a script should end it
+with `stop` only then, as it may be the one that you have open in a terminal.
+
+With `--timeout DUR`, `--detach` waits no longer than that, and the session goes on starting. `--detach` or
+`status --wait` wait for it again. If it doesn't get ready meanwhile, it ends, and `status` says why.
 
 The other four are for the session of the project in whose folder they run, also for one in a terminal. A
 save is noticed at once: `status --wait` returns when the server has it, and fails with the reason if it
 does not get there. `reload` waits in the same way. `stop` where no session runs is no failure.
 
-| Option                 |                                                                              |
-|------------------------|------------------------------------------------------------------------------|
-| `status --wait`        | wait until the server has what was last saved                                |
-| `status --timeout DUR` | the same, but for no longer than this                                        |
-| `reload --timeout DUR` | wait no longer than this; the reload goes on                                 |
-| `reload --fresh-data`  | give the plugins that start with yours new data                              |
-| `reload --fresh-world` | delete the dev world, and start it and all data over; there is no question   |
-| `logs -f`              | go on with new lines until the session ends                                  |
-| `logs --tail N`        | only the last N lines                                                        |
+| Option                   |                                                                            |
+|--------------------------|----------------------------------------------------------------------------|
+| `--detach --timeout DUR` | wait no longer than this; the start goes on                                |
+| `status --wait`          | wait until the server has what was last saved                              |
+| `status --timeout DUR`   | the same, but for no longer than this                                      |
+| `reload --timeout DUR`   | wait no longer than this; the reload goes on                               |
+| `reload --fresh-data`    | give the plugins that start with yours new data                            |
+| `reload --fresh-world`   | delete the dev world, and start it and all data over; there is no question |
+| `logs -f`                | go on with new lines until the session ends                                |
+| `logs --tail N`          | only the last N lines                                                      |
 
 When `--timeout` is over, the exit code is 10, and the message says what the session is still doing.
 
 What the session says is in `.propel/session.log`, up to 10 MB of it, until the next session begins.
 
-With `--json`, `--detach`, `status` and `reload` print the session on one line:
+With `--json`, `--detach`, `status` and `reload` print the session on one line, and `--detach` also whether it
+has `started` it (`true` or `false`):
 
 ```json
 {"state":"ready","server":"ins_01MAQD","address":"127.0.0.1:25600","ports":[{"number":8110,"address":"127.0.0.1:8110"}],"code_from":1798229914421,"pid":41234}
 ```
 
 `state` is `ready`, `working` or `failed`. A session that has failed has a `problem` as well, with a `code`, a
-`message` and `lines`, and one that is working often says what it is `doing`. `code_from` is when the build of the code that runs there began, in milliseconds since
-1970. What a session does not have is left out.
+`message` and `lines`, and one that is working often says what it is `doing`. `code_from` is when the build of
+the code that runs there began, in milliseconds since 1970. What a session does not have is left out.
 
 ### Console commands from a script
 

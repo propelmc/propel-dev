@@ -12,11 +12,13 @@ import dev.propelmc.cli.testing.RenderTestBase
 import dev.propelmc.cli.ui.RecordingTerminal
 import dev.propelmc.cli.ui.assertEmittedInOrder
 import dev.propelmc.cli.ui.assertViewClosed
+import dev.propelmc.cli.util.TimeLimit
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -51,6 +53,7 @@ class DetachTest : RenderTestBase() {
   private var asItStarts: () -> Unit = {}
   private var says = listOf<String>()
   private var start = BackgroundSession.Start(SessionRecord(server = "ins_1", address = ADDRESS), 0)
+  private var limit = TimeLimit()
 
   @BeforeEach
   fun aProject() {
@@ -61,9 +64,10 @@ class DetachTest : RenderTestBase() {
   private fun run(vararg args: String, isTty: Boolean = false): CliktCommandTestResult {
     val (ui, screen) = newUi(isTty = isTty)
     terminal = screen
-    val background: StartInBackground = { directory, arguments, show ->
+    val background: StartInBackground = { directory, arguments, limit, show ->
       assertEquals(canonicalTempDir, directory)
       started += arguments
+      this.limit = limit
       says.forEach(show)
       asItStarts()
       start
@@ -79,6 +83,8 @@ class DetachTest : RenderTestBase() {
         .result(*args)
   }
 
+  private fun messageOf(result: CliktCommandTestResult) = errorOf(result).get("message").asString
+
   private fun errorOf(result: CliktCommandTestResult): JsonObject =
       JsonParser.parseString(result.stderr).asJsonObject.getAsJsonObject("error")
 
@@ -93,21 +99,26 @@ class DetachTest : RenderTestBase() {
         "Propel Dev",
         "Build succeeded 2s",
         "Server started 1s",
-        "Goes on in the background. 'propel dev logs -f' shows it",
+        "Started. It goes on in the background until 'propel dev stop'",
+        "'propel dev logs -f' shows what it says",
     )
+    assertNull(limit.ms)
     val text = terminal.writes.joinToString("\n") { it.trimEnd() }
-    assertTrue("Build succeeded 2s\n\n  ✓  Server started 1s\n\n  ✓  Goes on" in text, text)
+    assertTrue(
+        "Build succeeded 2s\n\n  ✓  Server started 1s\n\n  ✓  Started. It goes on" in text,
+        text,
+    )
     assertFalse("\n\n\n" in text, text)
     terminal.assertViewClosed()
   }
 
   @Test
-  fun `for a program it is the line of status alone`() {
+  fun `for a program it is the line of status, and that it was started`() {
     says = listOf("  ✓  Build succeeded 2s")
     val result = run("--detach", "--json")
     assertEquals(0, result.statusCode)
     assertEquals(
-        """{"state":"ready","server":"ins_1","address":"$ADDRESS"}""",
+        """{"state":"ready","server":"ins_1","address":"$ADDRESS","started":true}""",
         terminal.data.single(),
     )
     assertEquals(emptyList<String>(), terminal.writes)
@@ -165,6 +176,47 @@ class DetachTest : RenderTestBase() {
     assertEquals(emptyList<List<String>>(), started)
   }
 
+  @Test
+  fun `--timeout ends the wait and not the session, which it has started`() {
+    start = BackgroundSession.Start(SessionRecord(working = true, doing = "Preparing"), 0)
+    assertEquals(10, run("--detach", "--timeout", "90s").statusCode)
+    assertEquals(90_000L, limit.ms)
+    assertEquals(listOf("--detached", "--timeout", "90s"), started.single())
+    terminal.assertEmittedInOrder(
+        "Still working after 1m30s: Preparing",
+        "It goes on. 'propel dev status --wait' waits for it again",
+    )
+    assertEquals(emptyList<String>(), terminal.data)
+    val error = errorOf(run("--detach", "--timeout=2", "--json"))
+    assertEquals("timeout", error.get("code").asString)
+    assertEquals(
+        """{"state":"working","doing":"Preparing","started":true}""",
+        "${error.get("details")}",
+    )
+    // The session gets the same arguments, and is no reader of this one.
+    assertEquals(0, run("--detached", "--timeout", "90s").statusCode)
+    assertEquals(1, sessions.size)
+  }
+
+  @Test
+  fun `--timeout is for --detach alone`() {
+    assertEquals(14, run("--timeout", "90s").statusCode)
+    terminal.assertEmittedInOrder("--timeout only goes with --detach")
+    assertEquals(emptyList<DevOptions>(), sessions)
+  }
+
+  @Test
+  fun `why the last one never was ready is said before the next one starts`() {
+    session(SessionRecord(startProblem = RoundProblem("build_failed", "The last build failed")))
+    lock?.close()
+    assertEquals(0, run("--detach").statusCode)
+    terminal.assertEmittedInOrder(
+        "The last one did not get ready: The last build failed",
+        "Started",
+    )
+    assertEquals(1, started.size)
+  }
+
   // ── Beside one that runs ────────────────────────────────────────────
 
   @Test
@@ -173,7 +225,11 @@ class DetachTest : RenderTestBase() {
     file("propel.toml").delete() // What a new one needs is not asked for.
     assertEquals(0, run("--detach").statusCode)
     assertEquals(listOf(ADDRESS), terminal.data)
-    terminal.assertEmittedInOrder("'propel dev' runs here already. 'propel dev logs -f' shows it")
+    terminal.assertEmittedInOrder(
+        "'propel dev' runs here already, so nothing was started",
+        "'propel dev logs -f' shows what it says",
+    )
+    assertFalse("propel dev stop" in terminal.raw, "it may be somebody else's")
     terminal.assertViewClosed()
 
     assertEquals(0, run("--detach", "--json").statusCode)
@@ -181,7 +237,7 @@ class DetachTest : RenderTestBase() {
     assertEquals(emptyList<String>(), terminal.writes)
     val (ui, screen) = newUi(isTty = false)
     DevCommand(ui, newPrompts(screen), environmentOf()) {}.result("status", "--json")
-    assertEquals(screen.data.single(), answer)
+    assertEquals(screen.data.single().dropLast(1) + ""","started":false}""", answer)
     assertEquals(emptyList<List<String>>(), started)
   }
 
@@ -198,6 +254,35 @@ class DetachTest : RenderTestBase() {
     val failed = run("--detach", "--json")
     assertEquals(12, failed.statusCode)
     assertEquals("build_failed", errorOf(failed).get("code").asString)
+    assertEquals(
+        """{"lines":["A.java:3: no"],"started":false}""",
+        "${errorOf(failed).get("details")}",
+    )
+    assertEquals(emptyList<List<String>>(), started)
+  }
+
+  @Test
+  fun `--timeout ends the wait for one that somebody else has started, too`() {
+    session(SessionRecord(working = true, doing = "Preparing"))
+    assertEquals(10, run("--detach", "--timeout", "200ms").statusCode)
+    terminal.assertEmittedInOrder("Still working after 200ms: Preparing")
+    val details =
+        errorOf(run("--detach", "--timeout", "200ms", "--json")).getAsJsonObject("details")
+    assertEquals("working", details.get("state").asString)
+    assertFalse(details.get("started").asBoolean)
+    assertEquals(emptyList<List<String>>(), started)
+  }
+
+  @Test
+  fun `one that fails while somebody waits for it is not started once more`() {
+    session(SessionRecord(working = true))
+    val answer = CompletableFuture.supplyAsync { run("--detach", "--json") }
+    Thread.sleep(200)
+    session(SessionRecord(startProblem = RoundProblem("build_failed", "no", listOf("A.java:3"))))
+    lock?.close()
+    val failed = answer.get(10, TimeUnit.SECONDS)
+    assertEquals(12, failed.statusCode)
+    assertEquals("The last 'propel dev --detach' did not get ready: no", messageOf(failed))
     assertEquals(emptyList<List<String>>(), started)
   }
 
@@ -238,7 +323,7 @@ class DetachTest : RenderTestBase() {
         )
     for ((typed, named) in others) {
       assertEquals(13, run("--detach", *typed.toTypedArray()).statusCode, named)
-      terminal.assertEmittedInOrder("but not with $named", "End it first with 'propel dev stop'")
+      terminal.assertEmittedInOrder("but not with $named", "'propel dev stop' if it is yours")
     }
     assertEquals(13, run("--detach", "--fresh-world").statusCode)
     terminal.assertEmittedInOrder("not with --fresh-world", "'propel dev reload --fresh-world'")

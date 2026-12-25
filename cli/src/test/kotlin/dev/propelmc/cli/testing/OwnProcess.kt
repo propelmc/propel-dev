@@ -18,6 +18,7 @@ import dev.propelmc.cli.ui.AnsiTerminal
 import dev.propelmc.cli.ui.InteractivePrompts
 import dev.propelmc.cli.ui.TerminalUI
 import dev.propelmc.cli.util.Platform
+import dev.propelmc.cli.util.TimeLimit
 import java.io.File
 import java.lang.ProcessBuilder.Redirect
 import java.nio.file.Path
@@ -120,15 +121,16 @@ internal object SessionOfItsOwn {
 internal object StartOfASession {
   @JvmStatic
   fun main(args: Array<String>) {
-    val start: StartInBackground = { directory, _, show ->
+    val start: StartInBackground = { directory, _, limit, show ->
       BackgroundSession(directory, args.drop(1)) {
             System.err.println(it)
             show(it)
           }
-          .start()
+          .start(limit)
     }
     try {
-      Detach(TerminalUI(AnsiTerminal()), File(args[0]), start) {}.run(emptyList(), emptyMap()) {}
+      Detach(TerminalUI(AnsiTerminal()), File(args[0]), start) {}
+          .run(emptyList(), emptyMap(), TimeLimit()) {}
     } catch (e: ProgramResult) {
       exitProcess(e.statusCode)
     }

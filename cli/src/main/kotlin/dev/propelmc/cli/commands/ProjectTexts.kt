@@ -86,14 +86,15 @@ internal object ProjectTexts {
       |For several changes in a row, `propel dev` keeps one server, and builds and loads each save by itself:
       |
       |```bash
-      |propel dev --detach  # returns once the server is ready
+      |propel dev --detach --timeout 90s --json  # returns once the server is ready
       |propel dev exec "${spec.command}" --expect "$IS_RUNNING" --json  # waits for the last save to be loaded
       |```
       |
-      |- `--detach` is fine if one runs already, such as the user's in a terminal: it waits for that one. Only end
-      |  one that you have started, with `propel dev stop`. `propel dev status` says beforehand whether one runs.
-      |- `propel dev status --timeout 90s` waits for the last save as well, but no longer than that. With exit
-      |  code 10 it is still at work: run it again. The first start may take a minute or more.
+      |- `--detach` is fine if one runs already, such as the user's in a terminal: it waits for that one. `started`
+      |  in its answer, or in the `details` of its error, is `true` if this call has started the session. When you
+      |  are done, run `propel dev stop` only if one of your calls has: otherwise you end the user's session.
+      |- With exit code 10 the time is over, but the session goes on: `propel dev status --timeout 90s` waits for it
+      |  again, and for the last save as well. The first start may take a minute or more.
       |- `propel dev reload` takes a fresh server. With `--fresh-world` it **deletes the dev world**, which nothing
       |  brings back: ask the user first. `propel dev logs --tail 50` shows what the server has logged.
       |

@@ -5,17 +5,24 @@ import com.google.gson.JsonObject
 import dev.propelmc.cli.propel.PropelApiException
 import dev.propelmc.cli.session.BackgroundSession
 import dev.propelmc.cli.session.NoServerException
+import dev.propelmc.cli.session.NoServerException.Companion.START_AGAIN
 import dev.propelmc.cli.session.RoundProblem
 import dev.propelmc.cli.session.RunningSession
 import dev.propelmc.cli.session.SessionLock
 import dev.propelmc.cli.session.SessionOptions
 import dev.propelmc.cli.session.SessionRecord
 import dev.propelmc.cli.ui.TerminalUI
+import dev.propelmc.cli.util.TimeLimit
 import java.io.File
 
 /** Starts a [BackgroundSession] with the arguments of `propel dev`. The tests have another one. */
 internal typealias StartInBackground =
-    (projectDir: File, args: List<String>, show: (String) -> Unit) -> BackgroundSession.Start
+    (
+        projectDir: File,
+        args: List<String>,
+        limit: TimeLimit,
+        show: (String) -> Unit,
+    ) -> BackgroundSession.Start
 
 /**
  * `propel dev --detach`, for whoever types it or runs it in a script: afterwards a session is ready
@@ -30,38 +37,52 @@ internal class Detach(
 ) {
   /**
    * The answer goes to stdout. [args] are those of this program, and [asked] is what they say of
-   * the session ([SessionOptions]). [prepare] asks and checks what a new one needs.
+   * the session ([SessionOptions]). [prepare] asks and checks what a new one needs. When [limit] is
+   * over, the session goes on, and this fails.
    */
-  fun run(args: List<String>, asked: Map<String, String>, prepare: () -> Unit) {
+  fun run(
+      args: List<String>,
+      asked: Map<String, String>,
+      limit: TimeLimit,
+      prepare: () -> Unit,
+  ) {
     while (true) {
-      joined(asked)?.let {
-        return tell(it, "'propel dev' runs here already")
+      joined(asked, limit)?.let {
+        return tell(it, isNew = false)
       }
       prepare()
-      started(args)?.let {
-        return tell(it, "Goes on in the background")
+      started(args, limit)?.let {
+        return tell(it, isNew = true)
       }
     }
   }
 
-  private fun tell(session: SessionRecord, what: String) {
-    if (printError != null) return ui.data(SessionState(session).toJson().toString())
-    ui.block { success("$what. 'propel dev logs -f' shows it") }
+  /** Whoever has not started it is not to end it, either. */
+  private fun tell(session: SessionRecord, isNew: Boolean) {
+    if (printError != null) return ui.data(SessionState(session, isNew).toJson().toString())
+    ui.block {
+      if (isNew) success("Started. It goes on in the background until 'propel dev stop'")
+      else success("'propel dev' runs here already, so nothing was started")
+      hint("'propel dev logs -f' shows what it says")
+    }
     session.address?.let(ui::data)
   }
 
-  /** The session that runs here, once it is ready. Null when there is none, or none any more. */
-  private fun joined(asked: Map<String, String>): SessionRecord? {
+  /**
+   * The session that runs here, once it is ready. Null when there is none, or when it was ended
+   * meanwhile. One that has failed meanwhile would fail again.
+   */
+  private fun joined(asked: Map<String, String>, limit: TimeLimit): SessionRecord? {
     if (!SessionLock.isHeld(projectDir)) return null
     val session = RunningSession(projectDir)
     return try {
       spin("Waiting for the 'propel dev' that runs here...") {
         val missing = SessionOptions.missing(asked, session.now().options)
         if (missing.isNotEmpty()) throw notWith(missing)
-        session.ready()
+        session.ready(limit)
       }
     } catch (e: NoServerException) {
-      if (e.isThere) throw commandFailed(e)
+      if (!e.isNone) throw commandFailed(e, isNew = false)
       null
     }
   }
@@ -70,24 +91,31 @@ internal class Detach(
     val hint =
         if (missing == listOf(SessionOptions.FRESH_WORLD))
             "'propel dev reload --fresh-world' starts its world over"
-        else "End it first with 'propel dev stop', or do without"
+        else "Do without, or end it first with 'propel dev stop' if it is yours"
     val problem = "'propel dev' runs here already, but not with ${missing.joinToString()}"
     return CommandFailed(PropelApiException.IN_USE, problem, listOf(hint))
   }
 
   /** Null when somebody else has started one meanwhile. */
-  private fun started(args: List<String>): SessionRecord? {
+  private fun started(args: List<String>, limit: TimeLimit): SessionRecord? {
+    SessionRecord.read(projectDir)?.startProblem?.let {
+      ui.status("The last one did not get ready: ${it.message}")
+    }
     val inBackground = args.map { if (it == OPTION) IS_DETACHED else it }
     val said = mutableListOf<String>()
     val shown = Said()
     val start =
         spin("Starting the session...") {
-          startInBackground(projectDir, inBackground) {
+          startInBackground(projectDir, inBackground, limit) {
             if (printError == null) shown.show(it) else said += it
           }
         }
-    if (start.session == null && start.exitCode != RUNS_ALREADY) throw ended(start, said)
-    return start.session
+    val session = start.session
+    if (session == null && start.exitCode != RUNS_ALREADY) throw ended(start, said)
+    if (session?.working == true) {
+      throw commandFailed(NoServerException.stillWorking(session, limit), isNew = true)
+    }
+    return session
   }
 
   private fun ended(start: BackgroundSession.Start, said: List<String>): Exception {
@@ -132,9 +160,8 @@ internal class Detach(
 
     /** What it ends with when its first round has come to nothing. */
     fun failed(problem: RoundProblem): CommandFailed {
-      val hint = "Nothing runs in the background now. Put that right and start it again"
       val details = JsonObject().apply { add("lines", jsonOf(problem.lines)) }
-      return CommandFailed(problem.code, problem.message, listOf(hint), details = details)
+      return CommandFailed(problem.code, problem.message, listOf(START_AGAIN), details = details)
     }
   }
 }

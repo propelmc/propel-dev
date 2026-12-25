@@ -261,6 +261,7 @@ class ProjectTemplatesTest : RenderTestBase() {
       assertTrue("propel dev $command" in text, command)
     }
     assertTrue("`--fresh-world` it **deletes the dev world**" in text, text)
+    assertTrue("`propel dev stop` only if one of your calls has" in text, text)
   }
 
   @Test

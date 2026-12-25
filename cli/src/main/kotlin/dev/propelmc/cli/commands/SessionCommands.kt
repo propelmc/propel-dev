@@ -17,6 +17,7 @@ import dev.propelmc.cli.session.SessionLog
 import dev.propelmc.cli.session.SessionRecord
 import dev.propelmc.cli.session.SessionRequest
 import dev.propelmc.cli.ui.TerminalUI
+import dev.propelmc.cli.util.TimeLimit
 import java.io.File
 import kotlin.system.exitProcess
 import sun.misc.Signal
@@ -59,8 +60,8 @@ internal class StatusCommand(ui: TerminalUI, environment: PropelEnvironment) :
   override fun help(context: Context) = "Show whether the session is ready, and where to join"
 
   override fun act() {
-    val limitMs = timeout ?: Long.MAX_VALUE.takeIf { wait }
-    tell(SessionState(withSession { if (limitMs == null) now() else ready(limitMs) }))
+    val waits = wait || timeout != null
+    tell(SessionState(withSession { if (waits) ready(TimeLimit(timeout)) else now() }))
   }
 }
 
@@ -86,7 +87,7 @@ internal class ReloadCommand(ui: TerminalUI, environment: PropelEnvironment) :
           freshData -> SessionRequest.FRESH_DATA
           else -> SessionRequest.RELOAD
         }
-    tell(SessionState(withSession { reload(request, timeout ?: Long.MAX_VALUE) }))
+    tell(SessionState(withSession { reload(request, TimeLimit(timeout)) }))
   }
 }
 
@@ -159,7 +160,11 @@ internal class LogsCommand(ui: TerminalUI, environment: PropelEnvironment) :
 }
 
 /** What there is to say of a [session], in words and for programs. */
-internal class SessionState(private val session: SessionRecord) {
+internal class SessionState(
+    private val session: SessionRecord,
+    /** Whether this very command has started it. Null for one that starts none. */
+    private val isNew: Boolean? = null,
+) {
   private val trouble: RoundProblem? = session.trouble.takeUnless { session.working }
 
   fun lines(): List<String> =
@@ -187,6 +192,7 @@ internal class SessionState(private val session: SessionRecord) {
         session.codeFrom?.let { addProperty("code_from", it) }
         trouble?.let { add("problem", jsonOf(it)) }
         session.pid?.let { addProperty("pid", it) }
+        isNew?.let { addProperty(STARTED, it) }
       }
 
   private fun portsOf(ports: List<SessionRecord.Port>) =
@@ -207,14 +213,21 @@ internal class SessionState(private val session: SessionRecord) {
         addProperty("message", problem.message)
         add("lines", jsonOf(problem.lines))
       }
+
+  companion object {
+    const val STARTED = "started"
+  }
 }
 
-/** For a command that is for a session, or for the server of one. */
-internal fun commandFailed(e: NoServerException): CommandFailed {
+/** For a command that is for a session, or for the server of one. [isNew] as in [SessionState]. */
+internal fun commandFailed(e: NoServerException, isNew: Boolean? = null): CommandFailed {
   val (code, message, lines) = e.problem
   val shown = if (code == RoundProblem.BUILD_FAILED) CommandFailed.lastOf(lines) else lines
   val details =
-      e.session?.let { SessionState(it).toJson() }
-          ?: JsonObject().apply { add("lines", jsonOf(lines)) }
+      e.session?.let { SessionState(it, isNew).toJson() }
+          ?: JsonObject().apply {
+            add("lines", jsonOf(lines))
+            isNew?.let { addProperty(SessionState.STARTED, it) }
+          }
   return CommandFailed(code, message, listOf(e.hint), shown, details).because(e)
 }

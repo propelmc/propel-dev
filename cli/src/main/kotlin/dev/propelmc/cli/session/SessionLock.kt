@@ -18,7 +18,9 @@ internal class AlreadyRuns(projectDir: File) :
         PropelApiException.IN_USE,
         "Another 'propel dev' is running in this project" +
             SessionRecord.read(projectDir)?.address?.let { ", at $it" }.orEmpty(),
-        listOf("'propel dev logs -f' shows what it says, 'propel dev stop' ends it"),
+        listOf(
+            "'propel dev logs -f' shows what it says. If it is yours, 'propel dev stop' ends it"
+        ),
     )
 
 /** Keeps a project to one session at a time. The system lets go of it however the session ends. */
