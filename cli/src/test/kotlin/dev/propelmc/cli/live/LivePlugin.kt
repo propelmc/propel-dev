@@ -28,8 +28,9 @@ import org.objectweb.asm.Opcodes
  * ```
  *
  * So it fails without its world, and shows whether its world and its data are kept, and whether one
- * server draws the random numbers of another. It depends on another plugin, which reads its data as
- * early as a plugin can:
+ * server draws the random numbers of another. In its `onLoad` it says whether the library runs, as
+ * no plugin does by then when Paper starts. It depends on that other plugin, which reads its data
+ * as early as a plugin can:
  * ```java
  * public void onLoad() {
  *   getLogger().info("The library knew ".concat(String.valueOf(getConfig().get("enabled"))));
@@ -40,6 +41,9 @@ import org.objectweb.asm.Opcodes
  *   saveConfig();
  * }
  * ```
+ *
+ * The library also says in its constructor whether [EARLY] is still open, which that one is from
+ * its own constructor to its `onLoad`. Many plugins take the parts of others in that time only.
  */
 internal object LivePlugin {
   const val NAME = "LiveTest"
@@ -53,6 +57,9 @@ internal object LivePlugin {
   const val LIBRARY_KNEW = "The library knew "
   const val EARLY = "LiveEarly"
   const val ADDON = "LiveAddon"
+  const val WHILE_OPEN = "The library came while it was open: "
+  const val LOADED_WITH = "Loaded, and the other one runs: "
+  private const val OPEN = "propel.live.open"
 
   /** What [EARLY] and [ADDON] say after their names: what their data has, and then the world. */
   const val KNEW = " knew "
@@ -76,7 +83,10 @@ internal object LivePlugin {
   val yml = ymlOf(NAME, "depend: [$LIBRARY]\n")
 
   fun write(jar: Path): Path =
-      write(jar, NAME, "depend: [$LIBRARY]\n") { method("onEnable") { everything() } }
+      write(jar, NAME, "depend: [$LIBRARY]\n") {
+        method("onLoad") { logWhetherItRuns(LIBRARY) }
+        method("onEnable") { everything() }
+      }
 
   /**
    * The same as a class in a [directory], as Gradle leaves it, which also says what [STARTER] finds
@@ -86,6 +96,7 @@ internal object LivePlugin {
   fun writeClass(directory: Path, goodbye: String, others: List<String> = emptyList()) {
     val bytes =
         classFile(NAME) {
+          method("onLoad") { logWhetherItRuns(LIBRARY) }
           method("onEnable") {
             everything()
             logConfigOf(STARTER, STARTER_KNOWS)
@@ -155,7 +166,7 @@ internal object LivePlugin {
       isMapped: Boolean = false,
       others: Map<String, String> = emptyMap(),
   ): Path =
-      write(jar, LIBRARY, yml, isMapped, others) {
+      write(jar, LIBRARY, yml, isMapped, others, constructor = { logWhetherItIsOpen() }) {
         method("onLoad") { logWhetherItWasEnabled(LIBRARY_KNEW) }
         method("onEnable") { saveThatItWasEnabled() }
       }
@@ -174,12 +185,19 @@ internal object LivePlugin {
   fun writeOthers(early: Path, addon: Path) {
     val yml = "load: STARTUP\n"
     val both = mapOf("paper-plugin.yml" to ymlOf(EARLY, yml))
-    write(early, EARLY, yml, isMapped = false, both) { lookAround(EARLY) }
-    write(addon, ADDON, "depend: [$NAME]\n", isMapped = true) { lookAround(ADDON) }
+    write(early, EARLY, yml, isMapped = false, both, constructor = { setOpen("yes") }) {
+      lookAround(EARLY) { setOpen("not any more") }
+    }
+    write(addon, ADDON, "depend: [$NAME]\n", isMapped = true) {
+      lookAround(ADDON) { logWhetherItRuns(NAME) }
+    }
   }
 
-  private fun ClassWriter.lookAround(name: String) {
-    method("onLoad") { logWhetherItWasEnabled("$name$KNEW") }
+  private fun ClassWriter.lookAround(name: String, onLoad: MethodVisitor.() -> Unit) {
+    method("onLoad") {
+      logWhetherItWasEnabled("$name$KNEW")
+      onLoad()
+    }
     method("onEnable") {
       ownCall("getLogger", "()Ljava/util/logging/Logger;")
       visitLdcInsn("$name$FINDS")
@@ -203,6 +221,7 @@ internal object LivePlugin {
       yml: String = "",
       isMapped: Boolean = false,
       others: Map<String, String> = emptyMap(),
+      constructor: MethodVisitor.() -> Unit = {},
       body: ClassWriter.() -> Unit,
   ): Path {
     Files.createDirectories(jar.parent)
@@ -213,24 +232,61 @@ internal object LivePlugin {
         out.write(content)
       }
       if (isMapped) entry("META-INF/MANIFEST.MF", MAPPED.toByteArray())
-      entry("${mainClassOf(name).replace('.', '/')}.class", classFile(name, body))
+      entry("${mainClassOf(name).replace('.', '/')}.class", classFile(name, constructor, body))
       entry("plugin.yml", ymlOf(name, yml).toByteArray())
       for ((path, text) in others) entry(path, text.toByteArray())
     }
     return jar
   }
 
-  private fun classFile(name: String, body: ClassWriter.() -> Unit): ByteArray {
+  private fun classFile(
+      name: String,
+      constructor: MethodVisitor.() -> Unit = {},
+      body: ClassWriter.() -> Unit,
+  ): ByteArray {
     val writer = ClassWriter(ClassWriter.COMPUTE_MAXS)
     val internalName = mainClassOf(name).replace('.', '/')
     writer.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, internalName, null, PLUGIN, null)
     writer.method("<init>") {
       visitVarInsn(Opcodes.ALOAD, 0)
       visitMethodInsn(Opcodes.INVOKESPECIAL, PLUGIN, "<init>", "()V", false)
+      constructor()
     }
     writer.body()
     writer.visitEnd()
     return writer.toByteArray()
+  }
+
+  /** In a system property, which is all that two plugins of this kind share. */
+  private fun MethodVisitor.setOpen(answer: String) {
+    visitLdcInsn(OPEN)
+    visitLdcInsn(answer)
+    val setProperty = "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"
+    visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/System", "setProperty", setProperty, false)
+    visitInsn(Opcodes.POP)
+  }
+
+  private fun MethodVisitor.logWhetherItIsOpen() {
+    ownCall("getLogger", "()Ljava/util/logging/Logger;")
+    visitLdcInsn(WHILE_OPEN)
+    visitLdcInsn(OPEN)
+    val getProperty = "(Ljava/lang/String;)Ljava/lang/String;"
+    visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/System", "getProperty", getProperty, false)
+    textOfObject()
+    logBoth()
+  }
+
+  private fun MethodVisitor.logWhetherItRuns(name: String) {
+    ownCall("getLogger", "()Ljava/util/logging/Logger;")
+    visitLdcInsn(LOADED_WITH)
+    ownCall("getServer", "()Lorg/bukkit/Server;")
+    apiCall("org/bukkit/Server", "getPluginManager", "()L$MANAGER;")
+    visitLdcInsn(name)
+    apiCall(MANAGER, "getPlugin", "(Ljava/lang/String;)L$ANY_PLUGIN;")
+    apiCall(ANY_PLUGIN, "isEnabled", "()Z")
+    val valueOf = "(Z)Ljava/lang/String;"
+    visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/String", "valueOf", valueOf, false)
+    logBoth()
   }
 
   private fun MethodVisitor.logWhetherItWasEnabled(text: String) {

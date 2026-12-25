@@ -70,7 +70,7 @@ internal class ReloadLoop(
 ) {
   private val planner = Planner(options.mode, recipe, build)
   private val runs = BuildRuns(ui, build, recipe)
-  private val notices = PluginNotices(ui, host::split)
+  private val notices = PluginNotices(ui, host::split, host::logOf)
   private val problems = Problems(ui)
   private val states =
       StateKeeper(
@@ -103,6 +103,9 @@ internal class ReloadLoop(
    * since, or when nothing is certain about it because a server from it failed to start.
    */
   private var base: Base? = null
+
+  /** The last server has crashed, and none has taken its place. */
+  private var hasCrashed = false
 
   private val lane = InstantLane(ui, options.instant)
   private val baseline = BaselineTracker()
@@ -165,6 +168,7 @@ internal class ReloadLoop(
   private fun take(changes: Changes) {
     if (changes.force) build.forget() else build.changed(changes.files)
     if (changes.server || recipe.mustReload) {
+      notices.serverChanged()
       undelivered += changes.files
       val before = recipe.declared?.files.orEmpty()
       recipe.reload()
@@ -276,24 +280,30 @@ internal class ReloadLoop(
   fun reportCrash(): PhaseEnd {
     problems.say(PropelApiException.GUEST_CRASHED, "The server stopped unexpectedly")
     drop(server)
+    hasCrashed = true
     ui.status("What changed in the world since the last reload is lost")
     ui.status("The next save starts a new server, and so does ${Key.SWAP.howTo}")
     return PhaseEnd.Waiting
   }
 
-  /** Saves the world and ends the server. */
-  fun close() {
+  /**
+   * Saves the world and ends the server. False when the world could not be saved, also as the
+   * server has crashed.
+   */
+  fun close(): Boolean {
     host.warmer.cancel()
     val current = server
     server = null
     if (current == null) {
       host.killAll()
-      return
+      return !hasCrashed
     }
+    var saved = StateKeeper.Saved.LOST
     ui.block {
       var isStopped = false
       try {
-        if (!states.save(current, limits.finalSaveMs)) {
+        saved = states.save(current, limits.finalSaveMs)
+        if (saved == StateKeeper.Saved.NOT_YET) {
           warning("What changed in the world since the last reload is lost")
         }
       } finally {
@@ -301,6 +311,7 @@ internal class ReloadLoop(
       }
       if (isStopped) success("Server stopped")
     }
+    return saved == StateKeeper.Saved.YES
   }
 
   /**
@@ -466,6 +477,7 @@ internal class ReloadLoop(
   /** Makes [fresh] the server, and brings it what it takes to play there. */
   private fun serve(fresh: DevServer, made: Base, delivery: Delivery): PhaseEnd {
     server = fresh
+    hasCrashed = false
     fresh.base = made.snapshot
     base = made
     val plan = delivery.plan
@@ -474,7 +486,6 @@ internal class ReloadLoop(
       fresh.plan = plan
       lane.confirmFullSwap(baseline, delivery.output, plan.metadata)
       fresh.companion?.sendDeployComplete()
-      notices.started(plan, made.snapshot)
       sayWhatIsKept(plan)
     }
     undelivered.clear()
@@ -495,12 +506,11 @@ internal class ReloadLoop(
     // A server that has yet to get them cannot tell.
     val toInstall = made.snapshot.toInstall.map { it.jar.descriptor.name }
     states.dependencies = toInstall.ifEmpty { companion.dependencies - plugin }
-    val failure =
-        ui.spin("Loading $plugin...") {
-          Deployer(options.projectDir, companion, plan, made.snapshot, limits).deploy()
-        }
+    val deployer = Deployer(options.projectDir, companion, plan, made.snapshot, limits)
+    val failure = ui.spin("Loading $plugin...", deployer::deploy)
     if (failure == null) {
       ui.success("$plugin loaded", since(began))
+      notices.started(fresh.id, plan, made.snapshot, deployer.notRunning)
       return true
     }
     if (Thread.interrupted()) throw InterruptedException() // Then that is why.
@@ -508,6 +518,7 @@ internal class ReloadLoop(
     companion.sendDeployFailed()
     val hint = listOfNotNull(failure.hint)
     problems.say(RoundProblem.PLUGIN_FAILED, failure.problem, since(began), hint)
+    notices.started(fresh.id, plan, made.snapshot, deployer.notRunning)
     if (!fresh.seemsUp) drop(fresh)
     return false
   }

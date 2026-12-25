@@ -192,4 +192,16 @@ internal class SlowShutdownTest : SessionTestBase() {
     assertTrue(System.currentTimeMillis() - began < 2_000, "nobody waits for the save")
     assertNull(host.live)
   }
+
+  @Test
+  fun `whoever asks for the end again, as the program does on its way out, waits no second time`() {
+    host.behavior = FakeCompanion.Behavior(ignores = "pullDelta")
+    val running = beginAndWatch()
+    host.live!!.let { host.immortal += listOf(it.id, it.name) }
+    assertFalse(running.session.stop())
+    val began = System.currentTimeMillis()
+    assertFalse(running.session.stop())
+    assertTrue(System.currentTimeMillis() - began < limits.shutdownMs)
+    host.immortal.clear()
+  }
 }

@@ -37,9 +37,9 @@ internal object CompanionWire {
    * payloads, the transfer of files, the deploy signals and a refresh that generates a world.
    * Version 8 adds the data of the plugins that the developer's builds on. Version 9 adds the
    * installation of plugins into a running server, version 10 when each of those starts, and whose
-   * changed data is not kept.
+   * changed data is not kept, version 11 the other plugins that do not run.
    */
-  const val PROTOCOL_VERSION = 10
+  const val PROTOCOL_VERSION = 11
 
   const val STATE_SAVING = "saving"
   const val STATE_BUILDING = "building"

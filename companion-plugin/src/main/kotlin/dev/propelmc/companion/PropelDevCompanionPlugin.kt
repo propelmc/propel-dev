@@ -24,6 +24,7 @@ open class PropelDevCompanionPlugin : JavaPlugin() {
   private var socketServer: CompanionSocketServer? = null
   private var worldSync: WorldSyncHandler? = null
   private var installer: PluginInstaller? = null
+  private val watchdog by lazy { Watchdog(server.javaClass.classLoader) }
   private val unkept by lazy { UnkeptData(server, dependencies, companion = name) }
   private val dependencies by lazy {
     Dependencies(server, logger, File(serverRoot(), "$STATE_DIR/${Dependencies.DIRECTORY}"))
@@ -52,6 +53,7 @@ open class PropelDevCompanionPlugin : JavaPlugin() {
             ipc = socket,
             loginLatch = loginLatch,
             beforeWorld = dependencies::startBeforeWorld,
+            notRunning = dependencies::notRunning,
         )
     messageHandler = handler
     socketServer = socket
@@ -178,7 +180,7 @@ open class PropelDevCompanionPlugin : JavaPlugin() {
       }
 
   private fun runOnMainThread(task: () -> Unit) {
-    server.scheduler.runTask(this, task)
+    server.scheduler.runTask(this) { -> watchdog.lookAwayFor(task) }
   }
 
   private fun runInBackground(task: () -> Unit) {

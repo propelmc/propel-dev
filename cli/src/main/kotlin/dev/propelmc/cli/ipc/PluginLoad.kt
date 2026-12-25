@@ -50,6 +50,14 @@ internal data class LoadReport(
     val message: String? = null,
     /** The plugin it builds on that is the reason, as that one did not start. */
     val failedDependency: String? = null,
+    val notRunning: List<NotRunning> = emptyList(),
+)
+
+/** Another plugin that the server has and does not run. Mirror of its `HostNotRunning`. */
+internal data class NotRunning(
+    val name: String = "",
+    /** The file of one that is not even loaded, which is what the log calls it by. */
+    val jar: String? = null,
 )
 
 /** Outcome of waiting for a [LoadReport]. */

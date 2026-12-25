@@ -17,7 +17,6 @@ import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.util.logging.Level
 import java.util.logging.Logger
 import org.bukkit.Server
-import org.bukkit.plugin.Plugin
 import org.bukkit.plugin.PluginLoadOrder
 
 /**
@@ -40,6 +39,7 @@ class PluginInstaller(
   private val state = File(serverRoot, PropelDevCompanionPlugin.STATE_DIR)
   private val waitingDirectory = File(state, Dependencies.DIRECTORY)
   private val late = LatePlugins(server, logger)
+  private val spark = BundledSpark(server)
 
   /** Unpacks [bundle] on the calling thread, then has the main thread do the rest. */
   fun handle(request: HostInstallPluginsRequest, bundle: InputStream) {
@@ -159,12 +159,17 @@ class PluginInstaller(
   private fun loadNow(jars: List<File>): List<String> {
     if (jars.isEmpty()) return emptyList()
     jars.forEach(JarDescriptor::giveBukkitForm)
-    val plugins = jars.map { jar ->
-      val place = File(server.pluginsFolder, jar.name)
-      if (place.exists()) throw IOException("there is a '${jar.name}' in this server already")
-      move(jar, place)
-      load(place)
+    val places = jars.map { jar ->
+      File(server.pluginsFolder, jar.name).also {
+        if (it.exists()) throw IOException("there is a '${jar.name}' in this server already")
+        move(jar, it)
+      }
     }
+    val plugins = late.load(places)
+    val names = plugins.map { it.name }
+    places
+        .firstOrNull { JarDescriptor.read(it)?.node?.name !in names && !spark.isIn(it) }
+        ?.let { throw IOException("'${it.name}' did not load") }
     // As Paper starts: first those that ask for it, then the worlds, then the others.
     val (early, others) =
         plugins
@@ -173,22 +178,13 @@ class PluginInstaller(
     enable(early)
     late.announceWorlds(early)
     enable(others)
-    val names = early + others
-    late.announceServerLoad(names)
-    return names
+    return (early + others).also(late::announceServerLoad)
   }
 
   private fun enable(names: List<String>) {
     val running = late.enable(names)
     names.firstOrNull { it !in running }?.let { throw IOException("'$it' did not enable") }
   }
-
-  private fun load(jar: File): Plugin =
-      try {
-        late.load(jar)
-      } catch (e: LateLoadException) {
-        throw IOException("'${jar.name}' did not load: ${e.message}", e)
-      }
 
   internal companion object {
     // What is in the bundle. Mirror of the CLI's `InstallPluginsRequest`.

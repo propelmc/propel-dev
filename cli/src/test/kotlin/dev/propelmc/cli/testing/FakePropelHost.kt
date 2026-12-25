@@ -141,7 +141,10 @@ internal class FakePropelHost : AutoCloseable {
     val extraPorts = extraPorts.associateWith {
       ServerSocket(0, 1, InetAddress.getLoopbackAddress())
     }
-    private val log = CopyOnWriteArrayList<String>()
+    private val log = CopyOnWriteArrayList(behavior.logged)
+
+    /** Where its log goes on after the snapshot. */
+    val restoredAt = behavior.logged.sumOf { it.length + 1 }
 
     fun tell(metadata: JsonObject) {
       this.metadata = metadata
@@ -156,9 +159,12 @@ internal class FakePropelHost : AutoCloseable {
       log += line
     }
 
-    /** The line at [index], which may be yet to come. Null once the server ended without it. */
-    fun line(index: Int): String? {
-      while (index >= log.size && isUp) Thread.sleep(LOG_POLL_MS)
+    /**
+     * The line at [index]. If that is yet to come, the answer waits for it, or for the end of the
+     * server, as long as it is to [follow].
+     */
+    fun line(index: Int, follow: Boolean): String? {
+      while (follow && index >= log.size && isUp) Thread.sleep(LOG_POLL_MS)
       return log.getOrNull(index)
     }
 
@@ -229,7 +235,7 @@ internal class FakePropelHost : AutoCloseable {
             else json(Problem("env_unsupported", "checkpoints need firecracker").json, 501)
         path.endsWith("/metadata") -> tell(id, body(request))
         path.endsWith("/exec") -> exec(id, body(request))
-        path.endsWith("/logs") -> logs(id, from = request.path.substringAfter("from=", "0").toInt())
+        path.endsWith("/logs") -> logs(id, request.path)
         request.method == "DELETE" -> kill(id)
         else -> find(id)?.let { json(describe(it)) } ?: notFound(id)
       }
@@ -478,12 +484,14 @@ internal class FakePropelHost : AutoCloseable {
     return json("""{"id":"$id","state":"gone"}""")
   }
 
-  private fun logs(id: String, from: Int): Reply {
+  private fun logs(id: String, path: String): Reply {
     val server = find(id) ?: return notFound(id)
+    val from = path.substringAfter("from=", "").toIntOrNull() ?: server.restoredAt
+    val follow = "follow=true" in path
     return ndjson { write ->
       var offset = 0
       for (index in generateSequence(0) { it + 1 }) {
-        val line = server.line(index) ?: break
+        val line = server.line(index, follow) ?: break
         val next = offset + line.length + 1
         if (offset >= from) {
           val json = JsonObject()

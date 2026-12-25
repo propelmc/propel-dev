@@ -39,6 +39,8 @@ import dev.propelmc.cli.ui.TerminalUI
 import dev.propelmc.cli.watch.FileWatcher
 import java.io.File
 import java.io.IOException
+import kotlin.system.exitProcess
+import sun.misc.Signal
 
 /** What `propel dev` was asked for. [recipe] is null in a project without a `propel.toml`. */
 internal data class DevOptions(
@@ -263,15 +265,21 @@ internal class DevCommand(
   }
 }
 
-/** Runs a session until Ctrl-C ends the program, which is when it saves the world. */
+/**
+ * Runs a session until the program ends, which is when it saves the world. Ctrl-C is the way to end
+ * one, and so no failure. Whatever else ends the program does so with its own exit code: a SIGTERM
+ * with 143.
+ */
 internal fun runSession(
     options: DevOptions,
     ui: TerminalUI,
     prompts: InteractivePrompts,
     services: SessionServices = SessionServices(GradleBridge(options.projectDir, ui)),
+    exit: (Int) -> Unit = ::exitProcess,
 ) {
   val session = PropelDevSession(options, ui, prompts, services)
   Runtime.getRuntime().addShutdownHook(Thread(session::stop, "session-stop"))
+  Signal.handle(Signal("INT")) { exit(if (session.stop()) 0 else EXIT_CANCELLED) }
   try {
     session.run()
   } catch (e: SessionFailedException) {

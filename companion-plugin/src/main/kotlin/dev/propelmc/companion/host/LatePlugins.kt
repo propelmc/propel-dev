@@ -3,6 +3,8 @@
 package dev.propelmc.companion.host
 
 import java.io.File
+import java.nio.file.Files
+import java.util.logging.Level
 import java.util.logging.Logger
 import org.bukkit.Server
 import org.bukkit.event.Event
@@ -10,10 +12,7 @@ import org.bukkit.event.server.ServerLoadEvent
 import org.bukkit.event.world.WorldInitEvent
 import org.bukkit.event.world.WorldLoadEvent
 import org.bukkit.help.GenericCommandHelpTopic
-import org.bukkit.plugin.InvalidDescriptionException
-import org.bukkit.plugin.InvalidPluginException
 import org.bukkit.plugin.Plugin
-import org.bukkit.plugin.UnknownDependencyException
 
 /**
  * Brings plugins into a server that has started, by what Paper does with those it finds as it
@@ -22,22 +21,43 @@ import org.bukkit.plugin.UnknownDependencyException
 internal class LatePlugins(private val server: Server, private val logger: Logger) {
 
   /**
-   * Loads the plugin in [jar], which is in the server's `plugins`, and calls its `onLoad`. Throws a
-   * [LateLoadException] when that fails.
+   * Loads the plugins in [jars], which are in the server's `plugins`: Paper constructs all of them,
+   * each after those it depends on, and only then calls each one's `onLoad`. One at a time, a
+   * plugin would find those that it hands itself to in its constructor past their `onLoad`, where
+   * they expect nobody any more. Returns those that were loaded. Why another was not is in the log.
    */
-  fun load(jar: File): Plugin {
-    val problem =
-        try {
-          return server.pluginManager.loadPlugin(jar)
-              ?: throw LateLoadException("no plugin loader takes it", null)
-        } catch (e: InvalidPluginException) {
-          e
-        } catch (e: InvalidDescriptionException) {
-          e
-        } catch (e: UnknownDependencyException) {
-          e
+  fun load(jars: List<File>): List<Plugin> {
+    if (jars.isEmpty()) return emptyList()
+    // Bukkit's own has the method too, and finds nobody there who would load a plugin.
+    val manager = ReflectionProbe.paperManagerOf(server) ?: server.pluginManager
+    return try {
+          manager.loadPlugins(jars.toTypedArray())
+        } catch (_: NoSuchMethodError) {
+          manager.loadPlugins(directoryOf(jars)) // Paper before 1.20.5.
         }
-    throw LateLoadException(problem.message ?: problem.javaClass.simpleName, problem)
+        .toList()
+  }
+
+  /** A directory with [jars] alone, outside of `plugins`. It stays: a plugin may read its jar. */
+  private fun directoryOf(jars: List<File>): File {
+    val directory = Files.createTempDirectory("propel-dev-plugins")
+    for (jar in jars) Files.createSymbolicLink(
+        directory.resolve(jar.name),
+        jar.absoluteFile.toPath(),
+    )
+    return directory.toFile()
+  }
+
+  /**
+   * Calls the `onLoad` of [plugin], which Paper has not constructed. What it throws is in the log
+   * and keeps it from nothing, as with any other.
+   */
+  fun callOnLoad(plugin: Plugin) {
+    try {
+      plugin.onLoad()
+    } catch (@Suppress("TooGenericExceptionCaught") e: Throwable) { // As Paper.
+      logger.log(Level.SEVERE, "Error initializing plugin '${plugin.name}'", e)
+    }
   }
 
   /**
@@ -88,6 +108,3 @@ internal class LatePlugins(private val server: Server, private val logger: Logge
     tellLate(event, listeners, server.pluginManager, logger)
   }
 }
-
-/** Paper did not take a plugin. */
-internal class LateLoadException(message: String, cause: Exception?) : Exception(message, cause)

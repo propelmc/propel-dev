@@ -67,7 +67,14 @@ class Dependencies(
 
   private var waiting = emptyList<WaitingPlugin>()
   private var running = emptySet<String>()
+  private val loaded = mutableSetOf<LateStart>()
   private val enabled = mutableSetOf<LateStart>()
+
+  /** The [names] that Paper has loaded, in its own order, by which it would enable them, too. */
+  private val inPapersOrder = mutableListOf<String>()
+
+  /** Who has a jar in `plugins` that Paper did not load as the server started. */
+  private var refused = emptyList<HostNotRunning>()
 
   /** Whether the first of them run by now, so that nothing can replace their files any more. */
   var haveStarted = false
@@ -83,9 +90,16 @@ class Dependencies(
   private val list = File(directory, LIST)
   private val project = File(directory, PROJECT)
   private val late = LatePlugins(server, logger)
+  private val spark = BundledSpark(server)
 
   /** The server has started, and has every plugin that it loads itself. */
   fun serverStarted(companion: Plugin) {
+    // Here, as it takes a look at every jar, and the snapshot is yet to be made.
+    refused =
+        InstalledPlugins(server)
+            .find(except = companion)
+            .filter { it.plugin == null }
+            .map { HostNotRunning(it.node.name, it.jar?.name) }
     if (list.isFile) {
       takeNoteOfWaiting()
     } else if (!project.isFile) {
@@ -112,7 +126,10 @@ class Dependencies(
   }
 
   private fun takeNoteOfWaiting() {
-    waiting = readList().filter { server.pluginManager.getPlugin(it.name) == null }
+    waiting =
+        readList().filter {
+          server.pluginManager.getPlugin(it.name) == null && !spark.isIn(aside(it.jar))
+        }
     names = waiting.map { it.name }
   }
 
@@ -197,20 +214,23 @@ class Dependencies(
   fun startBeforeWorld() {
     if (haveStarted) return
     haveStarted = true
-    waiting.filter { it.start != LateStart.AFTER_PLUGIN }.forEach(::load)
+    load(LateStart.BEFORE_WORLD, LateStart.BEFORE_PLUGIN)
     late.announceWorlds(enable(LateStart.BEFORE_WORLD))
   }
 
-  /** Enables the others of them. */
+  /** Enables the others of them, once the developer's plugin is loaded. */
   fun startBeforePlugin() {
     startBeforeWorld()
     enable(LateStart.BEFORE_PLUGIN)
   }
 
-  /** Loads and enables those that build on the developer's plugin, which runs by now. */
+  /** Loads those that build on the developer's plugin, which is loaded by now. */
+  fun loadAfterPlugin() = load(LateStart.AFTER_PLUGIN)
+
+  /** Enables those that build on the developer's plugin, which runs by now. */
   fun startAfterPlugin() {
     if (LateStart.AFTER_PLUGIN in enabled) return
-    startingAt(LateStart.AFTER_PLUGIN).forEach(::load)
+    loadAfterPlugin()
     // Those with an early start still get to hear of the worlds, if not before everybody else.
     val early =
         enable(LateStart.AFTER_PLUGIN).filter {
@@ -222,27 +242,32 @@ class Dependencies(
   /** Returns the names of those that were to be enabled. */
   private fun enable(start: LateStart): List<String> {
     if (!enabled.add(start)) return emptyList()
-    val plugins = startingAt(start).map { it.name }
+    val plugins = startingAt(start).map { it.name }.sortedBy(inPapersOrder::indexOf)
     if (plugins.isNotEmpty()) running = running + late.enable(plugins)
     return plugins
   }
 
   private fun startingAt(start: LateStart) = waiting.filter { it.start == start }
 
-  private fun load(entry: WaitingPlugin) {
-    val problem =
-        try {
-          val jar = inPlugins(entry.jar)
-          Files.move(aside(entry.jar).toPath(), jar.toPath(), REPLACE_EXISTING)
-          JarDescriptor.giveBukkitForm(jar)
-          late.load(jar)
-          return
-        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) { // The plugin's own, too.
-          e
-        } catch (e: LinkageError) {
-          e
-        }
-    logger.log(Level.SEVERE, "Could not load ${entry.name}", problem)
+  /** Loads all that start at one of [starts], unless they are already. */
+  private fun load(vararg starts: LateStart) {
+    if (loaded.addAll(starts)) {
+      val jars = waiting.filter { it.start in starts }.mapNotNull(::moveToPlugins)
+      inPapersOrder += late.load(jars).map { it.name }
+    }
+  }
+
+  /** Puts its jar where it belongs. Null where that fails, which is in the log. */
+  private fun moveToPlugins(entry: WaitingPlugin): File? {
+    val jar = inPlugins(entry.jar)
+    return try {
+      Files.move(aside(entry.jar).toPath(), jar.toPath(), REPLACE_EXISTING)
+      JarDescriptor.giveBukkitForm(jar)
+      jar
+    } catch (e: IOException) {
+      logger.log(Level.SEVERE, "Could not load ${entry.name}", e)
+      null
+    }
   }
 
   /**
@@ -253,12 +278,29 @@ class Dependencies(
 
   /**
    * The first plugin that [wanted], a `depend`, asks for and that is here but did not come up,
-   * whether it waited or started with the server. One that nobody installed is not here.
+   * whether it waited or started with the server. One that nobody installed is not here, and one
+   * that is loaded and yet to be enabled has not failed.
    */
   fun failedOf(wanted: Collection<String>): String? = wanted.firstNotNullOfOrNull { name ->
     val plugin = server.pluginManager.getPlugin(name)
-    if (plugin != null) plugin.name.takeUnless { plugin.isEnabled }
-    else waiting.find { it.goesBy(name) }?.name
+    val waited = waiting.find { it.goesBy(name) }
+    if (plugin == null) waited?.name
+    else plugin.name.takeUnless { plugin.isEnabled || waited != null && waited.start !in enabled }
+  }
+
+  /**
+   * Whoever is installed in this server and does not run, but for those whose turn has not come.
+   */
+  fun notRunning(): List<HostNotRunning> {
+    val (tried, toCome) = waiting.partition { it.start in enabled }
+    val notLoaded =
+        (tried.map { HostNotRunning(it.name, it.jar) } + refused).filter {
+          server.pluginManager.getPlugin(it.name) == null
+        }
+    val loaded = server.pluginManager.plugins.map { HostNotRunning(it.name) }
+    return (notLoaded + loaded)
+        .filter { plugin -> !isEnabled(plugin.name) && toCome.none { it.name == plugin.name } }
+        .distinctBy { it.name }
   }
 
   /**

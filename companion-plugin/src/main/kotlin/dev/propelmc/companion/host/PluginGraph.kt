@@ -129,9 +129,9 @@ internal class PluginGraph(
       }
 
   /**
-   * Each after those it builds on. Where they do so in a circle, somebody has to be first, but
-   * never before its `depend`: those that wait are loaded one at a time, and Paper refuses one
-   * whose `depend` is not there yet.
+   * Each after those it builds on, which is the order that those that wait are enabled in. Where
+   * they do so in a circle, somebody has to be first, but never before its `depend`, which it
+   * cannot do without.
    */
   fun inLoadOrder(): List<PluginNode> {
     val ordered = mutableListOf<PluginNode>()

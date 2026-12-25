@@ -173,6 +173,21 @@ class CompanionWireTest {
   }
 
   @Test
+  fun `a load names the other plugins that do not run`() {
+    fun pluginsIn(more: String) =
+        (CompanionWire.decode("""{"type":"report","requestId":"r1","status":"ok"$more}""")
+                as CompanionEvent.Report)
+            .report
+            .notRunning
+
+    assertEquals(
+        listOf(NotRunning("Maps", "maps-1.jar"), NotRunning("Chat")),
+        pluginsIn(""","notRunning":[{"name":"Maps","jar":"maps-1.jar"},{"name":"Chat"}]"""),
+    )
+    assertEquals(emptyList<NotRunning>(), pluginsIn(""))
+  }
+
+  @Test
   fun `decodes an ok worldReport into the typed event`() {
     val event =
         CompanionWire.decode(

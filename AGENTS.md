@@ -229,10 +229,40 @@ could not be given any. In dynamic mode, the plugins whose data is kept are ther
 - those that build on the project's plugin, or on one of the former.
 
 Their jars wait in `.propel-dev/waiting/`, and in a restored server `Dependencies` loads them from there,
-after their files have come. `LateStart` is when: those with `load: STARTUP` are enabled before the dev
-world is loaded, those that build on the project's plugin after it, and all others right before it, as
-Paper would. Paper takes a plugin whose `depend` it does not know for broken, so
-`InnerPluginHost` tells its dependency tree of the project's plugin (`ReflectionProbe`).
+after their files have come. `LateStart` is when they are enabled: those with `load: STARTUP` before the
+dev world is loaded, those that build on the project's plugin after it, and all others right before it, as
+Paper would.
+
+All of them are loaded before that. Paper constructs every plugin first, and only then calls each one's
+`onLoad`. Many hand themselves to another in their constructor, which takes nobody any more after its own
+`onLoad`. So `LatePlugins.load` gives Paper's own plugin manager all jars at once, or, before 1.20.5, a
+directory with links to them. Never load them one by one. They are enabled in the order that Paper has
+loaded them in. There are two such batches:
+
+1. those that the project's plugin builds on, before the dev world;
+2. those that build on it, after its constructor and its `onLoad`. `InnerPluginHost` calls that one, as
+   Paper has not constructed the plugin, and tells Paper's dependency tree and class loaders of it
+   (`ReflectionProbe`): a plugin whose `depend` Paper does not know would be broken to it.
+
+Paper's own start is one batch with all of them in it, so some of it is still another way here:
+
+- The project's plugin is constructed after the `onLoad` of the first batch, and is past its own when the
+  second is constructed. So a plugin that hands itself to the project's in its constructor fails, as
+  ViaBackwards does beside ViaVersion's own build. Only `--mode native` has that.
+- Those with `load: STARTUP` are enabled before the `onLoad` of the project's plugin.
+- Before 1.20.5, their `getFile()` is the link in `/tmp`, and not `plugins/<name>.jar`.
+- An alias in the server's `commands.yml` for one of their commands is not there.
+- `LifecycleEvents.COMMANDS` comes with the cause `RELOAD`, and there is no `RegionizedServerInitEvent`.
+
+Whoever does not run in the end is in the report of the load (`Dependencies.notRunning`), but for the spark
+that newer Papers pass over for their own (`BundledSpark`). The session names them for every server, as
+nobody would look for them in the log next to `✓ … loaded`, and `LoggedErrors` finds the reason there, from
+the server's first line on: a plugin of the snapshot failed before the part that the session shows. One
+that turns itself off is named once.
+
+What the companion does for the CLI on the main thread can take longer than Paper's watchdog waits for a
+server. `Watchdog` has it look away for as long, but for no more than 45 s: after that its thread dump
+says in the log what hangs, before the session gives up at 60 s.
 
 Not among them, and so in the snapshot with data that starts over with every server, are
 
@@ -386,7 +416,7 @@ here has to keep that: a newer Paper, for one, goes unnoticed until the snapshot
   directory that plugins wait in and its two files, `PluginGraph` and `LateStart`, the places in the bundle of `installPlugins`, what makes a
   plugin need a starting server (`BOOT_ONLY`), the metadata's keys, the agent's path and its
   `RECORD_LATER` are mirrored; a comment at each names its counterpart. Change both, and raise
-  `PROTOCOL_VERSION` (10) in both when a message's shape changes: a snapshot keeps the companion it was
+  `PROTOCOL_VERSION` (11) in both when a message's shape changes: a snapshot keeps the companion it was
   built with.
 - **The session token is in no snapshot, file or log.** The companion learns it from Propel's
   metadata service after each restore, and `ProtocolTee` records the handshake without it.

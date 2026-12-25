@@ -1,7 +1,9 @@
 package dev.propelmc.companion.host
 
 import com.google.gson.Gson
+import dev.propelmc.companion.testing.GivingPlugin
 import dev.propelmc.companion.testing.JarServer
+import dev.propelmc.companion.testing.OpenPlugin
 import dev.propelmc.companion.testing.SampleLog
 import dev.propelmc.companion.testing.SamplePlugin
 import dev.propelmc.companion.testing.listAsWaiting
@@ -42,10 +44,10 @@ class DependenciesTest {
 
   @AfterEach fun tearDown() = MockBukkit.unmock()
 
-  private fun nextServer() {
+  private fun nextServer(isOld: Boolean = false) {
     if (MockBukkit.isMocked()) MockBukkit.unmock()
     HandlerList.unregisterAll()
-    server = JarServer(MockBukkit.mock(), root)
+    server = JarServer(MockBukkit.mock(), root, isOld)
     SampleLog.reset()
   }
 
@@ -65,10 +67,7 @@ class DependenciesTest {
   }
 
   /** The plugin itself, as the host loads it once those it builds on run. */
-  private fun loadShop() {
-    server.pluginManager.loadPlugin(server.install("Shop", "provides: [Market]\n"))
-    server.pluginManager.enablePlugin(server.pluginManager.getPlugin("Shop")!!)
-  }
+  private fun loadShop() = server.run(server.install("Shop", "provides: [Market]\n"))
 
   private fun assertNobodyWaits() = assertFalse(File(waiting, "plugins.json").exists())
 
@@ -89,8 +88,8 @@ class DependenciesTest {
   }
 
   /** The start for the snapshot, for which Paper takes whatever is in `plugins`. */
-  private fun secondStart(vararg order: String): Dependencies {
-    nextServer()
+  private fun secondStart(vararg order: String, isOld: Boolean = false): Dependencies {
+    nextServer(isOld)
     server.start(*order, "Companion")
     SampleLog.events.clear()
     return dependencies().also { it.serverStarted(companion) }
@@ -182,6 +181,31 @@ class DependenciesTest {
     secondStart().startBeforePlugin()
 
     assertEquals("trains.build", server.pluginManager.getPermission("trains.build")?.name)
+  }
+
+  /** ViaBackwards does so with ViaVersion. */
+  private fun startOneThatGivesItselfToAnother(isOld: Boolean): Dependencies {
+    server.install("Open", main = OpenPlugin::class.java)
+    server.install("Giving", "depend: [Open]\n", main = GivingPlugin::class.java)
+    develops("Giving")
+    firstStart("Open", "Giving")
+    return secondStart(isOld = isOld).apply { startBeforePlugin() }
+  }
+
+  @Test
+  fun `all are there before anybody's onLoad, so that one can give itself to another`() {
+    val dependencies = startOneThatGivesItselfToAnother(isOld = false)
+
+    assertEquals(emptyList<HostNotRunning>(), dependencies.notRunning())
+    assertFalse(SampleLog.isOpen, "and then it has its onLoad")
+  }
+
+  @Test
+  fun `also on a Paper that only loads a directory`() {
+    val dependencies = startOneThatGivesItselfToAnother(isOld = true)
+
+    assertEquals(emptyList<HostNotRunning>(), dependencies.notRunning())
+    assertEquals(listOf("Companion.jar", "Giving.jar", "Open.jar"), jars())
   }
 
   @Test
@@ -316,7 +340,7 @@ class DependenciesTest {
     val translated = File(server.pluginsFolder, ".paper-remapped/Trains.jar")
     translated.parentFile.mkdirs()
     pluginJar(translated, "Trains")
-    server.pluginManager.loadPlugin(translated)
+    server.run(translated)
     File(server.pluginsFolder, "Trains.jar").writeText("as it was before")
 
     firstStart()
@@ -394,7 +418,11 @@ class DependenciesTest {
     assertEquals("Trains", dependencies.failedOf(listOf("Maps", "Trains")))
     assertEquals("Broken", dependencies.failedOf(listOf("Maps", "Broken")))
     assertNull(dependencies.failedOf(listOf("Maps", "Missing")))
-    assertEquals(listOf("Could not load Broken"), logged)
+    assertEquals(
+        listOf(HostNotRunning("Broken", "Broken.jar"), HostNotRunning("Trains")),
+        dependencies.notRunning(),
+    )
+    assertEquals(emptyList<String>(), logged, "Paper says so itself")
   }
 
   @Test
@@ -423,7 +451,44 @@ class DependenciesTest {
     val dependencies = secondStart("Early").apply { startBeforePlugin() }
 
     assertEquals("Early", dependencies.failedOf(listOf("Early")))
+    assertEquals(listOf(HostNotRunning("Early")), dependencies.notRunning())
     assertFalse("Early" in dependencies.names, "its data is nobody's to start over")
+  }
+
+  @Test
+  fun `one that the server did not even load is known, too, and one whose turn is yet to come`() {
+    server.install("Maps", "depend: [Gone]\n")
+    server.install("Trains")
+    server.install("Signs", "version: failing\ndepend: [Shop]\n")
+    develops("Trains")
+    firstStart("Maps", "Trains", "Signs")
+
+    val dependencies = secondStart("Maps")
+    dependencies.startBeforeWorld()
+    assertNull(dependencies.failedOf(listOf("Trains")), "it is loaded, and enabled later")
+    val maps = HostNotRunning("Maps", "Maps.jar")
+    assertEquals(listOf(maps), dependencies.notRunning())
+
+    dependencies.startBeforePlugin()
+    loadShop()
+    dependencies.startAfterPlugin()
+    assertEquals(listOf(maps, HostNotRunning("Signs")), dependencies.notRunning())
+  }
+
+  @Test
+  fun `they are enabled in the order that the server has loaded them in`() {
+    server.install("Maps")
+    server.install("Trains")
+    server.install("Signs", "load: STARTUP\n")
+    develops("Maps", "Trains", "Signs")
+    firstStart("Maps", "Trains", "Signs")
+    val dependencies = secondStart()
+    server.orderOf = { jars -> jars.sortedByDescending { it.name } }
+
+    dependencies.startBeforePlugin()
+
+    val enabled = SampleLog.events.filter { it.startsWith("enable") }.map { it.split(' ')[1] }
+    assertEquals(listOf("Signs", "Trains", "Maps"), enabled)
   }
 
   @Test
@@ -482,6 +547,7 @@ class DependenciesTest {
     assertFalse(dependencies.areToCome)
     assertTrue(dependencies.cameUp("Coasters"))
     assertFalse(dependencies.cameUp("Trains"))
+    assertEquals(listOf(HostNotRunning("Trains")), dependencies.notRunning())
     assertEquals(dependencies.names.reversed(), dependencies.stopOrder("Maps"))
     dependencies.setAside(companion)
     assertNobodyWaits()
