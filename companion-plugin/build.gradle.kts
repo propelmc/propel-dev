@@ -20,9 +20,8 @@ dependencies {
   testRuntimeOnly(project(":agent"))
 }
 
-// It is compiled against one Paper and runs on others. OtherPapersTest looks up what it calls in
-// the
-// API of each of these. The first is the oldest that it can load a plugin into.
+// OtherPapersTest looks up in the API of each what the companion calls. The first is the oldest
+// that it can load a plugin into.
 val otherPapers =
     listOf("1.19.4", "1.20.4", "1.20.6", "1.21.1", "1.21.4").map { "$it-R0.1-SNAPSHOT" } +
         "26.3.build.277-stable"
