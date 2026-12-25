@@ -152,6 +152,16 @@ internal class LiveLayersTest : SessionTestBase() {
     }
     assertHeard("${LivePlugin.EARLY}${LivePlugin.FINDS}null")
     assertHeard("${LivePlugin.ADDON}${LivePlugin.FINDS}CraftWorld")
+    assertStartedAsWithPaper()
+  }
+
+  /** That all were there before anybody's `onLoad`, and had that before anybody was enabled. */
+  private fun assertStartedAsWithPaper() {
+    assertHeard("${LivePlugin.WHILE_OPEN}yes")
+    for (plugin in listOf(LivePlugin.NAME, LivePlugin.ADDON)) {
+      assertHeard("[$plugin] ${LivePlugin.LOADED_WITH}false")
+    }
+    assertUnheard("Not running")
   }
 
   private fun saved() = write("src/main/java/Live.java", "${System.nanoTime()}")

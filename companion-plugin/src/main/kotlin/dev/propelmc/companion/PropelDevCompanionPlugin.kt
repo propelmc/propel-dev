@@ -52,6 +52,7 @@ open class PropelDevCompanionPlugin : JavaPlugin() {
             ipc = socket,
             loginLatch = loginLatch,
             beforeWorld = dependencies::startBeforeWorld,
+            notRunning = dependencies::notRunning,
         )
     messageHandler = handler
     socketServer = socket

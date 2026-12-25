@@ -38,7 +38,7 @@ internal class FakeServerWithSpm(
  * behavior that the host's dual-write exists for: an SPM-only registration must make these tests
  * fail the cross-plugin lookup, exactly as it does on a real server.
  */
-internal class MinimalEnableManager(mock: PluginManager) : PluginManager by mock {
+internal open class MinimalEnableManager(mock: PluginManager) : PluginManager by mock {
   /** Resolved by the probe via generic signature — same shape as Paper's instance manager. */
   val lookupNames: MutableMap<String, Plugin> = mutableMapOf()
 
@@ -83,10 +83,13 @@ internal class MinimalEnableManager(mock: PluginManager) : PluginManager by mock
 
   companion object {
     /** Puts a new one where Paper's [SimplePluginManager] keeps the manager it delegates to. */
-    fun plantIn(spm: SimplePluginManager, mock: PluginManager): MinimalEnableManager {
+    fun plantIn(spm: SimplePluginManager, mock: PluginManager): MinimalEnableManager =
+        MinimalEnableManager(mock).also { plantIn(spm, it) }
+
+    fun plantIn(spm: SimplePluginManager, manager: MinimalEnableManager) {
       val field = SimplePluginManager::class.java.getDeclaredField("paperPluginManager")
       field.isAccessible = true
-      return MinimalEnableManager(mock).also { field.set(spm, it) }
+      field.set(spm, manager)
     }
   }
 }

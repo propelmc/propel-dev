@@ -25,8 +25,9 @@ internal class PluginNotices(
   /** Who was told of, which happens once in a session. */
   private val told = mutableSetOf<Pair<Notice, String>>()
 
-  /** What [started] last looked at. The same again has the same answer. */
+  /** What [neverStart] last looked at. The same again has the same answer. */
   private var lastStarted: Pair<String, PluginDescriptor>? = null
+  private var lastMissing: List<String> = emptyList()
 
   /** A snapshot was made for [plan], whose warmup commands only reach who is in it. */
   fun built(plan: Plan) {
@@ -40,18 +41,30 @@ internal class PluginNotices(
   }
 
   /**
-   * A server from [base] runs with [plan]. What Paper says of plugins that it did not load there is
-   * in the snapshot's log only.
+   * The server [id] from [base] has started with [plan], and says that it does not run
+   * [notRunning]. Nobody is to take it for one that runs them all, so this is said of every server.
    */
-  fun started(plan: Plan, base: BaseSnapshot) {
-    val now = base.snapshot.id to plan.metadata.descriptor
-    if (plan.isNative || now == lastStarted) return
-    lastStarted = now
-    val missing = splitOf(plan, plan.metadata)?.neverStart.orEmpty().map { it.descriptor.name }
+  fun started(id: String, plan: Plan, base: BaseSnapshot, notRunning: List<String>) {
+    val missing = neverStart(plan, base)
     tell(Notice.NEVER_STARTS, missing) {
       "Not loaded: $it. That takes ${plan.metadata.pluginName} to be there as the server starts, " +
           "which it only is with --mode native"
     }
+    val failed = notRunning - missing.toSet()
+    if (failed.isNotEmpty()) {
+      // From the start: those that failed as the base was made did so before the log shown here.
+      ui.warning("Not running: ${failed.joinToString()}. 'propel logs $id --from 0' says why")
+    }
+  }
+
+  private fun neverStart(plan: Plan, base: BaseSnapshot): List<String> {
+    if (plan.isNative) return emptyList()
+    val now = base.snapshot.id to plan.metadata.descriptor
+    if (now != lastStarted) {
+      lastStarted = now
+      lastMissing = splitOf(plan, plan.metadata)?.neverStart.orEmpty().map { it.descriptor.name }
+    }
+    return lastMissing
   }
 
   /**

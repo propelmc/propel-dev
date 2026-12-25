@@ -4,83 +4,108 @@ import dev.propelmc.companion.DevPluginClassLoader
 import dev.propelmc.companion.PluginInitContext
 import dev.propelmc.companion.host.Dependencies
 import java.io.File
+import java.lang.reflect.InvocationTargetException
 import java.util.jar.JarFile
 import java.util.logging.Logger
 import org.bukkit.Server
 import org.bukkit.command.PluginCommandYamlParser
+import org.bukkit.command.SimpleCommandMap
 import org.bukkit.event.EventHandler
 import org.bukkit.event.Listener
 import org.bukkit.event.server.ServerLoadEvent
 import org.bukkit.event.world.WorldInitEvent
 import org.bukkit.event.world.WorldLoadEvent
-import org.bukkit.plugin.InvalidPluginException
 import org.bukkit.plugin.Plugin
 import org.bukkit.plugin.PluginDescriptionFile
 import org.bukkit.plugin.PluginManager
-import org.bukkit.plugin.UnknownDependencyException
+import org.bukkit.plugin.SimplePluginManager
 import org.bukkit.plugin.java.JavaPlugin
 
 /**
  * A server that loads plugins from the jars in its `plugins` directory, as Paper does: at its
- * [start], and later by `loadPlugin`, which calls a plugin's `onLoad` as well. Everything else is
+ * [start], and later by its own manager's `loadPlugins`. That one is behind Bukkit's, as with
+ * Paper. One [from before 1.20.5][isOld] only knows how to load a directory. Everything else is
  * [delegate]'s.
  */
-internal class JarServer(private val delegate: Server, private val root: File) :
-    Server by delegate {
-  private val plugins = MinimalEnableManager(delegate.pluginManager)
-  private val manager = JarPluginManager(plugins)
+internal class JarServer(
+    private val delegate: Server,
+    private val root: File,
+    private val isOld: Boolean = false,
+) : Server by delegate {
+  private val manager = JarPluginManager()
+  private val bukkits =
+      SimplePluginManager(delegate, SimpleCommandMap(delegate, mutableMapOf())).also {
+        MinimalEnableManager.plantIn(it, manager)
+      }
 
-  override fun getPluginManager(): PluginManager = manager
+  override fun getPluginManager(): PluginManager = bukkits
 
   override fun getPluginsFolder(): File = File(root, "plugins").apply { mkdirs() }
 
   /** Loads the plugins named in [order] that are there, and then enables them. */
   fun start(vararg order: String) {
-    for (jar in order.map { File(pluginsFolder, "$it.jar") }.filter { it.isFile }) {
-      try {
-        manager.loadPlugin(jar)
-      } catch (_: UnknownDependencyException) {
-        // As Paper, which only says so in its log.
-      }
-    }
-    manager.plugins.forEach(manager::enablePlugin)
+    manager.load(order.map { File(pluginsFolder, "$it.jar") }.filter { it.isFile })
+    pluginManager.plugins.forEach(manager::enablePlugin)
   }
 
-  /** Makes the jar of a [SamplePlugin]. */
-  fun install(name: String, yml: String = "", paperYml: String? = null): File =
-      pluginJar(File(pluginsFolder, "$name.jar"), name, yml, paperYml = paperYml)
+  /** Loads the plugin in [jar], and enables it. */
+  fun run(jar: File) = manager.load(listOf(jar)).forEach(manager::enablePlugin)
+
+  /** Makes the jar of a [SamplePlugin], or of another [main]. */
+  fun install(
+      name: String,
+      yml: String = "",
+      paperYml: String? = null,
+      main: Class<*> = SamplePlugin::class.java,
+  ): File = pluginJar(File(pluginsFolder, "$name.jar"), name, yml, main, paperYml)
 
   /** Puts [plugin] in the place of the one of that name, as some do with themselves. */
   fun register(name: String, plugin: Plugin) {
-    plugins.lookupNames[name.lowercase()] = plugin
+    manager.lookupNames[name.lowercase()] = plugin
   }
 
-  private inner class JarPluginManager(private val plugins: MinimalEnableManager) :
-      PluginManager by plugins {
-    override fun loadPlugin(file: File): Plugin {
-      @Suppress("DEPRECATION") // As older Papers have it.
-      val description =
-          JarFile(file).use { jar ->
-            jar.getInputStream(jar.getJarEntry("plugin.yml")).use(::PluginDescriptionFile)
-          }
-      if (description.version == "unloadable") throw InvalidPluginException("made to fail")
-      description.depend
-          .firstOrNull { getPlugin(it) == null }
-          ?.let { throw UnknownDependencyException("there is no $it") }
+  private inner class JarPluginManager : MinimalEnableManager(delegate.pluginManager) {
+    override fun loadPlugins(p0: Array<File>): Array<Plugin> {
+      if (isOld) throw NoSuchMethodError("loadPlugins")
+      return load(p0.toList())
+    }
+
+    override fun loadPlugins(p0: File): Array<Plugin> =
+        load(p0.listFiles().orEmpty().sortedBy { describe(it).depend.size })
+
+    /** What fails is left out: Paper only says so in its log. */
+    fun load(jars: List<File>): Array<Plugin> {
+      val constructed = jars.mapNotNull(::construct)
+      for (plugin in constructed) {
+        try {
+          plugin.onLoad()
+        } catch (_: LinkageError) {}
+      }
+      return constructed.toTypedArray()
+    }
+
+    @Suppress("DEPRECATION") // As older Papers have it.
+    private fun describe(jar: File): PluginDescriptionFile =
+        JarFile(jar).use {
+          it.getInputStream(it.getJarEntry("plugin.yml")).use(::PluginDescriptionFile)
+        }
+
+    private fun construct(jar: File): Plugin? {
+      val description = describe(jar)
+      if (description.version == "unloadable") return null
+      if (description.depend.any { getPlugin(it) == null }) return null
       val data = File(pluginsFolder, description.name)
-      val context = PluginInitContext(this@JarServer, description, data, file)
-      val loader =
-          DevPluginClassLoader(
-              arrayOf(file.toURI().toURL()),
-              javaClass.classLoader,
-              this,
-              context,
-          )
+      val context = PluginInitContext(this@JarServer, description, data, jar)
+      val urls = arrayOf(jar.toURI().toURL())
+      val loader = DevPluginClassLoader(urls, javaClass.classLoader, this, context)
       val plugin =
-          loader.loadClass(description.main).getDeclaredConstructor().newInstance() as JavaPlugin
+          try {
+            loader.loadClass(description.main).getDeclaredConstructor().newInstance() as JavaPlugin
+          } catch (_: InvocationTargetException) {
+            return null
+          }
       register(plugin.name, plugin)
       plugin.description.provides.forEach { register(it, plugin) }
-      plugin.onLoad()
       return plugin
     }
 
@@ -88,7 +113,7 @@ internal class JarServer(private val delegate: Server, private val root: File) :
       if (!plugin.isEnabled) {
         commandMap.registerAll(plugin.name, PluginCommandYamlParser.parse(plugin))
       }
-      plugins.enablePlugin(plugin)
+      super.enablePlugin(plugin)
     }
   }
 }
@@ -97,10 +122,13 @@ internal class JarServer(private val delegate: Server, private val root: File) :
 internal object SampleLog {
   val events = mutableListOf<String>()
   var onLoad: (JavaPlugin) -> Unit = {}
+  var onEnable: () -> Unit = {}
+  var isOpen = false
 
   fun reset() {
     events.clear()
     onLoad = {}
+    onEnable = {}
   }
 }
 
@@ -116,6 +144,7 @@ open class SamplePlugin : JavaPlugin(), Listener {
 
   override fun onEnable() {
     SampleLog.events += "enable $name with $data"
+    SampleLog.onEnable()
     @Suppress("DEPRECATION") check(description.version != "failing") { "made to fail" }
     server.pluginManager.registerEvents(this, this)
   }
@@ -138,6 +167,27 @@ open class SamplePlugin : JavaPlugin(), Listener {
   fun onServerLoad(event: ServerLoadEvent) {
     SampleLog.events += "$name hears ${event.type}"
     @Suppress("DEPRECATION") check(description.version != "deaf") { "made to fail" }
+  }
+}
+
+/**
+ * Others can give themselves to this one as it is constructed, and until its `onLoad`, like the
+ * parts of ViaVersion.
+ */
+open class OpenPlugin : JavaPlugin() {
+  init {
+    SampleLog.isOpen = true
+  }
+
+  override fun onLoad() {
+    SampleLog.isOpen = false
+  }
+}
+
+/** Gives itself to an [OpenPlugin] as it is constructed. */
+open class GivingPlugin : JavaPlugin() {
+  init {
+    check(SampleLog.isOpen) { "nobody takes it any more" }
   }
 }
 

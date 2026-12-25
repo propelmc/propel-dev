@@ -404,10 +404,12 @@ internal class ReloadLoopTest : SessionTestBase() {
             dependencies = trains,
             loadProblem = problem,
             failedDependency = "Trains",
+            notRunning = listOf("Trains", "Maps"),
         )
     round(WAITING) { press('s') }
     assertSaid("Shop did not load: $problem")
     assertSaid("If its data is the reason, d + Enter starts it over")
+    assertSaid("Not running: Maps. ")
 
     host.behavior = FakeCompanion.Behavior(dependencies = trains)
     round(WATCHING) { press('d') }

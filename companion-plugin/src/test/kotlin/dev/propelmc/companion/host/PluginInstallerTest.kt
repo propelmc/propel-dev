@@ -4,7 +4,9 @@ import dev.propelmc.companion.CompanionIpc
 import dev.propelmc.companion.HostTransferStatus
 import dev.propelmc.companion.WorldSyncHandler
 import dev.propelmc.companion.sync.BundleWriter
+import dev.propelmc.companion.testing.GivingPlugin
 import dev.propelmc.companion.testing.JarServer
+import dev.propelmc.companion.testing.OpenPlugin
 import dev.propelmc.companion.testing.SampleLog
 import dev.propelmc.companion.testing.SamplePlugin
 import dev.propelmc.companion.testing.pluginJar
@@ -213,8 +215,16 @@ class PluginInstallerTest {
   }
 
   @Test
+  fun `one can give itself to another, as nobody's onLoad comes before all are there`() {
+    val open = pluginJar(File(sent, "Open.jar"), "Open", main = OpenPlugin::class.java)
+    val giving = pluginJar(File(sent, "Giving.jar"), "Giving", main = GivingPlugin::class.java)
+
+    assertEquals(listOf("Open", "Giving"), install(now = listOf(open, giving)).loaded)
+  }
+
+  @Test
   fun `a class that is missing says so, and is no end of the server`() {
-    SampleLog.onLoad = { throw NoClassDefFoundError("a/Missing") }
+    SampleLog.onEnable = { throw NoClassDefFoundError("a/Missing") }
     assertRefused("NoClassDefFoundError: a/Missing", install(now = listOf(jar("Chat"))))
   }
 
@@ -232,8 +242,8 @@ class PluginInstallerTest {
   @Test
   fun `one that does not load or enable is named`() {
     assertRefused(
-        "'Broken.jar' did not load: made to fail",
-        install(now = listOf(jar("Broken", "version: unloadable\n"))),
+        "'Broken.jar' did not load",
+        install(now = listOf(jar("Fine"), jar("Broken", "version: unloadable\n"))),
     )
     assertRefused(
         "'Failing' did not enable",

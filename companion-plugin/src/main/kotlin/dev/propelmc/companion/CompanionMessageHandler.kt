@@ -50,6 +50,8 @@ class CompanionMessageHandler(
         DeployLoginLatch(plugin.server.pluginManager, plugin.logger),
     /** Starts the plugins that are there before the dev world is, once all files have come. */
     private val beforeWorld: () -> Unit = {},
+    /** Which plugins the server has and does not run. */
+    private val notRunning: () -> List<String> = { emptyList() },
 ) {
   companion object {
     /** Streamed stage sent when a load request is accepted for dispatch. */
@@ -389,6 +391,7 @@ class CompanionMessageHandler(
                 status = HostLoadStatus.OK,
                 durationMs = result.durationMs,
                 pluginName = result.pluginName,
+                notRunning = othersNotRunning(request),
             )
         is HostLoadResult.Failed ->
             HostLoadReport(
@@ -398,8 +401,11 @@ class CompanionMessageHandler(
                 pluginName = request.pluginName,
                 message = result.message,
                 failedDependency = result.failedDependency,
+                notRunning = othersNotRunning(request),
             )
       }
+
+  private fun othersNotRunning(request: HostLoadRequest) = notRunning() - request.pluginName
 
   // ── Helpers ────────────────────────────────────────────────────────
 

@@ -49,6 +49,8 @@ internal class FakeCompanion(
       val dependencies: List<String> = emptyList(),
       /** The one of them that [loadProblem] is about. Its files are not given back. */
       val failedDependency: String? = null,
+      /** Whom the server has and does not run. */
+      val notRunning: List<String> = emptyList(),
   )
 
   /** Whether the plugin and its state were in the snapshot: nothing is pushed to such a server. */
@@ -127,6 +129,7 @@ internal class FakeCompanion(
         }
         out.reply("report", id, behavior.loadProblem) {
           behavior.failedDependency?.let { addProperty("failedDependency", it) }
+          add("notRunning", gson.toJsonTree(behavior.notRunning))
         }
       }
       "instantSwap" -> swap(out, message, id)

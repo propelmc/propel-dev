@@ -154,6 +154,23 @@ class PropelDevCompanionPluginTest {
     }
   }
 
+  @Test
+  fun `the answer to a load names the others that do not run`() {
+    metadata.publish(version = 1)
+    MockBukkit.createMockPlugin("Runs")
+    for (name in listOf("Shop", "Other")) {
+      server.pluginManager.disablePlugin(MockBukkit.createMockPlugin(name))
+    }
+    connected("secret") { _, socket ->
+      val reader = socket.inputStream.bufferedReader()
+      socket.send("""{"type":"load","requestId":"l1","pluginName":"Shop"}""")
+
+      assertTrue(lineWhileTicking(reader).contains("\"loadProgress\""))
+      val answer = lineWhileTicking(reader)
+      assertTrue(answer.contains("\"notRunning\":[\"Other\"]"), answer)
+    }
+  }
+
   private fun lineWhileTicking(reader: BufferedReader): String {
     tickUntil { reader.ready() }
     return reader.readLine()

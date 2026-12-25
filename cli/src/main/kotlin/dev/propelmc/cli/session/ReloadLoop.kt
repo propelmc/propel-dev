@@ -474,7 +474,6 @@ internal class ReloadLoop(
       fresh.plan = plan
       lane.confirmFullSwap(baseline, delivery.output, plan.metadata)
       fresh.companion?.sendDeployComplete()
-      notices.started(plan, made.snapshot)
       sayWhatIsKept(plan)
     }
     undelivered.clear()
@@ -495,12 +494,11 @@ internal class ReloadLoop(
     // A server that has yet to get them cannot tell.
     val toInstall = made.snapshot.toInstall.map { it.jar.descriptor.name }
     states.dependencies = toInstall.ifEmpty { companion.dependencies - plugin }
-    val failure =
-        ui.spin("Loading $plugin...") {
-          Deployer(options.projectDir, companion, plan, made.snapshot, limits).deploy()
-        }
+    val deployer = Deployer(options.projectDir, companion, plan, made.snapshot, limits)
+    val failure = ui.spin("Loading $plugin...", deployer::deploy)
     if (failure == null) {
       ui.success("$plugin loaded", since(began))
+      notices.started(fresh.id, plan, made.snapshot, deployer.notRunning)
       return true
     }
     if (Thread.interrupted()) throw InterruptedException() // Then that is why.
@@ -508,6 +506,7 @@ internal class ReloadLoop(
     companion.sendDeployFailed()
     val hint = listOfNotNull(failure.hint)
     problems.say(RoundProblem.PLUGIN_FAILED, failure.problem, since(began), hint)
+    notices.started(fresh.id, plan, made.snapshot, deployer.notRunning)
     if (!fresh.seemsUp) drop(fresh)
     return false
   }

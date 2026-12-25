@@ -293,9 +293,10 @@ private constructor(
           type.actualTypeArguments.contentEquals(arrayOf(Plugin::class.java))
     }
 
-    private fun paperManagerOf(server: Server): Any? =
+    /** The one that does the work of [server]'s, or null without one. */
+    internal fun paperManagerOf(server: Server): PluginManager? =
         unwrapSpm(server.pluginManager)?.let {
-          field(SimplePluginManager::class.java, "paperPluginManager")?.get(it)
+          field(SimplePluginManager::class.java, "paperPluginManager")?.get(it) as? PluginManager
         }
 
     /**

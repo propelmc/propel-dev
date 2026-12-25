@@ -42,6 +42,13 @@ internal class Deployer(
   private val plugin = plan.metadata.pluginName
   private val sync = StateSync(state.store, companion, limits.deployMs)
 
+  /**
+   * The other plugins that the server has and does not run, once it was asked to load ours. Without
+   * the one that a [Failure] is about.
+   */
+  var notRunning: List<String> = emptyList()
+    private set
+
   /** Returns why the plugin does not run, or null when it does. */
   fun deploy(): Failure? {
     // Natively all of it was in the snapshot, and the server has started with it.
@@ -127,8 +134,14 @@ internal class Deployer(
     val result = companion.awaitReport(request.requestId, limits.deployMs)
     val problem =
         when (result) {
-          is LoadWaitResult.Ok -> return null
-          is LoadWaitResult.Failed -> "$plugin did not load: ${result.message}"
+          is LoadWaitResult.Ok -> {
+            notRunning = result.report.notRunning
+            return null
+          }
+          is LoadWaitResult.Failed -> {
+            notRunning = result.report.run { notRunning - setOfNotNull(failedDependency) }
+            "$plugin did not load: ${result.message}"
+          }
           LoadWaitResult.TimedOut -> "$plugin did not load in time"
           LoadWaitResult.ServerExited -> "$plugin stopped the server as it loaded"
         }

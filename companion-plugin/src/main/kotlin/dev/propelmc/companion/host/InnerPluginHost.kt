@@ -3,6 +3,7 @@ package dev.propelmc.companion.host
 import dev.propelmc.companion.AgentAccess
 import dev.propelmc.companion.DevPluginClassLoader
 import dev.propelmc.companion.PluginInitContext
+import io.papermc.paper.plugin.provider.classloader.PaperClassLoaderStorage
 import java.io.File
 import java.net.URL
 import java.util.jar.JarFile
@@ -18,8 +19,8 @@ import org.bukkit.plugin.java.JavaPlugin
  * Paper itself only loads the companion. The developer's plugin arrives after the VM is restored,
  * and a `load` message on the companion socket makes the host:
  *
- * 1. Start the plugins it may build on, which waited for their data ([Dependencies]), then parse
- *    and validate `plugin.yml` (shapes that cannot load late are refused).
+ * 1. Load the plugins it may build on, which waited for their data ([Dependencies]), then parse and
+ *    validate `plugin.yml` (shapes that cannot load late are refused).
  * 2. Build a [DevPluginClassLoader], a
  *    [io.papermc.paper.plugin.provider.classloader.ConfiguredPluginClassLoader] with cross-plugin
  *    visibility that carries a [PluginInitContext].
@@ -27,9 +28,12 @@ import org.bukkit.plugin.java.JavaPlugin
  *    its `init(plugin)`, which wires the plugin's state.
  * 4. Register it with the plugin manager, so that another plugin's `getPlugin(name)` works, so that
  *    Paper loads one which depends on it, and so that it is in `getPlugins()` and `/plugins`.
- * 5. Register its commands and permissions through public API.
- * 6. Enable it through the plugin manager, so `PluginEnableEvent` fires.
- * 7. Start the plugins that build on it, and have all of them hear the `ServerLoadEvent` that they
+ * 5. Call its `onLoad`, then load the plugins that build on it. Nobody is enabled before, as when
+ *    Paper starts: a plugin may take things from others for as long as it is not enabled itself.
+ *    Only one with `load: STARTUP` is by now, as it had to be there before the dev world.
+ * 6. Enable the plugins it may build on, register its commands and permissions through public API,
+ *    and enable it through the plugin manager, so `PluginEnableEvent` fires.
+ * 7. Enable the plugins that build on it, and have all of them hear the `ServerLoadEvent` that they
  *    came too late for. One of those that fails is in the server's log, as it is in any server.
  *
  * There is deliberately no unload. A structural change gets a freshly restored VM, so there is
@@ -56,6 +60,7 @@ open class InnerPluginHost(
 
   private val commandRegistrar = CommandRegistrar(server, logger)
   private val permissionRegistrar = PermissionRegistrar(server, logger)
+  private val late = LatePlugins(server, logger)
 
   /** The loaded plugin, set only once it is enabled. */
   private var active: JavaPlugin? = null
@@ -101,13 +106,8 @@ open class InnerPluginHost(
   private fun load(request: HostLoadRequest): String {
     ranPlugin?.let { refuse("'$it' already ran in this server; a new build needs a fresh one") }
     val description = readDescription(request)
-    dependencies.startBeforePlugin()
-    dependencies.failedOf(description.depend)?.let { failed ->
-      throw LoadRefusedException(
-          "'$failed', which it depends on, did not start; see the server log for its exception",
-          failed.takeIf { it in dependencies.names },
-      )
-    }
+    dependencies.startBeforeWorld()
+    refuseWithoutThoseItNeeds(description)
     when (val verdict = PluginYmlValidator.validate(description, server, logger)) {
       is PluginYmlValidator.Result.Reject -> refuse(verdict.message)
       PluginYmlValidator.Result.Ok -> {}
@@ -129,6 +129,12 @@ open class InnerPluginHost(
       recordPackages(request.recordedPackages)
       val plugin = instantiate(classLoader, description)
       register(plugin, description, request.jarPath)
+      late.callOnLoad(plugin)
+      dependencies.loadAfterPlugin()
+      dependencies.startBeforePlugin()
+      refuseWithoutThoseItNeeds(description)
+      permissionRegistrar.register(description)
+      commandRegistrar.register(plugin, description)
       server.pluginManager.enablePlugin(plugin)
       // The plugin manager logs what onEnable throws and disables the plugin instead of throwing.
       if (!plugin.isEnabled) {
@@ -144,6 +150,14 @@ open class InnerPluginHost(
       if (!loaded) closeQuietly(classLoader)
     }
     return description.name
+  }
+
+  private fun refuseWithoutThoseItNeeds(description: PluginDescriptionFile) {
+    val failed = dependencies.failedOf(description.depend) ?: return
+    throw LoadRefusedException(
+        "'$failed', which it depends on, did not start; see the server log for its exception",
+        failed.takeIf { it in dependencies.names },
+    )
   }
 
   private fun instantiate(
@@ -164,6 +178,9 @@ open class InnerPluginHost(
     for (other in description.provides) {
       if (server.pluginManager.getPlugin(other) == null) addToLookupNames(other, plugin)
     }
+    // Paper would do this only as it enables the plugin, and others may need its classes before.
+    PaperClassLoaderStorage.instance()
+        .registerUnsafePlugin(plugin.javaClass.classLoader as DevPluginClassLoader)
     probe.paperDependencies?.add(description)
     probe.pluginList?.add(plugin)
     try {
@@ -176,8 +193,6 @@ open class InnerPluginHost(
           "Other plugins cannot find '${description.name}': getPlugin(name) returns null"
       )
     }
-    permissionRegistrar.register(description)
-    commandRegistrar.register(plugin, description)
   }
 
   /**

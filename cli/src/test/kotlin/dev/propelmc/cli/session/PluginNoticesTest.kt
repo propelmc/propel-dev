@@ -5,6 +5,8 @@ import dev.propelmc.cli.testing.FakeCompanion
 import dev.propelmc.cli.testing.SessionTestBase
 import dev.propelmc.cli.testing.writeJar
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /** What a session says of plugins whose data it does not keep, or that cannot run. */
@@ -100,6 +102,32 @@ internal class PluginNoticesTest : SessionTestBase() {
     )
     beginAndWatch()
     assertSaid("Not loaded: Guide. That takes Shop to be there as the server starts")
+  }
+
+  @Test
+  fun `whoever does not run is named, on every server that it does not run on`() {
+    host.behavior = FakeCompanion.Behavior(notRunning = listOf("Maps", "Chat"))
+    fun isSaidOf(server: String, start: () -> Unit): Boolean {
+      val before = screen.writes.size
+      start()
+      val warning = "Not running: Maps, Chat. 'propel logs $server --from 0' says why"
+      return screen.writes.drop(before).any { warning in it }
+    }
+
+    assertTrue(isSaidOf("ins_1") { beginAndWatch() })
+    assertTrue(isSaidOf("ins_2") { round(WATCHING) { press('s') } })
+    host.behavior = FakeCompanion.Behavior()
+    assertFalse(isSaidOf("ins_3") { round(WATCHING) { press('s') } })
+  }
+
+  @Test
+  fun `but nobody twice in one breath`() {
+    val needsShop = "bootstrapper: a.B\ndependencies: { server: { Shop: {} } }\n"
+    plugin("Guide", needsShop, file = "paper-plugin.yml")
+    host.behavior = FakeCompanion.Behavior(notRunning = listOf("Guide", "Maps"))
+    beginAndWatch()
+    assertSaid("Not loaded: Guide. ")
+    assertSaid("Not running: Maps. ")
   }
 
   private val warmup = "[snapshot]\nwarmup = [{ line = \"trains new\" }]\n"

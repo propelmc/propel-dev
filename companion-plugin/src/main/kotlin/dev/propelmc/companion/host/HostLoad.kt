@@ -39,6 +39,8 @@ data class HostLoadReport(
     val message: String? = null,
     /** The plugin it builds on that is the reason, as that one did not start. */
     val failedDependency: String? = null,
+    /** The other plugins that this server has and does not run. */
+    val notRunning: List<String> = emptyList(),
 )
 
 /** What [InnerPluginHost.handleRequest] came to. */
