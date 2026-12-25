@@ -79,17 +79,17 @@ internal class ServerLineTest : SessionTestBase() {
           "[12:00:01 INFO]: [Shop] Enabling Shop v1.0",
           "[12:00:01 ERROR]: Error occurred while enabling Shop v1.0 (Is it up to date?)",
           "java.lang.IllegalStateException: no money",
-          "[12:00:02 ERROR]: Error while parsing version list",
+          "[12:00:02 ERROR]: [PaperVersionFetcher] Error while parsing version list",
           "java.net.UnknownHostException: fill.papermc.io",
           "[12:00:02 ERROR]: Could not load plugin 'shop-1.0.jar' in folder 'plugins'",
           "[12:00:03 INFO]: Done (3.4s)!",
       )
 
-  private fun beginNatively(verbose: Boolean = false) {
+  private fun beginNatively(verbose: Boolean = false, problem: String? = null) {
     write("build/libs/shop-1.0.jar", "a jar")
-    host.behavior = FakeCompanion.Behavior(logged = start)
+    host.behavior = FakeCompanion.Behavior(logged = start, loadProblem = problem)
     ui.verbose = verbose
-    beginAndWatch(RequestedMode.NATIVE)
+    round(if (problem == null) WATCHING else WAITING) { begin(RequestedMode.NATIVE) }
     host.live!!.log("[12:00:09 INFO]: somebody joined")
     awaiting("line of the running server") { screen.writes.any { "somebody joined" in it } }
   }
@@ -104,6 +104,24 @@ internal class ServerLineTest : SessionTestBase() {
       assertNotSaid(other)
     }
     assertTrue(lines().last().endsWith("#278 · 2.0 GiB, 4 CPUs"), "all of it is Propel's default")
+  }
+
+  @Test
+  fun `natively, all of the server's start is shown if the plugin does not run`() {
+    beginNatively(problem = "'Shop' did not enable")
+    assertSaid("Shop did not load: 'Shop' did not enable")
+    fun first(text: String) = screen.writes.indexOfFirst { text in it }
+    val told = start.map { it.substringAfter("]: ") }
+    for (line in told) assertEquals(1, timesSaid(line), line)
+    assertEquals(told, told.sortedBy(::first))
+  }
+
+  @Test
+  fun `also on a server that nobody can ask whether the plugin runs`() {
+    write("propel.toml", RECIPE.replace("paper", "folia"))
+    beginNatively()
+    assertSaid("no money")
+    assertNotSaid("Starting minecraft")
   }
 
   @Test

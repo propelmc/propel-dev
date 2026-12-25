@@ -312,10 +312,12 @@ internal class ServerHost(
       spawn(it, base, plan, capacityMs = if (isDue) 0 else limits.capacityMs)
     }
     try {
-      // Natively, the plugin was already there when the snapshot was taken, so it has said
-      // something.
-      val start = if (plan.isNative) StartLog(plan, base.snapshot, ui.verbose) else null
-      attach(instance, plan.hasCompanion, start)
+      if (!plan.isNative) attach(instance, plan.hasCompanion)
+      else {
+        // The plugin was already there when the snapshot was taken, so it has said something.
+        val end = base.snapshot.stats.snapshotLogOffset.takeUnless { ui.verbose } ?: 0
+        attach(instance, plan.hasCompanion, plan.metadata, end)
+      }
     } catch (e: IOException) {
       e.rethrowInterrupt()
       killAll() // It runs, and nobody can use it.
@@ -378,18 +380,18 @@ internal class ServerHost(
   private fun attach(
       instance: Instance,
       withCompanion: Boolean,
-      start: StartLog? = null,
+      plugin: ProjectMetadata? = null,
+      startEnd: Long = 0,
   ): DevServer {
     ports.check(instance)
     val game =
         instance.forwarded(PropelTomlRules.GAME_PORT)
             ?: throw ServerStartException("Propel does not forward the game port")
-    val log =
-        if (start == null) ServerLog({ client }, instance.id, ui)
-        else ServerLog({ client }, instance.id, ui, next = 0, start::shows)
+    val log = ServerLog({ client }, instance.id, ui, plugin, startEnd)
     var attached = false
     try {
       val companion = if (withCompanion) connectTo(instance, log) else null
+      if (companion == null) log.pluginRuns(true)
       attached = true
       ports.leadTo(instance, game, withCompanion)
       return DevServer(instance.id, game, log, companion)

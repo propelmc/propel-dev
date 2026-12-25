@@ -228,7 +228,9 @@ internal object PropelTomlRules {
       }
       is PluginSource.Path ->
           if (source.path.isBlank()) add("$field.path: must not be empty")
-          else if (!RecipePaths.isConfined(source.path)) {
+          else if (RecipePaths.isAbsolute(source.path)) {
+            add("$field.path: \"${source.path}\" must be a path relative to the project")
+          } else if (!RecipePaths.isConfined(source.path)) {
             add("$field.path: \"${source.path}\" $JAR_OUTSIDE")
           }
     }

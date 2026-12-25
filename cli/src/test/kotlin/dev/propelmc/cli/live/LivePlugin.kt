@@ -90,8 +90,8 @@ internal object LivePlugin {
 
   /**
    * The same as a class in a [directory], as Gradle leaves it, which also says what [STARTER] finds
-   * in its config. It takes leave with [goodbye], which makes for another method body, and has
-   * methods of no use with the names [others], which make for another class.
+   * in its config. Its `onDisable` takes leave with [goodbye], which makes for another method body.
+   * It has methods of no use with the names [others], which make for another class.
    */
   fun writeClass(directory: Path, goodbye: String, others: List<String> = emptyList()) {
     val bytes =
@@ -101,12 +101,7 @@ internal object LivePlugin {
             everything()
             logConfigOf(STARTER, STARTER_KNOWS)
           }
-          // It never patches this one, only what it calls.
           method("onDisable") {
-            visitVarInsn(Opcodes.ALOAD, 0)
-            call(mainClassOf(NAME).replace('.', '/'), "takeLeave", "()V")
-          }
-          method("takeLeave") {
             ownCall("getLogger", "()Ljava/util/logging/Logger;")
             visitLdcInsn(GOODBYE)
             visitLdcInsn(goodbye)

@@ -279,8 +279,12 @@ Whoever does not run in the end is in the report of the load (`Dependencies.notR
 that newer Papers pass over for their own (`BundledSpark`). The session names them for every server, as
 nobody would look for them in the log next to `✓ … loaded`, and `LoggedErrors` finds the reason there, from
 the server's first line on: a plugin of the snapshot failed before the part that the session shows. One
-that turns itself off is named once. Natively the plugin was there from the first line on, so `StartLog`
-picks from the server's start what names the plugin or its jar.
+that turns itself off is named once.
+
+Natively the plugin was there from the first line on. `StartLog` leaves out of the server's start only the
+`INFO` lines that aren't about the plugin, and a short list of what every server warns of. In doubt a line
+is shown: few errors of a plugin have its name in them, such as those of a class's own logger. It waits for
+whether the plugin runs, as all of the start is shown if it doesn't.
 
 `LoopbackPorts` looks up in the kernel's lists what the server listens on for itself alone. The report of the
 load has it, as a forwarded port would look fine and answer nobody. A plugin that opens its port only later

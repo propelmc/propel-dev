@@ -1,12 +1,12 @@
 package dev.propelmc.cli.session
 
+import dev.propelmc.cli.gradle.ProjectMetadata
 import dev.propelmc.cli.instant.CompanionLink
 import dev.propelmc.cli.instant.RedefineCapability
 import dev.propelmc.cli.ipc.CompanionClient
 import dev.propelmc.cli.ipc.InstantSwapRequest
 import dev.propelmc.cli.ipc.InstantWaitResult
 import dev.propelmc.cli.propel.HostAddress
-import dev.propelmc.cli.propel.LogLine
 import dev.propelmc.cli.propel.LogStream
 import dev.propelmc.cli.propel.PropelClient
 import dev.propelmc.cli.server.BaseSnapshot
@@ -85,17 +85,19 @@ internal class DevServer(
 }
 
 /**
- * Shows a server's log in the terminal, from the offset [next], or from its restore on, as far as
- * [isShown] has nothing against a line.
+ * Shows a server's log in the terminal, from its restore on. From the beginning if [plugin] was
+ * already there: as [StartLog] does it up to [startEnd], and then all of it.
  */
 internal class ServerLog(
     /** The one to ask now: a session connects to Propel again when it has to. */
     private val client: () -> PropelClient,
     private val id: String,
     private val ui: TerminalUI,
-    @Volatile private var next: Long? = null,
-    private val isShown: (LogLine) -> Boolean = { true },
+    plugin: ProjectMetadata? = null,
+    startEnd: Long = 0,
 ) : AutoCloseable {
+  private val start = plugin?.let { StartLog(it, startEnd, ::show) }
+  @Volatile private var next: Long? = if (start == null) null else 0
   private var stream: LogStream = open()
 
   val isRunning: Boolean
@@ -110,9 +112,20 @@ internal class ServerLog(
   private fun open(): LogStream =
       client().streamLogs(id, from = next) { line ->
         next = line.next
-        val isWanted = isShown(line) && !isAboutTheCompanion(line.text)
-        if (isWanted) ui.serverLog(formatServerLine(line.text))
+        start?.add(line) ?: show(line.text)
       }
 
-  override fun close() = stream.close()
+  private fun show(line: String) {
+    if (!isAboutTheCompanion(line)) ui.serverLog(formatServerLine(line))
+  }
+
+  /** Whether the plugin that was there from the beginning runs, as far as anybody can tell. */
+  fun pluginRuns(runs: Boolean) {
+    start?.pluginRuns(runs)
+  }
+
+  override fun close() {
+    stream.close()
+    start?.close()
+  }
 }

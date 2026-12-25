@@ -1,11 +1,12 @@
 package dev.propelmc.cli.session
 
 import dev.propelmc.cli.ipc.NotRunning
-import dev.propelmc.cli.propel.LogLine
-import dev.propelmc.cli.propel.Snapshot
 
-/** How each line of a server's log begins that is not part of the one before. */
-private val LOG_STAMP = Regex("""^\[\d+:\d+:\d+ """)
+/**
+ * How each line of a server's log begins that is not part of the one before: `[12:00:00 INFO]: ` on
+ * Paper, `[12:00:00] [main/INFO]: ` on Fabric.
+ */
+internal val LOG_STAMP = Regex("""^\[\d+:\d+:\d+[ \]]""")
 
 /**
  * Finds out why a plugin does not run, by the [lines] that its server has logged. Paper has the
@@ -41,26 +42,5 @@ internal class LoggedErrors(private val lines: List<String>) {
   private companion object {
     const val CAUSED_BY = "Caused by: "
     const val MAX_LENGTH = 200
-  }
-}
-
-/**
- * Picks what is about one plugin from the log of a server's own start, which that plugin was part
- * of: the lines that have one of its [names], each with what belongs to it, such as a stack trace.
- * The others are the server's and the same each time. From the offset [end] on, all are of
- * interest.
- */
-internal class StartLog(plan: Plan, snapshot: Snapshot, showsAll: Boolean) {
-  private val names =
-      listOf(plan.metadata.pluginName, plan.metadata.jarPath.substringAfterLast('/'))
-
-  /** Where nobody knows it, all of the log is shown too. */
-  private val end = snapshot.stats.snapshotLogOffset.takeUnless { showsAll } ?: 0
-  private var isAboutIt = false
-
-  fun shows(line: LogLine): Boolean {
-    if (line.next > end) return true
-    if (LOG_STAMP.containsMatchIn(line.text)) isAboutIt = names.any { it in line.text }
-    return isAboutIt
   }
 }

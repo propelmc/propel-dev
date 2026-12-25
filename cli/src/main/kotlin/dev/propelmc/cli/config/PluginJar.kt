@@ -57,6 +57,8 @@ data class PluginDescriptor(
     val forBukkit: PluginDescriptor? = null,
     /** Its main class. */
     val main: String? = null,
+    /** What its log lines begin with instead of its name. */
+    val prefix: String? = null,
 ) {
   /**
    * What the plugin is to a server that has started. Such a one loads no Paper plugin, but the
@@ -214,6 +216,7 @@ data class PluginDescriptor(
           isMojangMapped =
               if (jar.namespace == null) isPaper else jar.namespace in MOJANG_NAMESPACES,
           main = yml[MAIN]?.toString(),
+          prefix = yml["prefix"]?.toString(),
       )
     }
 

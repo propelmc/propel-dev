@@ -155,8 +155,8 @@ to join at:
 ➜  Port 8110:  127.0.0.1:8110
 ```
 
-The plugin has to listen on `0.0.0.0`, as most do. On `127.0.0.1` it answers only inside the server, and
-the session says so.
+The plugin has to listen on `0.0.0.0`, as most do. On `127.0.0.1` it answers only inside the server. The
+session says so if the port is open by the end of `onEnable`, but not of one that a thread opens later.
 
 If something else on your machine has that number, or `--port` does, the session goes on. It says so and
 shows the address at which Propel has the port instead, and tries the number again with each fresh server.
@@ -290,10 +290,11 @@ propel dev exec "myplugin status"
 
 ### The first start
 
-In native mode there is a snapshot for every build, made with Propel's own defaults. The session then shows
-what the server's start had to say of your plugin, and with `-v` all of it. Otherwise the server of a
-session starts from a snapshot that Propel makes once and keeps. From the second session on, it starts
-while Gradle still compiles. The session says which server that is:
+In native mode there is a snapshot for every build, made with Propel's own defaults. Of the server's start,
+the session then shows the warnings, the errors and what is about your plugin, or all of it if your plugin
+doesn't run or with `-v`. Otherwise the server of a session starts from a snapshot that Propel makes once
+and keeps. From the second session on, it starts while Gradle still compiles. The session says which server
+that is:
 
 ```text
 ➜  Server:  paper@1.21.11#69 · 1.5 GiB (dev's default; [vm] memory_mib in propel.toml changes it), 4 CPUs · snapshot from 3h12m ago
@@ -376,12 +377,12 @@ No normal day needs these. They are variables in the environment of `propel dev`
 Every command takes these, before and after its name. `propel -q dev warm` means the same as
 `propel dev warm -q`.
 
-| Option            |                                                     |
-|-------------------|-----------------------------------------------------|
-| `--json`          | the answer as one line of JSON; only `exec` has one |
-| `-q`, `--quiet`   | only results, warnings and errors                   |
-| `-v`, `--verbose` | also what the Propel runtime says of an error       |
-| `--host URL`      | use the runtime at this address, not your own       |
+| Option            |                                                                                     |
+|-------------------|-------------------------------------------------------------------------------------|
+| `--json`          | the answer as one line of JSON; only `exec` has one                                 |
+| `-q`, `--quiet`   | only results, warnings and errors                                                   |
+| `-v`, `--verbose` | also what the runtime says of an error, and in native mode all of the server's start |
+| `--host URL`      | use the runtime at this address, not your own                                       |
 
 What was asked for goes to stdout, such as the lines that `exec` prints. All else goes to stderr, also
 what a session shows. With `--json` an error is one line of JSON on stderr. Where nobody can answer, a

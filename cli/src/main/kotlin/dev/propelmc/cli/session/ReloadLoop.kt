@@ -501,6 +501,7 @@ internal class ReloadLoop(
     states.dependencies = toInstall.ifEmpty { companion.dependencies - plugin }
     val deployer = Deployer(options.projectDir, companion, plan, made.snapshot, limits)
     val failure = ui.spin("Loading $plugin...", deployer::deploy)
+    fresh.log.pluginRuns(failure == null)
     if (failure == null) {
       ui.success("$plugin loaded", since(began))
       notices.started(fresh.id, plan, made.snapshot, deployer.notRunning)

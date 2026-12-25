@@ -163,6 +163,13 @@ class PropelTomlRulesTest {
         "plugins[0].path: \"../Bank/build/Bank.jar\" is outside the project. " +
             "Have the build that makes the jar put it into this project",
     )
+    // It may well be inside.
+    for (absolute in listOf("/srv/shop/libs/Bank.jar", "C:/shop/Bank.jar", "\\\\nas\\Bank.jar")) {
+      refusedPlugin(
+          PluginSource.Path(absolute),
+          "plugins[0].path: \"$absolute\" must be a path relative to the project",
+      )
+    }
     refused(
         server(fabric).copy(mods = listOf(PluginSource.Path("/a.jar"))),
         "mods[0].path",
