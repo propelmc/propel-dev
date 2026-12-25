@@ -55,8 +55,26 @@ internal class PropelDevSession(
     class Pressed(val key: Key) : Event
   }
 
+  /**
+   * What has yet to be dealt with. Whoever adds to it or finds it empty says so in the [record].
+   */
   private val events = LinkedBlockingQueue<Event>()
   private val recipe = ProjectRecipe(options.projectDir, options.recipe)
+
+  private val watcher =
+      FileWatcher(
+          roots = {
+            val gradle = services.gradle
+            WatchRoots.of(
+                options.projectDir,
+                recipe.declared,
+                gradle.siblings,
+                gradle.localLibraries,
+            )
+          },
+          debounceMs = options.debounceMs,
+          onChange = { happened(Event.Saved(it)) },
+      )
 
   private val finished = CountDownLatch(1)
   private val lock = Any()
@@ -64,8 +82,11 @@ internal class PropelDevSession(
   private var stopping = false
   @Volatile private var host: ServerHost? = null
 
-  /** Null until the project is this session's. */
+  /** Null until the project is this session's. Written to by whoever holds the lock of [events]. */
   private var record: SessionRecord.Keeper? = null
+
+  /** What the last round has come to. */
+  private var latest = WORKING
 
   /** Everything to let go of at the end, the last one first. */
   private val opened = ArrayDeque<AutoCloseable>()
@@ -116,7 +137,7 @@ internal class PropelDevSession(
   private fun finish() {
     try {
       ui.clearPinnedFooter()
-      record?.write(WORKING) // The server is about to go, so nobody is to turn to it any more.
+      sayWorking() // The server is about to go, so nobody is to turn to it any more.
       while (true) {
         val next = opened.removeLastOrNull() ?: break
         try {
@@ -139,9 +160,12 @@ internal class PropelDevSession(
   private fun work() {
     services.gradle.closedAtTheEnd()
     openLock()
+    val requests = openRecord()
     val relay = openRelay()
     // From here on, as to connect can take as long as Propel takes to wake up.
-    watchFiles()
+    watcher.start()
+    AutoCloseable(watcher::stop).closedAtTheEnd()
+    requests.start()
     val host = connect(relay).closedAtTheEnd()
     this.host = host
     val build = ProjectBuild(options.projectDir, services.gradle)
@@ -154,23 +178,33 @@ internal class PropelDevSession(
   }
 
   /** One round of [loop], which whoever wants something of the server waits for. */
-  private fun round(
-      loop: ReloadLoop,
-      isCrash: Boolean = false,
-      body: TerminalUI.() -> TerminalUI.PhaseEnd,
-  ) {
+  private fun round(loop: ReloadLoop, body: TerminalUI.() -> TerminalUI.PhaseEnd) {
     ui.phase {
-      record?.write(WORKING)
-      body().also { record?.write(SessionRecord(server = loop.playable, crashed = isCrash)) }
+      sayWorking()
+      body().also {
+        latest = SessionRecord(false, loop.playable, loop.codeFrom, loop.problem)
+        sayDone()
+      }
     }
   }
+
+  private fun sayWorking() = synchronized(events) { record?.write(WORKING) }
+
+  /** Nothing is left to do, unless something has happened meanwhile. */
+  private fun sayDone() = synchronized(events) { if (events.isEmpty()) record?.write(latest) }
+
+  /** From any thread. Once this returns, nobody takes the server for what was last saved. */
+  private fun happened(event: Event) =
+      synchronized(events) {
+        events += event
+        record?.write(WORKING)
+      }
 
   /** Waits for something to happen, and deals with all of it at once. */
   private fun turn(loop: ReloadLoop) {
     val first = events.poll(services.limits.watchMs, TimeUnit.MILLISECONDS)
     if (first == null) {
-      if (loop.isServerWell()) loop.useQuietTime()
-      else round(loop, isCrash = true) { loop.reportCrash() }
+      if (loop.isServerWell()) loop.useQuietTime() else round(loop) { loop.reportCrash() }
       return
     }
     val batch = mutableListOf(first).also { events.drainTo(it) }
@@ -178,7 +212,7 @@ internal class PropelDevSession(
     val keys = batch.filterIsInstance<Event.Pressed>().map { it.key }.toSet()
     val sorted = recipe.sort(paths)
     val news = sorted.news
-    if (keys.isEmpty() && news.isEmpty()) return
+    if (keys.isEmpty() && news.isEmpty()) return sayDone()
 
     val changes = Changes(news, sorted.changesServer, force = Key.SWAP in keys)
     round(loop) {
@@ -215,7 +249,23 @@ internal class PropelDevSession(
                 listOf("Stop it first: both would write the same dev world"),
             )
     held.closedAtTheEnd()
-    record = SessionRecord.Keeper(options.projectDir, ui).closedAtTheEnd().apply { write(WORKING) }
+  }
+
+  /** Tells `propel dev exec` of this session, and how to have it look for changes. */
+  private fun openRecord(): LookRequests {
+    val requests =
+        try {
+          LookRequests {
+            watcher.lookNow()
+            record?.isTrue == true
+          }
+        } catch (e: IOException) {
+          throw SessionFailedException("No port can be opened here: ${e.message}", cause = e)
+        }
+    record = SessionRecord.Keeper(options.projectDir, ui, requests.port).closedAtTheEnd()
+    sayWorking()
+    // Before the record goes, as what a request finds is written there.
+    return requests.closedAtTheEnd()
   }
 
   private fun openRelay(): PortRelay? {
@@ -261,23 +311,10 @@ internal class PropelDevSession(
         else -> LayerPolicy.ALWAYS
       }
 
-  private fun watchFiles() {
-    val watcher =
-        FileWatcher(
-            roots = {
-              WatchRoots.of(options.projectDir, recipe.declared, services.gradle.siblings)
-            },
-            debounceMs = options.debounceMs,
-            onChange = { events += Event.Saved(it) },
-        )
-    watcher.start()
-    AutoCloseable(watcher::stop).closedAtTheEnd()
-  }
-
   private fun readKeys() {
     if (!prompts.isInteractive) return
     prompts.hideTyping().closedAtTheEnd()
-    KeyReader(prompts::readTyped) { events += Event.Pressed(it) }.closedAtTheEnd()
+    KeyReader(prompts::readTyped) { happened(Event.Pressed(it)) }.closedAtTheEnd()
   }
 
   private fun hint(dependencies: List<String>) {

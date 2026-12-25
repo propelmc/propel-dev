@@ -3,7 +3,11 @@ package dev.propelmc.gradle
 import org.gradle.api.GradleException
 import org.gradle.api.Plugin
 import org.gradle.api.Project
+import org.gradle.api.artifacts.ArtifactView
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import org.gradle.api.file.FileCollection
 import org.gradle.api.plugins.JavaPlugin
+import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.SourceSet
 import org.gradle.api.tasks.SourceSetContainer
 import org.gradle.api.tasks.bundling.Jar
@@ -151,15 +155,33 @@ class PropelPlugin : Plugin<Project> {
     task.resourcesDir.set(
         project.layout.dir(project.provider { checkNotNull(output.resourcesDir) })
     )
-    task.runtimeClasspath.from(
-        project.configurations
-            .named(JavaPlugin.RUNTIME_CLASSPATH_CONFIGURATION_NAME)
-            // Lenient: a dependency that does not resolve is the compile's error to report.
-            .map { classpath -> classpath.incoming.artifactView { it.lenient(true) }.files }
-    )
+    task.runtimeClasspath.from(filesOf(project, JavaPlugin.RUNTIME_CLASSPATH_CONFIGURATION_NAME))
     // The session sends these files to the server, so a sibling project's jar has to be there.
     task.dependsOn(task.runtimeClasspath)
+    task.rootDirectory.set(project.rootDir)
+    for (classpath in CLASSPATHS) {
+      task.libraries.from(
+          filesOf(project, classpath) { view ->
+            view.componentFilter { it !is ProjectComponentIdentifier }
+          }
+      )
+    }
   }
+
+  private fun filesOf(
+      project: Project,
+      classpath: String,
+      narrow: (ArtifactView.ViewConfiguration) -> Unit = {},
+  ): Provider<FileCollection> =
+      project.configurations.named(classpath).map { configuration ->
+        configuration.incoming
+            .artifactView {
+              // A dependency that does not resolve is the compile's error to report.
+              it.lenient(true)
+              narrow(it)
+            }
+            .files
+      }
 
   /**
    * Declares the jar Mojang-mapped, so Paper 1.20.5+ skips its load-time remap. That keeps loads
@@ -209,5 +231,10 @@ class PropelPlugin : Plugin<Project> {
     const val METADATA_TASK = "propelMetadata"
     const val METADATA_FAST_TASK = "propelMetadataFast"
     val API_VERSION = Regex("""^\d+\.\d+""")
+    val CLASSPATHS =
+        listOf(
+            JavaPlugin.COMPILE_CLASSPATH_CONFIGURATION_NAME,
+            JavaPlugin.RUNTIME_CLASSPATH_CONFIGURATION_NAME,
+        )
   }
 }

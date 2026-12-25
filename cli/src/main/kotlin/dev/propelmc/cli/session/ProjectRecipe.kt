@@ -9,6 +9,8 @@ import dev.propelmc.cli.config.PropelTomlException
 import dev.propelmc.cli.config.PropelTomlReader
 import dev.propelmc.cli.config.isOwnPlugin
 import dev.propelmc.cli.gradle.ProjectMetadata
+import dev.propelmc.cli.propel.Blob
+import dev.propelmc.cli.watch.FileStamp
 import dev.propelmc.cli.watch.FileWatcher
 import dev.propelmc.cli.watch.WatchRoots
 import java.io.File
@@ -42,10 +44,21 @@ internal object EulaRecord {
  * The recipe the session runs: the project's `propel.toml`, or the one that `propel dev init` would
  * write, as long as there is none.
  */
-internal class ProjectRecipe(private val projectDir: File, initial: PropelToml?) {
+internal class ProjectRecipe(
+    private val projectDir: File,
+    initial: PropelToml?,
+    private val read: (File) -> PropelToml? = PropelTomlReader::readProject,
+) {
   /** What the file says, or null without one. Any thread may read it. */
   @Volatile
   var declared: PropelToml? = initial
+    private set
+
+  /**
+   * Whether [declared] may not be what the file says, whatever has been saved since: after a
+   * [reload] that failed, and before the first one, as the file was read before anybody watched it.
+   */
+  var mustReload = true
     private set
 
   /** The plugin under development, once a build has told. Its own jars are nobody's change. */
@@ -53,7 +66,8 @@ internal class ProjectRecipe(private val projectDir: File, initial: PropelToml?)
 
   private val recipeItself = WatchRoots.recipeFilesOf(projectDir).map(FileWatcher::pathOf).toSet()
 
-  private data class ServerFile(val file: File, val modified: Long, val size: Long)
+  /** [stamp] is null for one that does not exist. */
+  private data class ServerFile(val file: File, val stamp: FileStamp?)
 
   /** What the last [reload] found, by the path that the watcher reports each file by. */
   private var known = serverFiles()
@@ -65,12 +79,18 @@ internal class ProjectRecipe(private val projectDir: File, initial: PropelToml?)
   private val removed = mutableSetOf<String>()
   private val ownJars = mutableSetOf<String>()
 
+  /** What was in each jar of [Sorted.ofPlugin] when it last changed. */
+  private val contents = mutableMapOf<String, String>()
+
   /**
    * Reads the file again. Throws a [PropelTomlException] and keeps the recipe as it was when Propel
    * would refuse it, or when the EULA is no longer accepted.
    */
   fun reload() {
-    val recipe = PropelTomlReader.readProject(projectDir)
+    mustReload = true
+    // Before it is read, as somebody may save it right after.
+    val asRead = serverFiles().filterKeys(recipeItself::contains)
+    val recipe = read(projectDir)
     if (recipe?.server?.eula == false) {
       throw PropelTomlException(
           PropelToml.FILE_NAME,
@@ -84,9 +104,10 @@ internal class ProjectRecipe(private val projectDir: File, initial: PropelToml?)
       )
     }
     declared = recipe
-    known = serverFiles()
+    known = serverFiles() + asRead
     made.clear()
     noteOwnJars(known)
+    mustReload = false
   }
 
   /** What the server's files have come to in a build, each by its path. */
@@ -146,7 +167,8 @@ internal class ProjectRecipe(private val projectDir: File, initial: PropelToml?)
 
   /**
    * Sorts the changed [paths]. The project's own jar counts for nothing, as the session makes it.
-   * One that is gone from a directory of plugins counts like any other change.
+   * One that is gone from a directory of plugins counts like any other change. A library that is
+   * written again as it was counts for nothing either: a build may fetch it each time that it runs.
    */
   fun sort(paths: Collection<String>): Sorted {
     val now = serverFiles()
@@ -156,7 +178,18 @@ internal class ProjectRecipe(private val projectDir: File, initial: PropelToml?)
     val news = ofServer.filter {
       it !in ownJars && now[it] != known[it] && !(it in made && now[it] == made[it])
     }
-    return Sorted(news, ofPlugin)
+    return Sorted(news, ofPlugin.filterNot(::isSameJar))
+  }
+
+  private fun isSameJar(path: String): Boolean {
+    if (!path.endsWith(".jar", ignoreCase = true)) return false
+    val content =
+        try {
+          Blob.of(File(path).toPath()).sha256
+        } catch (_: IOException) {
+          "gone"
+        }
+    return contents.put(path, content) == content
   }
 
   private fun noteOwnJars(files: Map<String, ServerFile>) {
@@ -171,10 +204,9 @@ internal class ProjectRecipe(private val projectDir: File, initial: PropelToml?)
             .keys
   }
 
-  /** Each with its time and size, which are 0 for one that does not exist. */
   private fun serverFiles(): Map<String, ServerFile> =
       WatchRoots.ofServer(projectDir, declared).associate {
-        FileWatcher.pathOf(it) to ServerFile(it, it.lastModified(), it.length())
+        FileWatcher.pathOf(it) to ServerFile(it, FileStamp.of(it))
       }
 
   fun effective(metadata: ProjectMetadata): PropelToml =

@@ -168,7 +168,7 @@ internal class ReloadLoopTest : SessionTestBase() {
 
   @Test
   fun `a first build that fails waits for the fix`() {
-    gradle.nextMetadataFastResult = MetadataResult.TaskFailed
+    gradle.nextMetadataFastResult = MetadataResult.TaskFailed()
     round(WAITING) { begin() }
     assertSaid("Build failed")
     assertTrue(host.events.isEmpty())
@@ -518,8 +518,11 @@ internal class ReloadLoopTest : SessionTestBase() {
   fun `a recipe that Propel would refuse is explained, and the server goes on`() {
     beginAndWatch()
     val server = host.live
-    val events = eventsOf(WAITING) { write("propel.toml", RECIPE + "[wrong]\na = 1\n") }
-    assertEquals(listOf("status error"), events)
+    // What the server is told gets there on its own time.
+    awaiting("the first word to the server") { "status ready" in host.events }
+    eventsOf(WAITING) { write("propel.toml", RECIPE + "[wrong]\na = 1\n") }
+    awaiting("word to the server") { host.events.isNotEmpty() }
+    assertEquals(listOf("status error"), host.events.toList())
     assertSaid("propel.toml has")
     assertSaid("The server goes on as it is")
     assertEquals(server, host.live)
@@ -663,7 +666,7 @@ internal class ReloadLoopTest : SessionTestBase() {
 
   @Test
   fun `natively, a jar that is not built is a build error`() {
-    gradle.nextMetadataResult = MetadataResult.TaskFailed
+    gradle.nextMetadataResult = MetadataResult.TaskFailed()
     round(WAITING) { begin(RequestedMode.NATIVE) }
     assertSaid("Build failed")
     assertTrue(host.events.isEmpty())

@@ -11,16 +11,14 @@ import com.google.gson.JsonObject
 import dev.propelmc.cli.config.HumanDuration
 import dev.propelmc.cli.propel.ExecRequest
 import dev.propelmc.cli.propel.ExecResult
-import dev.propelmc.cli.propel.InvalidPropelHostException
 import dev.propelmc.cli.propel.PropelApiException
 import dev.propelmc.cli.propel.PropelClient
 import dev.propelmc.cli.propel.PropelConnection
 import dev.propelmc.cli.propel.PropelEnvironment
-import dev.propelmc.cli.propel.PropelProtocolException
-import dev.propelmc.cli.propel.PropelTooOldException
 import dev.propelmc.cli.propel.PropelUnreachableException
 import dev.propelmc.cli.session.NoServerException
 import dev.propelmc.cli.session.RunningServer
+import dev.propelmc.cli.session.SessionRecord
 import dev.propelmc.cli.ui.TerminalUI
 import dev.propelmc.cli.util.rethrowInterrupt
 import java.io.File
@@ -28,10 +26,12 @@ import java.io.IOException
 
 /**
  * `propel dev exec`: a console command for the server of the session that runs in this project,
- * from another terminal, a script or an agent. It waits for a build or a reload that is under way.
+ * from another terminal, a script or an agent. The command meets the plugin as it was last saved,
+ * or fails with the reason why that is not possible.
  *
  * **Mirrors `propel box exec` (`src/cli.rs`, `src/commands/manage.rs` and `src/error.rs` of
- * `propelmc/propel-box`)**: what it takes, its JSON and the exit codes are the same.
+ * `propelmc/propel-box`)**: what it takes, its JSON and the exit codes are the same, but for
+ * `--allow-old`, as a box has no build to wait for.
  */
 internal class ExecCommand(
     private val ui: TerminalUI,
@@ -43,27 +43,54 @@ internal class ExecCommand(
       option("--expect", metavar = "REGEX", help = "Wait for a line that matches, or fail")
   private val timeout by
       option("--timeout", metavar = "DURATION", help = "How long it may take (default: 30s)")
+  private val allowOld by
+      option(
+              RunningServer.ALLOW_OLD,
+              help =
+                  "If the last save did not build, use the server that still runs the code before it",
+          )
+          .flag()
   private val json by option(JSON, help = "Answer in JSON").flag()
   private val projectDir = File(System.getProperty("user.dir"))
 
-  override fun help(context: Context) = "Run a console command on the running dev server"
+  override fun help(context: Context) =
+      "Run a console command on the dev server, once it has what was last saved"
 
   override fun run() {
     val asJson = json || isJsonWanted()
+    val server = RunningServer(projectDir, allowOld, connect = connect)
     val problem =
         try {
-          val result = RunningServer(projectDir, connect).exec(request())
-          if (asJson) ui.data(describe(result).toString()) else shown(result).forEach(ui::data)
+          val result = server.exec(request())
+          if (asJson) ui.data(describe(result, server.ranOn).toString())
+          else {
+            shown(result).forEach(ui::data)
+            noteOldCode(server.ranOn)
+          }
           return
         } catch (e: InvalidArgument) {
           Problem(PropelApiException.INVALID_ARGUMENT, Failure(e.message.orEmpty()))
         } catch (e: NoServerException) {
-          Problem(codeOf(e.reason), Failure(e.reason.message, listOf(e.reason.hint)))
+          val lines = e.problem.lines
+          val details = JsonObject().apply { add("lines", arrayOf(lines)) }
+          Problem(e.problem.code, Failure(e.problem.message, listOf(e.hint)), lines, details)
         } catch (e: IOException) {
           e.rethrowInterrupt()
-          problemOf(e)
+          problemOf(e, server.ranOn).also { if (!asJson) noteOldCode(server.ranOn) }
         }
     end(problem, asJson)
+  }
+
+  /** Whoever asked for [allowOld] hears when it made a difference, whatever came of the command. */
+  private fun noteOldCode(ranOn: SessionRecord?) {
+    val problem = ranOn?.problem ?: return
+    val age = RunningServer.ageOf(ranOn.codeFrom)
+    echo("${problem.message}, so this is from the code of $age", err = true)
+  }
+
+  /** The same for a program, which hears either way. Nobody else ever gets old code. */
+  private fun JsonObject.addOldCode(ranOn: SessionRecord?) {
+    if (allowOld && ranOn != null) addProperty("old_code", ranOn.problem != null)
   }
 
   /**
@@ -100,49 +127,41 @@ internal class ExecCommand(
         ?: throw InvalidArgument("--timeout \"$text\" is no duration, like 30s, 2m or 500ms")
   }
 
-  /** Why it came to nothing. [cause] is Propel's own answer. */
+  /** Why it came to nothing. The user sees [lines] below it, and a program [details]. */
   private class Problem(
       val code: String,
       val failure: Failure,
+      val lines: List<String> = emptyList(),
+      val details: JsonObject? = null,
       val isRetryable: Boolean = false,
-      val cause: PropelApiException? = null,
   )
 
-  private fun codeOf(reason: NoServerException.Reason) =
-      when (reason) {
-        NoServerException.Reason.NO_SESSION,
-        NoServerException.Reason.SILENT_SESSION -> PropelApiException.NOT_FOUND
-        NoServerException.Reason.CRASHED -> PropelApiException.GUEST_CRASHED
-        NoServerException.Reason.NO_SERVER -> PLUGIN_FAILED
-      }
-
-  private fun problemOf(e: IOException): Problem {
-    val failure = failureOf(e)
-    return when (e) {
-      is PropelApiException -> {
-        val isMismatch = e.code == PropelApiException.EXPECT_NOT_MATCHED
-        val said = "\"$line\" printed nothing that matches \"$expect\""
-        Problem(e.code, if (isMismatch) Failure(said) else failure, e.retryable, e)
-      }
-      is PropelUnreachableException ->
-          Problem(PropelApiException.DAEMON_UNREACHABLE, failure, isRetryable = true)
-      is PropelProtocolException,
-      is PropelTooOldException -> Problem(PropelApiException.VERSION_MISMATCH, failure)
-      is InvalidPropelHostException -> Problem(PropelApiException.INVALID_ARGUMENT, failure)
-      else -> Problem(INTERNAL, failure)
+  private fun problemOf(e: IOException, ranOn: SessionRecord?): Problem {
+    val code = errorCodeOf(e)
+    if (e !is PropelApiException) {
+      return Problem(code, failureOf(e), isRetryable = e is PropelUnreachableException)
     }
+    val isMismatch = code == PropelApiException.EXPECT_NOT_MATCHED
+    val said = "\"$line\" printed nothing that matches \"$expect\""
+    val failure = if (isMismatch) Failure(said) else failureOf(e)
+    val details = e.details ?: JsonObject()
+    details.addOldCode(ranOn)
+    return Problem(code, failure, e.output, details.takeUnless { it.isEmpty }, e.retryable)
   }
+
+  private fun arrayOf(lines: List<String>) = JsonArray().apply { lines.forEach(::add) }
 
   /** With `--expect`, the line that was asked for is what a script wants. */
   private fun shown(result: ExecResult) =
       if (result.matched) result.lines.takeLast(1) else result.lines
 
-  private fun describe(result: ExecResult) =
+  private fun describe(result: ExecResult, ranOn: SessionRecord?) =
       JsonObject().apply {
         addProperty("line", line)
         addProperty("expect", expect)
         addProperty("matched", result.lines.lastOrNull().takeIf { result.matched })
-        add("lines", JsonArray().apply { result.lines.forEach(::add) })
+        add("lines", arrayOf(result.lines))
+        addOldCode(ranOn)
       }
 
   private fun end(problem: Problem, asJson: Boolean): Nothing {
@@ -150,7 +169,7 @@ internal class ExecCommand(
     else {
       ui.block {
         error(problem.failure.headline)
-        problem.cause?.output.orEmpty().takeLast(OUTPUT_LINES).forEach(::status)
+        problem.lines.takeLast(OUTPUT_LINES).forEach(::status)
         problem.failure.hints.forEach(::status)
       }
       ui.endView()
@@ -164,7 +183,7 @@ internal class ExecCommand(
           addProperty("code", problem.code)
           addProperty("message", problem.failure.headline)
           addProperty("retryable", problem.isRetryable)
-          problem.cause?.details?.let { add("details", it) }
+          problem.details?.let { add("details", it) }
           problem.failure.hints.firstOrNull()?.let { addProperty("hint", it) }
         }
     return JsonObject().apply { add("error", error) }
@@ -174,12 +193,8 @@ internal class ExecCommand(
     private const val JSON = "--json"
     private const val DEFAULT_TIMEOUT_MS = 30_000L
 
-    /** How much to show of what came instead of the line that was waited for. */
+    /** How much to show of what the server or the build has said. */
     private const val OUTPUT_LINES = 15
-
-    // Codes that are Propel Box's, not Propel's.
-    private const val PLUGIN_FAILED = "plugin_failed"
-    private const val INTERNAL = "internal"
 
     private const val EXIT_INTERNAL = 1
     private const val EXIT_EXPECT = 10
@@ -188,27 +203,51 @@ internal class ExecCommand(
     private const val EXIT_RUNTIME = 13
     private const val EXIT_ARGUMENT = 14
 
+    private val EXIT_CODES =
+        mapOf(
+            EXIT_EXPECT to listOf("expect_not_matched", "timeout"),
+            EXIT_SERVER to
+                listOf(
+                    "boot_failed",
+                    "restore_failed",
+                    "guest_crashed",
+                    "step_failed",
+                    "snapshot_stale",
+                    "unsupported_snapshot",
+                    "flush_failed",
+                    "download_failed",
+                    "remote_fetch_failed",
+                    "remote_store_failed",
+                    "server_busy",
+                ),
+            EXIT_PLUGIN to listOf("build_failed", "plugin_failed", "plugin_load_failed"),
+            EXIT_RUNTIME to
+                listOf(
+                    "daemon_unreachable",
+                    "unauthorized",
+                    "version_mismatch",
+                    "capacity_exhausted",
+                    "env_unsupported",
+                    "not_implemented",
+                    "infra_kvm_entry_failed",
+                    "in_use",
+                ),
+            EXIT_ARGUMENT to
+                listOf(
+                    "invalid_argument",
+                    "recipe_invalid",
+                    "not_found",
+                    "name_conflict",
+                    "durable_ineligible",
+                ),
+        )
+
     /**
-     * Those of Propel Box (its README and `src/error.rs`), by Propel's error codes. Not among them
-     * are the codes that only a build or a start ends with, which are never asked for here.
+     * Those of Propel Box (its README and `src/error.rs`), by Propel's error codes. What the
+     * session's last round failed with is among them, so all that a server is built or started
+     * with.
      */
     fun exitCodeOf(code: String): Int =
-        when (code) {
-          PropelApiException.EXPECT_NOT_MATCHED,
-          PropelApiException.TIMEOUT -> EXIT_EXPECT
-          PropelApiException.GUEST_CRASHED -> EXIT_SERVER
-          PLUGIN_FAILED -> EXIT_PLUGIN
-          PropelApiException.DAEMON_UNREACHABLE,
-          PropelApiException.UNAUTHORIZED,
-          PropelApiException.VERSION_MISMATCH,
-          PropelApiException.CAPACITY_EXHAUSTED,
-          PropelApiException.ENV_UNSUPPORTED,
-          PropelApiException.NOT_IMPLEMENTED,
-          PropelApiException.KVM_ENTRY_FAILED,
-          PropelApiException.IN_USE -> EXIT_RUNTIME
-          PropelApiException.INVALID_ARGUMENT,
-          PropelApiException.NOT_FOUND -> EXIT_ARGUMENT
-          else -> EXIT_INTERNAL
-        }
+        EXIT_CODES.entries.firstOrNull { code in it.value }?.key ?: EXIT_INTERNAL
   }
 }

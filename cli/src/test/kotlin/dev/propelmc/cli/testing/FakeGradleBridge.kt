@@ -1,6 +1,7 @@
 package dev.propelmc.cli.testing
 
 import dev.propelmc.cli.gradle.GradleBridge
+import dev.propelmc.cli.gradle.LocalLibraries
 import dev.propelmc.cli.gradle.MetadataResult
 import dev.propelmc.cli.gradle.ProjectMetadata
 import dev.propelmc.cli.gradle.SiblingProject
@@ -57,6 +58,11 @@ class FakeGradleBridge(
     siblings += SiblingProject(dir, builtSince)
   }
 
+  /** Has the build use the jars in [dir] from here on, as they are now. */
+  fun usesJarsIn(dir: File, builtSince: Long = System.currentTimeMillis()) {
+    localLibraries += LocalLibraries(dir, builtSince)
+  }
+
   override fun metadata(): MetadataResult {
     calls += "metadata"
     duringPackaging()
@@ -66,7 +72,7 @@ class FakeGradleBridge(
   override fun metadataFast(): MetadataResult {
     calls += "metadataFast"
     duringBuild()
-    if (!compiles) return MetadataResult.TaskFailed
+    if (!compiles) return MetadataResult.TaskFailed(listOf(COMPILE_ERROR))
     return nextMetadataFastResult ?: deriveResult(nextMetadataFast)
   }
 
@@ -80,5 +86,10 @@ class FakeGradleBridge(
   override fun doClose() {
     calls += "close"
     // no-op — never opened a real connection
+  }
+
+  companion object {
+    /** What is wrong with the sources when they do not [compiles]. */
+    const val COMPILE_ERROR = "src/main/java/Shop.java:1: ';' expected"
   }
 }

@@ -4,12 +4,17 @@ import com.github.ajalt.clikt.core.ProgramResult
 import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.PropelTomlException
 import dev.propelmc.cli.config.PropelTomlReader
+import dev.propelmc.cli.config.UnsupportedRecipeException
+import dev.propelmc.cli.propel.InvalidPropelHostException
 import dev.propelmc.cli.propel.PropelApiException
 import dev.propelmc.cli.propel.PropelEnvironment
 import dev.propelmc.cli.propel.PropelProtocolException
 import dev.propelmc.cli.propel.PropelTooOldException
 import dev.propelmc.cli.propel.PropelUnreachableException
+import dev.propelmc.cli.server.LocalInputException
+import dev.propelmc.cli.session.ServerStartException
 import dev.propelmc.cli.ui.TerminalUI
+import dev.propelmc.cli.world.WorldException
 import java.io.File
 import java.io.IOException
 
@@ -66,6 +71,26 @@ internal fun failureOf(
       }
   return Failure(failure.headline, failure.hints + listOfNotNull(said))
 }
+
+/** Propel's error code for [e], whether it comes from Propel or from here. */
+internal fun errorCodeOf(e: Exception): String =
+    when (e) {
+      is PropelApiException -> e.code
+      is PropelUnreachableException -> PropelApiException.DAEMON_UNREACHABLE
+      is PropelProtocolException,
+      is PropelTooOldException -> PropelApiException.VERSION_MISMATCH
+      is InvalidPropelHostException -> PropelApiException.INVALID_ARGUMENT
+      is ServerStartException -> PropelApiException.BOOT_FAILED
+      // All of them are about what the recipe says or names.
+      is PropelTomlException,
+      is UnsupportedRecipeException,
+      is LocalInputException,
+      is WorldException -> PropelApiException.RECIPE_INVALID
+      else -> INTERNAL
+    }
+
+/** For what is nobody's fault but Propel Dev's, or not known. */
+internal const val INTERNAL = "internal"
 
 /** What an error of Propel's that is about the runtime itself comes to. */
 private fun runtimeFailure(e: PropelApiException, os: String): Failure? =

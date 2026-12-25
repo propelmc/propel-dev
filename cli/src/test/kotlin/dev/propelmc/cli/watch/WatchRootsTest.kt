@@ -5,6 +5,7 @@ import dev.propelmc.cli.config.PluginSource
 import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.ServerSource
 import dev.propelmc.cli.config.ServerSpec
+import dev.propelmc.cli.gradle.LocalLibraries
 import dev.propelmc.cli.gradle.SiblingProject
 import java.io.File
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -18,9 +19,7 @@ class WatchRootsTest {
   private val server = ServerSpec("paper", ServerSource.Managed("26.3"), eula = true)
 
   private fun roots(recipe: PropelToml?) =
-      WatchRoots.of(project, recipe, emptyList()).map {
-        it.file.relativeTo(project).invariantSeparatorsPath
-      }
+      WatchRoots.of(project, recipe).map { it.file.relativeTo(project).invariantSeparatorsPath }
 
   @Test
   fun `the sources, the build and the recipe are always watched`() {
@@ -51,6 +50,13 @@ class WatchRootsTest {
     val files = WatchRoots.of(project, null, listOf(root)).map { it.file }
     assertTrue(File(root.dir, "build.gradle.kts") in files)
     assertTrue(File(root.dir, "src") !in files)
+  }
+
+  @Test
+  fun `where the build takes jars from the project, those are`() {
+    val libs = LocalLibraries(File(project, "libs"), builtSince = 7)
+    val roots = WatchRoots.of(project, null, libraries = listOf(libs))
+    assertEquals(WatchRoot(libs.dir, 7, onlyJars = true), roots.last())
   }
 
   @Test

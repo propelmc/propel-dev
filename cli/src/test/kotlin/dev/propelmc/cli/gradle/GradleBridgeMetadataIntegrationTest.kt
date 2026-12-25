@@ -75,7 +75,8 @@ class GradleBridgeMetadataIntegrationTest {
     val terminal = RecordingTerminal()
     val ui = TerminalUI(terminal)
     GradleBridge(tempDir, ui).use { bridge ->
-      assertEquals(MetadataResult.TaskFailed, bridge.metadata())
+      val reason = (bridge.metadata() as MetadataResult.TaskFailed).reason.single()
+      assertTrue(reason.startsWith("src/main/java/com/example/Bad.java:1: "), reason)
     }
     // The compile error itself must reach the user, with the file as a path in their project.
     assertTrue(
@@ -187,7 +188,7 @@ class GradleBridgeMetadataIntegrationTest {
 
       bridge.cancel()
 
-      assertEquals(MetadataResult.TaskFailed, build.result.get(60, TimeUnit.SECONDS))
+      assertEquals(MetadataResult.TaskFailed(), build.result.get(60, TimeUnit.SECONDS))
       assertEquals(emptyList<SiblingProject>(), bridge.siblings, "nobody waits to hear of them")
     }
     assertEquals(emptyList<String>(), terminal.writes)

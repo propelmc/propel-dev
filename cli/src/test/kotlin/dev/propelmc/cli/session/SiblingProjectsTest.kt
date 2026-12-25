@@ -156,7 +156,7 @@ internal class SiblingProjectsTest : SessionTestBase() {
     write("build/libs/shop-1.0.jar", "the plugin's own")
     beginAndWatch(RequestedMode.NATIVE, layered = false)
     gradle.duringPackaging = { writeJar(file(JAR), "plugin.yml" to "name: Boats\nversion: 2\n") }
-    gradle.nextMetadataResult = MetadataResult.TaskFailed
+    gradle.nextMetadataResult = MetadataResult.TaskFailed()
     round(WAITING) { save(1, "added") }
     assertNoOtherRound(builds = 2)
     gradle.duringPackaging = {}

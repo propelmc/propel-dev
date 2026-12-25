@@ -39,6 +39,10 @@ abstract class MetadataTask : DefaultTask() {
   @get:Internal abstract val resourcesDir: DirectoryProperty
   @get:Internal abstract val runtimeClasspath: ConfigurableFileCollection
 
+  /** What the plugin is compiled against or runs with, and no project of this build makes. */
+  @get:Internal abstract val libraries: ConfigurableFileCollection
+  @get:Internal abstract val rootDirectory: DirectoryProperty
+
   @get:OutputDirectory abstract val outputDir: DirectoryProperty
 
   @TaskAction
@@ -62,6 +66,7 @@ abstract class MetadataTask : DefaultTask() {
             "classesDirs" to existingClassesDirs,
             "resourcesDir" to resources.absolutePath,
             "runtimeClasspath" to runtimeClasspath.files.map { it.absolutePath },
+            "localJars" to localJars().map { it.absolutePath },
             // From these the CLI tells whose data to keep beside this plugin's.
             "depend" to descriptor.depend.ifEmpty { depend.get() },
             "softdepend" to descriptor.softDepend.ifEmpty { softDepend.get() },
@@ -79,7 +84,21 @@ abstract class MetadataTask : DefaultTask() {
     logger.info("Propel: wrote metadata to {}", outFile.path)
   }
 
+  /**
+   * The jars among the [libraries] that somebody has put beside the sources, and may put another
+   * one in the place of. Not what Gradle has downloaded or made there.
+   */
+  private fun localJars(): List<File> {
+    val root = rootDirectory.get().asFile
+    return libraries.files.filter { file ->
+      file.name.endsWith(".jar", ignoreCase = true) &&
+          file.startsWith(root) &&
+          file.relativeTo(root).invariantSeparatorsPath.split('/').none(OF_GRADLE::contains)
+    }
+  }
+
   private companion object {
     const val UNKNOWN = "unknown"
+    val OF_GRADLE = setOf("build", ".gradle")
   }
 }

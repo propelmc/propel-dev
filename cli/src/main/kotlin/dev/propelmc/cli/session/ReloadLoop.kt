@@ -1,6 +1,7 @@
 package dev.propelmc.cli.session
 
 import dev.propelmc.cli.commands.DevOptions
+import dev.propelmc.cli.commands.errorCodeOf
 import dev.propelmc.cli.commands.failureOf
 import dev.propelmc.cli.config.FileCopy
 import dev.propelmc.cli.config.PropelTomlException
@@ -40,7 +41,7 @@ internal class Changes(
 /** The first of [paths] as it is in [projectDir], and how many more there are. */
 internal fun shownPaths(projectDir: File, paths: Set<String>): String {
   val project = File(FileWatcher.pathOf(projectDir))
-  val first = File(paths.first()).relativeToOrSelf(project).invariantSeparatorsPath
+  val first = File(paths.first()).relativeToOrSelf(project).invariantSeparatorsPath.ifEmpty { "." }
   return if (paths.size == 1) first else "$first (+${paths.size - 1} more)"
 }
 
@@ -70,12 +71,14 @@ internal class ReloadLoop(
   private val planner = Planner(options.mode, recipe, build)
   private val runs = BuildRuns(ui, build, recipe)
   private val notices = PluginNotices(ui, host::split)
+  private val problems = Problems(ui)
   private val states =
       StateKeeper(
           ui,
           host,
           limits,
           notices,
+          problems,
           startOver = if (options.freshWorld) StartOver.EVERYTHING else StartOver.NOTHING,
       )
 
@@ -86,6 +89,14 @@ internal class ReloadLoop(
   private class Delivery(val plan: Plan, val output: BuildCandidate, val began: Long)
 
   private var server: DevServer? = null
+
+  /** Why the last round left the project's newest code on no server. Null when it runs. */
+  val problem: RoundProblem?
+    get() = problems.last
+
+  /** When the round began that brought the code to the server that runs there. */
+  var codeFrom: Long? = null
+    private set
 
   /**
    * What [server] runs on, or the last one did. Null when something that is in it has changed
@@ -153,7 +164,7 @@ internal class ReloadLoop(
 
   private fun take(changes: Changes) {
     if (changes.force) build.forget() else build.changed(changes.files)
-    if (changes.server) {
+    if (changes.server || recipe.mustReload) {
       undelivered += changes.files
       val before = recipe.declared?.files.orEmpty()
       recipe.reload()
@@ -175,7 +186,7 @@ internal class ReloadLoop(
         takeAlong(built.made, current)
         return result.metadata
       }
-      MetadataResult.TaskFailed -> buildFailed(current, began)
+      is MetadataResult.TaskFailed -> buildFailed(current, began, result.reason)
       MetadataResult.PluginNotApplied -> {
         if (isFirst) {
           throw SessionFailedException(
@@ -186,7 +197,10 @@ internal class ReloadLoop(
               ),
           )
         }
-        ui.error("The dev.propelmc Gradle plugin is not applied any more")
+        problems.say(
+            RoundProblem.BUILD_FAILED,
+            "The dev.propelmc Gradle plugin is not applied any more",
+        )
         current?.link?.sendStatus(CompanionWire.STATE_ERROR, message = "Build failed")
       }
     }
@@ -206,8 +220,9 @@ internal class ReloadLoop(
   }
 
   /** What the build made for the server stays for the next one that succeeds. */
-  private fun buildFailed(current: DevServer?, began: Long) {
+  private fun buildFailed(current: DevServer?, began: Long, reason: List<String>) {
     ui.error("Build failed", since(began))
+    problems.keep(RoundProblem(RoundProblem.BUILD_FAILED, "The last build failed", reason))
     current?.link?.sendStatus(CompanionWire.STATE_ERROR, message = "Build failed")
   }
 
@@ -216,7 +231,8 @@ internal class ReloadLoop(
     val built = runs.pack()
     val metadata = built.result.metadataOrNull
     if (metadata == null) {
-      buildFailed(current, began)
+      val reason = (built.result as? MetadataResult.TaskFailed)?.reason.orEmpty()
+      buildFailed(current, began, reason)
       return null
     }
     takeAlong(built.made, current)
@@ -258,7 +274,7 @@ internal class ReloadLoop(
 
   /** The round that follows when the server was not well. */
   fun reportCrash(): PhaseEnd {
-    ui.error("The server stopped unexpectedly")
+    problems.say(PropelApiException.GUEST_CRASHED, "The server stopped unexpectedly")
     drop(server)
     ui.status("What changed in the world since the last reload is lost")
     ui.status("The next save starts a new server, and so does ${Key.SWAP.howTo}")
@@ -291,31 +307,32 @@ internal class ReloadLoop(
    * Runs one round. What goes wrong with Propel, the recipe or a file is said here, and the session
    * waits for a change that puts it right.
    */
-  private fun round(work: (began: Long) -> PhaseEnd): PhaseEnd =
-      try {
-        sayingProblems(work)
-      } finally {
-        host.discardUnused()
-      }
+  private fun round(work: (began: Long) -> PhaseEnd): PhaseEnd {
+    val began = System.currentTimeMillis()
+    problems.clear()
+    try {
+      val end = sayingProblems { work(began) }
+      if (end == PhaseEnd.Watching) codeFrom = began
+      return end
+    } finally {
+      host.discardUnused()
+    }
+  }
 
-  private fun sayingProblems(work: (began: Long) -> PhaseEnd): PhaseEnd {
-    val problems =
-        try {
-          return work(System.currentTimeMillis())
-        } catch (e: PropelTomlException) {
-          ui.error(e.headline)
-          e.problems
-        } catch (e: UnsupportedRecipeException) {
-          ui.error(e.message.orEmpty())
-          emptyList()
-        } catch (e: IOException) {
-          e.rethrowInterrupt()
-          (e as? PropelApiException)?.logTail?.forEach(ui::serverLog)
-          val failure = failureOf(e)
-          ui.error(failure.headline)
-          (e as? PropelApiException)?.problems.orEmpty() + failure.hints
-        }
-    problems.forEach(ui::status)
+  private fun sayingProblems(work: () -> PhaseEnd): PhaseEnd {
+    try {
+      return work()
+    } catch (e: PropelTomlException) {
+      problems.say(errorCodeOf(e), e.headline, lines = e.problems)
+    } catch (e: UnsupportedRecipeException) {
+      problems.say(errorCodeOf(e), e.message.orEmpty())
+    } catch (e: IOException) {
+      e.rethrowInterrupt()
+      (e as? PropelApiException)?.logTail?.forEach(ui::serverLog)
+      val failure = failureOf(e)
+      val lines = (e as? PropelApiException)?.problems.orEmpty() + failure.hints
+      problems.say(errorCodeOf(e), failure.headline, lines = lines)
+    }
     server?.let {
       it.link.sendStatus(CompanionWire.STATE_ERROR, message = "Reload failed")
       states.sayItStays(it)
@@ -489,8 +506,8 @@ internal class ReloadLoop(
     if (Thread.interrupted()) throw InterruptedException() // Then that is why.
     companion.sendStatus(CompanionWire.STATE_ERROR, message = failure.problem)
     companion.sendDeployFailed()
-    ui.error(failure.problem, since(began))
-    failure.hint?.let(ui::status)
+    val hint = listOfNotNull(failure.hint)
+    problems.say(RoundProblem.PLUGIN_FAILED, failure.problem, since(began), hint)
     if (!fresh.seemsUp) drop(fresh)
     return false
   }

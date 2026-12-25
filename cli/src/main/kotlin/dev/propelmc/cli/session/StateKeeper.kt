@@ -28,6 +28,7 @@ internal class StateKeeper(
     private val host: ServerHost,
     private val limits: SessionLimits,
     private val notices: PluginNotices,
+    private val problems: Problems,
     startOver: StartOver,
 ) {
   /** What the next server begins without. Holds until the state has been made ready for one. */
@@ -140,7 +141,10 @@ internal class StateKeeper(
         current.plan?.let { notices.lost(result.value.lost, was = it, next = next ?: it) }
       }
       is TransferResult.Failed -> {
-        ui.error("The world could not be saved: ${result.message}")
+        problems.say(
+            RoundProblem.FLUSH_FAILED,
+            "The world could not be saved: ${result.message}",
+        )
         current.link.sendStatus(CompanionWire.STATE_ERROR, message = "The world could not be saved")
         return false
       }

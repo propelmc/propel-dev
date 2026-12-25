@@ -40,6 +40,8 @@ data class ProjectMetadata(
     val classesDirs: List<String> = emptyList(),
     val resourcesDir: String = "",
     val runtimeClasspath: List<String> = emptyList(),
+    /** The jars that the build takes from the project's own directories. */
+    val localJars: List<String> = emptyList(),
     val depend: List<String> = emptyList(),
     val softdepend: List<String> = emptyList(),
     val loadbefore: List<String> = emptyList(),
@@ -89,9 +91,9 @@ sealed class MetadataResult {
 
   /**
    * `propelMetadata` exists but its task chain failed (e.g., a compile error in user source).
-   * Per-error detail has already been surfaced via the build output.
+   * [reason] is what the user has been shown of it, line by line.
    */
-  object TaskFailed : MetadataResult()
+  data class TaskFailed(val reason: List<String> = emptyList()) : MetadataResult()
 
   val metadataOrNull: ProjectMetadata?
     get() = (this as? Success)?.metadata
@@ -104,6 +106,12 @@ sealed class MetadataResult {
  * change what others build, but nothing is made of its sources.
  */
 data class SiblingProject(val dir: File, val builtSince: Long, val onlyScripts: Boolean = false)
+
+/**
+ * A directory of the project with jars that the build uses. [builtSince] is when the first build
+ * began that used one: what is older than that is in what came of it.
+ */
+data class LocalLibraries(val dir: File, val builtSince: Long)
 
 internal data class CompileError(val file: String, val line: Int, val message: String)
 
@@ -203,6 +211,11 @@ internal constructor(
   open var siblings: List<SiblingProject> = emptyList()
     protected set
 
+  /** Where the builds so far have found jars in the project itself. Any thread may read it. */
+  @Volatile
+  open var localLibraries: List<LocalLibraries> = emptyList()
+    protected set
+
   /** What Gradle runs on: decided once, as it is the same for every build of a session. */
   private val jdk by lazy(chooseJdk)
 
@@ -288,6 +301,13 @@ internal constructor(
     siblings = involved.values.sortedBy { it.dir }
   }
 
+  /** Remembers where the [jars] are that a build used which [began] then. */
+  private fun learnLibraries(jars: List<String>, began: Long) {
+    val dirs = jars.map { File(it).parentFile }.distinct().map(::asSeenFromHere).toSortedSet()
+    val known = localLibraries.map { it.dir }.toSet()
+    localLibraries += (dirs - known).map { LocalLibraries(it, began) }
+  }
+
   /** [projects] but this one, each once: as the one that was seen first, but for its sources. */
   private fun merged(projects: List<SiblingProject>): List<SiblingProject> =
       projects
@@ -324,7 +344,7 @@ internal constructor(
   private fun readDirectories(): Map<String, File>? =
       try {
         val projects = connect().model(GradleBuild::class.java).performing { it.get() }.projects
-        projects.associate { it.path to asSeenFromHere(it.projectDirectory.canonicalFile) }
+        projects.associate { it.path to asSeenFromHere(it.projectDirectory) }
       } catch (_: GradleConnectionException) {
         null
       }
@@ -333,10 +353,11 @@ internal constructor(
    * [dir] by way of this project's directory as the session has it, so that both are told in the
    * same way where a link leads to them. Not where the link is to this project alone.
    */
-  private fun asSeenFromHere(dir: File): File =
-      projectDir.resolve(dir.relativeToOrSelf(projectDir.canonicalFile)).normalize().takeIf {
-        it.canonicalFile == dir
-      } ?: dir
+  private fun asSeenFromHere(dir: File): File {
+    val real = dir.canonicalFile
+    val seen = projectDir.resolve(real.relativeToOrSelf(projectDir.canonicalFile)).normalize()
+    return seen.takeIf { it.canonicalFile == real } ?: real
+  }
 
   /** Has Gradle do [work], for as long as nobody cancels it, on the JDK of every other build. */
   private fun <T : ConfigurableLauncher<T>, R> T.performing(work: (T) -> R): R {
@@ -401,23 +422,27 @@ internal constructor(
   private fun runMetadataTask(taskName: String): MetadataResult {
     if (jdk == BuildJdk.Choice.Missing) {
       ui.buildError("Java", null, BuildJdk.MISSING)
-      return MetadataResult.TaskFailed
+      return MetadataResult.TaskFailed(listOf(BuildJdk.MISSING))
     }
     val stdout = ByteArrayOutputStream()
     val stderr = ByteArrayOutputStream()
+    val began = System.currentTimeMillis()
     return try {
       run(taskName, stdout, stderr)
 
       val metadataFile = File(projectDir, METADATA_FILE)
       if (!metadataFile.exists()) {
-        ui.status("Metadata file not produced at $METADATA_FILE")
-        return MetadataResult.TaskFailed
+        val problem = "Metadata file not produced at $METADATA_FILE"
+        ui.status(problem)
+        return MetadataResult.TaskFailed(listOf(problem))
       }
 
-      parseMetadataFile(metadataFile)?.let { MetadataResult.Success(it) }
-          ?: MetadataResult.TaskFailed
+      parseMetadataFile(metadataFile)?.let {
+        learnLibraries(it.localJars, began)
+        MetadataResult.Success(it)
+      } ?: MetadataResult.TaskFailed()
     } catch (_: BuildCancelledException) {
-      MetadataResult.TaskFailed
+      MetadataResult.TaskFailed()
     } catch (e: GradleConnectionException) {
       val rootMsg = rootCauseMessage(e)
       // "no propelMetadata task" means the gradle plugin isn't applied (caller hint: dev init);
@@ -429,8 +454,7 @@ internal constructor(
       // Render compile errors so the user sees "MyPlugin.java:9: error: ';' expected"; the caller
       // frames the headline ("Build failed" with duration).
       val output = stderr.toString() + stdout.toString()
-      showBuildErrors(output)
-      MetadataResult.TaskFailed
+      MetadataResult.TaskFailed(showBuildErrors(output))
     }
   }
 
@@ -450,6 +474,7 @@ internal constructor(
         classesDirs = map.strList("classesDirs"),
         resourcesDir = map.str("resourcesDir", ""),
         runtimeClasspath = map.strList("runtimeClasspath"),
+        localJars = map.strList("localJars"),
         depend = map.strList("depend"),
         softdepend = map.strList("softdepend"),
         provides = map.strList("provides"),
@@ -467,7 +492,8 @@ internal constructor(
   private fun Map<String, Any>.strList(key: String): List<String> =
       (this[key] as? List<*>)?.filterIsInstance<String>() ?: emptyList()
 
-  private fun showBuildErrors(output: String) {
+  /** Answers what it has shown, without what it looks like. */
+  private fun showBuildErrors(output: String): List<String> {
     val errors = compileErrors(output)
     if (errors.isEmpty()) {
       val tail =
@@ -475,16 +501,19 @@ internal constructor(
               .lines()
               .filter { it.isNotBlank() && !it.startsWith(">") && !it.startsWith("*") }
               .takeLast(MAX_FALLBACK_LINES)
-              .joinToString("\n")
-      if (tail.isNotBlank()) ui.buildError("Build output", null, tail)
-      return
+      if (tail.isNotEmpty()) ui.buildError("Build output", null, tail.joinToString("\n"))
+      return tail
     }
-    for (error in errors.take(MAX_DISPLAYED_ERRORS)) {
-      ui.buildError(displayPath(error.file), error.line, error.message)
-    }
-    if (errors.size > MAX_DISPLAYED_ERRORS) {
-      ui.status("... and ${errors.size - MAX_DISPLAYED_ERRORS} more errors")
-    }
+    val shown =
+        errors.take(MAX_DISPLAYED_ERRORS).map { error ->
+          val file = displayPath(error.file)
+          ui.buildError(file, error.line, error.message)
+          "$file:${error.line}: ${error.message}"
+        }
+    if (errors.size <= MAX_DISPLAYED_ERRORS) return shown
+    val more = "... and ${errors.size - MAX_DISPLAYED_ERRORS} more errors"
+    ui.status(more)
+    return shown + more
   }
 
   /** A file of this project by its path in it, any other as the compiler named it. */

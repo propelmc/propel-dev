@@ -92,7 +92,7 @@ class GradleBridgeSiblingsIntegrationTest {
     writePlugin()
     val broken = write("api/src/main/java/api/Broken.java", "package api; class Broken {")
     bridge(root).use { bridge ->
-      assertEquals(MetadataResult.TaskFailed, bridge.metadataFast())
+      assertTrue(bridge.metadataFast() is MetadataResult.TaskFailed)
       assertTrue(broken.toPath().startsWith(bridge.dirs().first().toPath()), "${bridge.siblings}")
     }
   }
@@ -132,7 +132,7 @@ class GradleBridgeSiblingsIntegrationTest {
     writePlugin("plugin")
     write("api/build.gradle.kts", "plugins { java")
     bridge(File(root, "plugin")).use { bridge ->
-      assertEquals(MetadataResult.TaskFailed, bridge.metadataFast())
+      assertTrue(bridge.metadataFast() is MetadataResult.TaskFailed)
       val others = listOf(".", "api", "boats", "unused").map { File(root, it).normalize() }
       assertEquals(others, bridge.dirs())
       assertEquals(others, bridge.scriptsOnly())
@@ -150,7 +150,7 @@ class GradleBridgeSiblingsIntegrationTest {
     writePlugin("plugin")
     write("settings.gradle.kts", "include(")
     bridge(File(root, "plugin")).use { bridge ->
-      assertEquals(MetadataResult.TaskFailed, bridge.metadataFast())
+      assertTrue(bridge.metadataFast() is MetadataResult.TaskFailed)
       assertEquals(listOf(root), bridge.scriptsOnly())
     }
   }
@@ -163,6 +163,45 @@ class GradleBridgeSiblingsIntegrationTest {
     bridge(link).use { bridge ->
       bridge.metadataFast()
       assertEquals(listOf(root, File(root, "api"), File(root, "boats")), bridge.dirs())
+    }
+  }
+
+  /** Writes the script of one that says that a build uses these [jars]. */
+  private fun writeWithJars(vararg jars: String) {
+    val paths = jars.joinToString { "\"\\\"\" + file(\"$it\").path + \"\\\"\"" }
+    write(
+        "build.gradle.kts",
+        """
+        tasks.register("propelMetadataFast") {
+          doLast {
+            val jars = listOf($paths).joinToString()
+            file("build/propel").mkdirs()
+            file("build/propel/metadata.json").writeText("{ jarPath: 'a.jar', localJars: [${'$'}jars] }")
+          }
+        }
+        """,
+    )
+  }
+
+  @Test
+  fun `where the project keeps jars is known from the first build that uses them`() {
+    write("settings.gradle.kts", "")
+    writeWithJars("libs/api.jar", "libs/gui.jar")
+    val link = File(temp.canonicalFile, "link")
+    Files.createSymbolicLink(link.toPath(), root.toPath())
+    bridge(link).use { bridge ->
+      val before = System.currentTimeMillis()
+      bridge.metadataFast()
+      val libs = bridge.localLibraries.single()
+      assertEquals(File(link, "libs"), libs.dir, "as the session has the project")
+      val built = File(root, "build/propel/metadata.json").lastModified()
+      assertTrue(libs.builtSince in before..built, "$libs, $before, $built")
+
+      writeWithJars("other/economy.jar", "libs/api.jar")
+      bridge.close()
+      bridge.metadataFast()
+      assertEquals(libs, bridge.localLibraries.first())
+      assertEquals(listOf("libs", "other"), bridge.localLibraries.map { it.dir.name })
     }
   }
 
