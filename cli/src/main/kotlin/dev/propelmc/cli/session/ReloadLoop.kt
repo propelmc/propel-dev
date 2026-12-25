@@ -71,6 +71,7 @@ internal class ReloadLoop(
 ) {
   private val planner = Planner(options.mode, recipe, build)
   private val runs = BuildRuns(ui, build, recipe)
+  private val buildNotices = BuildNotices(ui, recipe)
   private val notices = PluginNotices(ui, host::split, host::logOf)
   private val problems = Problems(ui)
   private val states =
@@ -120,7 +121,7 @@ internal class ReloadLoop(
 
   /**
    * Builds the plugin and starts a server with it. Throws a [SessionFailedException] for a project
-   * that does not use Propel's Gradle plugin: there is nothing that a session could run.
+   * without a plugin: there is nothing that a session could run.
    *
    * If an earlier session has left all that a server needs, one starts while Gradle compiles. It is
    * used if the build needs that very server, and is gone by the end of the round if not.
@@ -188,6 +189,7 @@ internal class ReloadLoop(
     when (val result = built.result) {
       is MetadataResult.Success -> {
         ui.success("Build succeeded", since(began))
+        buildNotices.about(result.metadata)
         takeAlong(built.made, current)
         return result.metadata
       }

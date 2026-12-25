@@ -19,6 +19,10 @@ data class ProjectMetadata(
     val classesDirs: List<String> = emptyList(),
     val resourcesDir: String = "",
     val runtimeClasspath: List<String> = emptyList(),
+    /** The libraries that Gradle has not found, without which it goes on. */
+    val missingLibraries: List<String> = emptyList(),
+    /** Whether paperweight also makes a jar with Spigot's names for Minecraft's classes. */
+    val hasReobfJar: Boolean = false,
     /** The jars that the build takes from the project's own directories. */
     val localJars: List<String> = emptyList(),
     val depend: List<String> = emptyList(),
@@ -73,6 +77,8 @@ data class ProjectMetadata(
       val classesDirs: List<String>?,
       val resourcesDir: String?,
       val runtimeClasspath: List<String>?,
+      val missing: List<String>?,
+      val hasReobfJar: Boolean,
       val localJars: List<String>?,
   )
 
@@ -100,6 +106,8 @@ data class ProjectMetadata(
           classesDirs = build.classesDirs.orEmpty(),
           resourcesDir = resources,
           runtimeClasspath = build.runtimeClasspath.orEmpty(),
+          missingLibraries = build.missing.orEmpty(),
+          hasReobfJar = build.hasReobfJar,
           localJars = build.localJars.orEmpty(),
           depend = plugin.depend,
           softdepend = plugin.softdepend,

@@ -11,6 +11,12 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.net.http.HttpResponse.BodyHandlers
 import java.time.Duration
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+
+/** PaperMC answered, and has nothing that Propel would take. [wayOut] is what to do about it. */
+internal class NoPaperException(message: String, val wayOut: String?) : IOException(message)
 
 /** The builds that PaperMC has published, by the service that Propel downloads them from. */
 internal class PaperBuilds(
@@ -19,20 +25,24 @@ internal class PaperBuilds(
 ) {
   /**
    * The newest stable build of [software] for Minecraft [version], which is what Propel takes where
-   * a recipe names none. Throws an [IOException] that says why it is not known.
+   * a recipe names none. Throws an [IOException] that says why it is not known, and a
+   * [NoPaperException] when there is none.
    */
   fun newest(software: String, version: String): Long {
-    val name = "$software $version"
+    val name = "${software.replaceFirstChar(Char::uppercase)} $version"
     val answer = get("$service/projects/$software/versions/$version/builds?channel=STABLE")
     val builds = if (answer.statusCode() == OK) read(answer.body()) else emptyList()
     return builds.maxOrNull()
-        ?: throw IOException(
-            when (answer.statusCode()) {
-              OK -> "there is no stable build of $name yet"
-              NOT_FOUND -> "there is no $name"
-              else -> "$SERVICE says ${answer.statusCode()}"
-            }
-        )
+        ?: throw when (answer.statusCode()) {
+          OK ->
+              NoPaperException(
+                  "PaperMC has only experimental builds of $name so far",
+                  "Propel takes one of those only by its number: \"$software@$version#NUMBER\". " +
+                      "They are on papermc.io/downloads",
+              )
+          NOT_FOUND -> NoPaperException("PaperMC has no $name", wayOut = null)
+          else -> IOException("$SERVICE says ${answer.statusCode()}")
+        }
   }
 
   private fun read(list: String): List<Long> {
@@ -51,16 +61,20 @@ internal class PaperBuilds(
   private fun get(url: String): HttpResponse<String> {
     val request =
         HttpRequest.newBuilder(URI.create(url))
-            .timeout(timeout)
             // PaperMC asks for one that names the program.
             .header("User-Agent", "propel-dev/${Versions.propelDev()} (+$HOME_PAGE)")
             .build()
-    return try {
-      HttpClient.newBuilder().connectTimeout(timeout).build().use {
-        it.send(request, BodyHandlers.ofString())
-      }
-    } catch (e: IOException) {
+    val client = HttpClient.newHttpClient()
+    try {
+      // A limit of the request's own would end with the headers.
+      val answer = client.sendAsync(request, BodyHandlers.ofString())
+      return answer.get(timeout.toMillis(), TimeUnit.MILLISECONDS)
+    } catch (e: ExecutionException) {
       throw IOException("$SERVICE was not reached", e)
+    } catch (e: TimeoutException) {
+      throw IOException("$SERVICE took too long", e)
+    } finally {
+      client.shutdownNow()
     }
   }
 

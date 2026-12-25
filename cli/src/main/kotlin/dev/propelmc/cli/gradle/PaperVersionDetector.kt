@@ -11,9 +11,13 @@ internal object PaperVersionDetector {
   private val VERSION =
       Regex("""(?<![\w.])(\d+\.\d+(?:\.\d+)?(?:-(?:pre|rc)-?\d+)?)(?:-R\d|\.build\b)""")
 
-  /** Null when no line about Paper names a version. */
+  /**
+   * The files of the build's root count too, as they often have the versions of all its projects.
+   * Null when no line about Paper names a version.
+   */
   fun detect(projectDir: File): String? =
-      FILES.map { File(projectDir, it) }
+      listOfNotNull(projectDir, ProjectFiles.rootOf(projectDir))
+          .flatMap { dir -> FILES.map { File(dir, it) } }
           .filter { it.isFile }
           .firstNotNullOfOrNull { file ->
             file

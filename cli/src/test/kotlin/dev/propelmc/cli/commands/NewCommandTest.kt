@@ -190,6 +190,30 @@ class NewCommandTest : RenderTestBase() {
   }
 
   @Test
+  fun `a version that PaperMC does not have makes no project`() {
+    val none = NoPaperException("PaperMC has no Paper 1.21.2", wayOut = null)
+    val (cmd, t) = newCommand(newestBuild = { throw none })
+
+    assertEquals(1, cmd.exitCode("shop", "--paper", "1.21.2"))
+
+    t.assertEmittedInOrder("PaperMC has no Paper 1.21.2")
+    assertFalse(t.raw.contains("warm --refresh"), t.raw)
+    assertFalse(file("shop").exists())
+  }
+
+  @Test
+  fun `one with experimental builds alone makes one, with what is left to do`() {
+    val experimental = NoPaperException("only experimental builds", "name one of those")
+    val (cmd, t) = newCommand(newestBuild = { throw experimental })
+
+    assertEquals(0, cmd.exitCode("shop", "--paper", "26.4"))
+
+    assertEquals("paper@26.4", recipe("shop").server.type)
+    t.assertEmittedInOrder("only experimental builds", "name one of those", "Shop is ready")
+    assertFalse(t.raw.contains("warm --refresh"), "it would find none either")
+  }
+
+  @Test
   fun `no class is called as one that its file imports`() {
     for ((directory, main) in listOf("test" to "TestMain", "java-plugin" to "JavaPluginMain")) {
       assertEquals(0, newCommand().first.exitCode(directory))

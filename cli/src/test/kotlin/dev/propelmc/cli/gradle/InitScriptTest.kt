@@ -8,6 +8,7 @@ import java.util.jar.JarFile
 import java.util.jar.JarOutputStream
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -57,6 +58,7 @@ class InitScriptTest {
     assertTrue(File(fast.classesDirs.single(), "com/acme/Shop.class").isFile)
     assertTrue(File(fast.resourcesDir, "plugin.yml").isFile)
     assertEquals(emptyList<String>(), fast.runtimeClasspath)
+    assertFalse(fast.hasReobfJar)
     assertFalse(jar.exists(), "the fast path exists to skip the jar")
     assertEquals(fast, build { it.metadata() }.get())
     assertTrue(jar.isFile)
@@ -75,10 +77,68 @@ class InitScriptTest {
         """
         plugins { id 'java' }
         tasks.register('shadowJar', Jar) { archiveClassifier = 'all'; from sourceSets.main.output }
+        tasks.register('reobfJar')
         """,
     )
-    assertEquals("build/libs/shop-all.jar", build { it.metadata() }.get().jarPath)
+    val metadata = build { it.metadata() }.get()
+    assertEquals("build/libs/shop-all.jar", metadata.jarPath)
+    assertTrue(metadata.hasReobfJar, "as paperweight has it")
     assertTrue(File(root, "build/libs/shop-all.jar").isFile)
+  }
+
+  /** A build whose jar has the libraries of a configuration that is on no classpath of its own. */
+  private fun shadowed(more: String = "") {
+    write(
+        "build.gradle.kts",
+        """
+        plugins { java; id("com.gradleup.shadow") version "9.4.1" }
+        val shade by configurations.creating
+        configurations.compileOnly { extendsFrom(shade) }
+        dependencies { shade(files("libs/csv.jar")); shade(project(":library")); $more }
+        tasks.shadowJar { configurations = listOf(shade) }
+        """,
+    )
+    write("settings.gradle.kts", "rootProject.name = \"shop\"\ninclude(\"library\")")
+    write("library/build.gradle.kts", "plugins { `java-library` }")
+    writeJar("libs/csv.jar")
+  }
+
+  @Test
+  fun `what Shadow bundles goes to the server, wherever it has that from`() {
+    shadowed()
+    val expected = listOf("libs/csv.jar", "library/build/libs/library.jar").map { File(root, it) }
+    write("gradle.properties", "org.gradle.configuration-cache=true")
+    build { bridge ->
+      for (cache in listOf("stored", "used")) {
+        val libraries = bridge.metadataFast().get().runtimeClasspath.map(::File)
+        assertEquals(expected.toSet(), libraries.toSet(), cache)
+        assertTrue(libraries.all { it.isFile }, "$libraries")
+      }
+    }
+  }
+
+  @Test
+  fun `a jar that no task has made is no success`() {
+    write("build.gradle.kts", "plugins { java }\ntasks.jar { enabled = false }")
+    build { bridge ->
+      bridge.metadataFast().get()
+      val failed = assertInstanceOf(MetadataResult.TaskFailed::class.java, bridge.metadata())
+      assertTrue("made no build/libs/shop.jar" in failed.reason.single(), "${failed.reason}")
+    }
+    assertTrue(terminal.writes.any { "made no build/libs/shop.jar" in it })
+  }
+
+  @Test
+  fun `a build that fails says nothing of the one before`() {
+    write("build.gradle.kts", "plugins { java }")
+    build { bridge ->
+      bridge.metadataFast().get()
+      write("src/main/java/com/acme/Shop.java", "package com.acme; class Shop {")
+      for (task in listOf(bridge::metadataFast, bridge::metadata)) {
+        val failed = assertInstanceOf(MetadataResult.TaskFailed::class.java, task())
+        assertTrue(failed.reason.any { "Shop.java" in it }, "${failed.reason}")
+      }
+    }
   }
 
   @Test
@@ -197,7 +257,9 @@ class InitScriptTest {
     )
     writeJar("libs/there.jar")
     val there = File(root, "libs/there.jar").path
-    assertEquals(listOf(there), build { it.metadataFast() }.get().runtimeClasspath)
+    val metadata = build { it.metadataFast() }.get()
+    assertEquals(listOf(there), metadata.runtimeClasspath)
+    assertEquals(listOf("no.such:thing:1"), metadata.missingLibraries)
   }
 
   // ── The names of Minecraft's classes ──────────────────────────────
@@ -226,5 +288,40 @@ class InitScriptTest {
     val other =
         "tasks.jar { manifest { attributes(\"paperweight-mappings-namespace\" to \"spigot\") } }"
     assertEquals("spigot", namespaceIn("compileOnly$paper", other), "the project knows better")
+    // As with older versions of Shadow, whose jar takes on what this one says later.
+    val shadow = "tasks.register<Jar>(\"shadowJar\") { archiveClassifier = \"all\" }"
+    assertEquals("mojang", namespaceIn("compileOnly$paper", shadow))
+    assertNull(namespaceIn("compileOnly$paper", "$other\n$shadow"), "and it is told no other")
+  }
+
+  @Test
+  fun `the server's API may come from another project, unless this one names one itself`() {
+    write("settings.gradle.kts", "rootProject.name = \"shop\"\ninclude(\"zcommon\")")
+    write("gradle.properties", "org.gradle.configuration-cache=true")
+    writeJar("repo/spigot-api-1.20.4-R0.1.jar")
+
+    /** The version of the server that a build finds, and whose names its jar claims. */
+    fun ofCommon(api: String, own: String = ""): Pair<String, String?> {
+      write(
+          "zcommon/build.gradle.kts",
+          """
+          plugins { `java-library` }
+          repositories {
+            maven("https://repo.papermc.io/repository/maven-public/")
+            flatDir { dirs("../repo") }
+          }
+          dependencies { compileOnlyApi("$api") }
+          """,
+      )
+      val local = "repositories { flatDir { dirs(\"repo\") } }"
+      val names = namespaceIn("compileOnly(project(\":zcommon\")); $own", local)
+      return build { it.metadata() }.get().paperVersion to names
+    }
+
+    val paper = "io.papermc.paper:paper-api:1.21.4-R0.1-SNAPSHOT"
+    val spigot = ":spigot-api:1.20.4-R0.1"
+    assertEquals("1.21.4" to "mojang", ofCommon(paper))
+    assertEquals("1.20.4" to null, ofCommon(spigot))
+    assertEquals("1.21.4" to "mojang", ofCommon(spigot, own = "compileOnly(\"$paper\")"))
   }
 }

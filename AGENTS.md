@@ -56,7 +56,8 @@ logic in `buildSrc/`.
   - `gradle/`: `GradleBridge` runs the user's build through the Gradle Tooling API, with
     `propel-dev.init.gradle` as an init script. That one adds the tasks `propelMetadata` and
     `propelMetadataFast` to the project, which write `build/propel/metadata.json`: where the build puts
-    what, and nothing that a file says by itself. `ProjectMetadata` knows what the plugin's descriptor has
+    what, which libraries go with it, also those that only Shadow bundles, and which version of the
+    server's API it compiles against, and nothing that a file says by itself. `ProjectMetadata` knows what the plugin's descriptor has
     to say, and adds the name for Propel's other tools, which read that file: **its place, `jarPath`,
     `pluginName` and `version` are in Propel's module contract.** The script is Groovy, takes Gradle 7.3 and
     the configuration cache, and is code that no compiler checks: `InitScriptTest` runs it in real builds.
@@ -82,7 +83,8 @@ logic in `buildSrc/`.
     out the mode and the server a build needs, `ServerHost` is Propel's side (one server at a time,
     by a name that only this project uses), `StateKeeper` fetches the state from the old server and
     makes it ready for the next, `Deployer` brings state and plugin into that one. `PluginNotices`
-    says once per session whose data is lost, and who cannot run.
+    says once per session whose data is lost, and who cannot run. `BuildNotices` says what a build that
+    worked still leaves open: a guessed Paper version, a library that Gradle did not find.
     `ServerPorts` is where the server is on this machine: Propel picks the numbers that it forwards to,
     so `--port` and each of the recipe's `network.ports` have a `PortRelay` that outlives the servers.
     `SessionRecord` (`.propel/session.json`) tells `propel dev exec`, another process, which server

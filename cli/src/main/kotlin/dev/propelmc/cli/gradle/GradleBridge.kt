@@ -121,15 +121,14 @@ internal constructor(
   private val jdk by lazy(chooseJdk)
 
   /**
-   * Says that Gradle itself is downloaded, as it is for the first build with the version that the
-   * project's wrapper names, and how far it is.
+   * Says that Gradle itself is downloaded, as it is for the first build with a version, and how far
+   * it is.
    */
   internal fun onDownload(event: ProgressEvent) {
     val uri = (event.descriptor as? FileDownloadOperationDescriptor)?.uri ?: return
     val version = DISTRIBUTION.find(uri.path.orEmpty())?.groupValues?.get(1) ?: return
     when (event) {
-      is StartEvent ->
-          ui.status("The first build downloads Gradle $version, which this project uses")
+      is StartEvent -> ui.status("The first build downloads Gradle $version")
       is StatusEvent ->
           if (event.total > 0) {
             ui.spinSubstatus("${event.progress / MB} of ${event.total / MB} MB")
@@ -306,7 +305,14 @@ internal constructor(
   }
 
   /** Compiles, makes the deployable jar, and says where everything is. */
-  open fun metadata(): MetadataResult = runMetadataTask("propelMetadata")
+  open fun metadata(): MetadataResult {
+    val result = runMetadataTask("propelMetadata")
+    val jar = result.metadataOrNull?.jarPath ?: return result
+    if (projectDir.resolve(jar).isFile) return result
+    val problem = "The build made no $jar. The task that makes it may be turned off"
+    ui.buildError("Gradle", null, problem)
+    return MetadataResult.TaskFailed(listOf(problem))
+  }
 
   /** The same without the plugin's own jar. The jars of sibling projects it needs are made. */
   open fun metadataFast(): MetadataResult = runMetadataTask("propelMetadataFast")

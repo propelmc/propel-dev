@@ -123,6 +123,7 @@ open class InnerPluginHost(
             context,
         )
     var loaded = false
+    letBStatsRun()
     try {
       ranPlugin = description.name
       // Before its first class is defined: a patch is verified against what is recorded from here.
@@ -150,6 +151,14 @@ open class InnerPluginHost(
       if (!loaded) closeQuietly(classLoader)
     }
     return description.name
+  }
+
+  /**
+   * bStats refuses to run under the name it was published with. A build gives it another one in the
+   * plugin's jar, but here the libraries come as they were published.
+   */
+  private fun letBStatsRun() {
+    if (System.getProperty(BSTATS_CHECK) == null) System.setProperty(BSTATS_CHECK, "false")
   }
 
   private fun refuseWithoutThoseItNeeds(description: PluginDescriptionFile) {
@@ -281,6 +290,7 @@ open class InnerPluginHost(
 
 internal const val PLUGIN_YML = "plugin.yml"
 internal const val PAPER_PLUGIN_YML = "paper-plugin.yml"
+internal const val BSTATS_CHECK = "bstats.relocatecheck"
 
 /** A load the host turns down with a message meant for the developer, not a stack trace. */
 private class LoadRefusedException(

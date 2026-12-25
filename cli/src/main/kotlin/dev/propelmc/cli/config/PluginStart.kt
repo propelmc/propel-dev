@@ -57,8 +57,8 @@ internal class PluginStarts(private val jars: LocalJars) {
     private const val EGRESS_NAT = "nat"
 
     /** Paper 1.20.5. */
-    private const val TRANSLATES_SINCE_MINOR = 20
-    private const val TRANSLATES_SINCE_PATCH = 5
+    private const val MOJANG_SINCE_MINOR = 20
+    private const val MOJANG_SINCE_PATCH = 5
 
     /** Why [recipe] takes a first start, whatever its plugins are. Null when that is up to them. */
     fun neededBy(recipe: PropelToml): String? =
@@ -90,12 +90,24 @@ internal class PluginStarts(private val jars: LocalJars) {
      * server from doing so again. True where the version does not tell.
      */
     private fun translates(server: ServerSpec): Boolean {
-      val version = (server.source as? ServerSource.Managed)?.version ?: return true
-      val numbers = version.split('.').map { it.toIntOrNull() ?: return true }
-      val (major, minor, patch) = numbers + listOf(0, 0)
-      return major == 1 &&
-          (minor > TRANSLATES_SINCE_MINOR ||
-              minor == TRANSLATES_SINCE_MINOR && patch >= TRANSLATES_SINCE_PATCH)
+      val (major) = numbersOf(server) ?: return true
+      return major == 1 && hasMojangNames(server)
+    }
+
+    /**
+     * Whether Minecraft's classes have Mojang's names in [server], and not Spigot's. True where the
+     * version does not tell.
+     */
+    fun hasMojangNames(server: ServerSpec): Boolean {
+      val (major, minor, patch) = numbersOf(server) ?: return true
+      return major > 1 ||
+          minor > MOJANG_SINCE_MINOR ||
+          minor == MOJANG_SINCE_MINOR && patch >= MOJANG_SINCE_PATCH
+    }
+
+    private fun numbersOf(server: ServerSpec): List<Int>? {
+      val version = (server.source as? ServerSource.Managed)?.version ?: return null
+      return version.split('.').map { it.toIntOrNull() ?: return null } + listOf(0, 0)
     }
   }
 }

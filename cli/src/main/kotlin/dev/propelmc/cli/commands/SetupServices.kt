@@ -17,11 +17,19 @@ internal class SetupServices(
 ) {
   /**
    * [paper] with the number of its newest build, for a `propel.toml` with which everybody gets the
-   * same server. Without it, and a word on that, where nobody can say.
+   * same server. Without it, and a word on that, where nobody can say. A version that PaperMC does
+   * not have ends the command, before anything is written.
    */
   fun forRecipe(ui: TerminalUI, paper: ServerSource.Managed): ServerSource.Managed =
       try {
         withBuild(ui, paper)
+      } catch (e: NoPaperException) {
+        val wayOut = e.wayOut ?: ui.fail("${e.message}")
+        ui.block {
+          warning("${e.message}")
+          status(wayOut)
+        }
+        paper
       } catch (e: IOException) {
         ui.block {
           warning("${PropelToml.FILE_NAME} names no build of Paper: ${e.message}")

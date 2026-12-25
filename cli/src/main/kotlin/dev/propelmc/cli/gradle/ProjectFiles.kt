@@ -18,12 +18,22 @@ internal object ProjectFiles {
   fun isGradleProject(directory: File): Boolean =
       directory.listFiles().orEmpty().any {
         it.name.endsWith(".gradle.kts") || it.extension == "gradle"
-      } ||
-          generateSequence(directory.absoluteFile.normalize()) { it.parentFile }
-              .any { above -> SETTINGS.any { File(above, it).isFile } }
+      } || rootOf(directory) != null
+
+  /** The directory with the settings of the build that [directory] is in, if there are any. */
+  fun rootOf(directory: File): File? =
+      generateSequence(directory.absoluteFile.normalize()) { it.parentFile }
+          .find { above -> SETTINGS.any { File(above, it).isFile } }
 
   /** Whether [directory] has the descriptor of a plugin, where most have it. */
   fun hasPlugin(directory: File): Boolean = DESCRIPTORS.any { File(directory, it).isFile }
+
+  /**
+   * Whether [directory] has no plugin, only others below it that do. One with sources may still
+   * have one, whose descriptor the build makes.
+   */
+  fun isAbovePlugins(directory: File): Boolean =
+      !File(directory, "src").exists() && pluginsBelow(directory).isNotEmpty()
 
   /** The directories below [directory] that have a plugin. */
   fun pluginsBelow(directory: File): List<File> =
@@ -44,6 +54,11 @@ internal object ProjectFiles {
               "src/main/resources/plugin.yml",
           "'propel dev new' makes a project that has both",
       )
-    } else below.take(MAX_NAMED).map { "There is one in $it: run this again after 'cd $it'" }
+    } else {
+      below.take(MAX_NAMED).map {
+        val name = if (' ' in it) "\"$it\"" else it
+        "There is one in $it: run this again after 'cd $name'"
+      }
+    }
   }
 }

@@ -2,6 +2,7 @@ package dev.propelmc.cli.commands
 
 import dev.propelmc.cli.config.PropelTomlReader
 import dev.propelmc.cli.testing.FakePropelHost
+import dev.propelmc.cli.testing.NEWEST_BUILD
 import dev.propelmc.cli.testing.RenderTestBase
 import dev.propelmc.cli.testing.isLayerZero
 import dev.propelmc.cli.testing.testServices
@@ -21,10 +22,11 @@ class InitCommandTest : RenderTestBase() {
       keys: String = "",
       isTty: Boolean = true,
       host: FakePropelHost? = null,
+      newestBuild: () -> Long = { NEWEST_BUILD },
   ): Pair<InitCommand, RecordingTerminal> {
     val (ui, terminal) = newUi(keys, isTty)
     val warmUp = testWarmUp(ui, home.toPath().resolve("cache"), propel = host?.let { it::client })
-    return InitCommand(ui, newPrompts(terminal), testServices(warmUp)) to terminal
+    return InitCommand(ui, newPrompts(terminal), testServices(warmUp, newestBuild)) to terminal
   }
 
   private val ktsBuild =
@@ -184,6 +186,28 @@ class InitCommandTest : RenderTestBase() {
         "'cd paper'",
     )
     assertFalse(file("propel.toml").exists())
+  }
+
+  @Test
+  fun `a version that PaperMC does not have writes nothing`() {
+    write("build.gradle.kts", ktsBuild)
+    val none = NoPaperException("PaperMC has no Paper 1.21.4", wayOut = null)
+    val (cmd, t) = newCommand(newestBuild = { throw none })
+
+    assertEquals(1, cmd.exitCode("--eula"))
+
+    t.assertEmittedInOrder("PaperMC has no Paper 1.21.4")
+    assertEquals(listOf("build.gradle.kts"), canonicalTempDir.list()!!.toList())
+  }
+
+  @Test
+  fun `a project with sources may have a plugin whose descriptor the build makes`() {
+    write("build.gradle.kts", ktsBuild)
+    write("src/main/java/Shop.java", "")
+    write("addon/src/main/resources/plugin.yml", "name: Addon")
+    val (cmd, t) = newCommand()
+    assertEquals(0, cmd.exitCode("--eula"))
+    t.assertEmittedInOrder("is set up", "There is no src/main/resources/plugin.yml yet")
   }
 
   @Test

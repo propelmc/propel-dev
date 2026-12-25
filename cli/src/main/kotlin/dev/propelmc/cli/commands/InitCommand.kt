@@ -46,23 +46,24 @@ internal class InitCommand(
     if (!ProjectFiles.isGradleProject(projectDir)) {
       ui.fail("There is no Gradle project in this directory", ProjectFiles.wayOut(projectDir))
     }
-    val hasPlugin = ProjectFiles.hasPlugin(projectDir)
-    if (!hasPlugin && ProjectFiles.pluginsBelow(projectDir).isNotEmpty()) {
+    if (ProjectFiles.isAbovePlugins(projectDir)) {
       ui.fail("There is no plugin in this project", ProjectFiles.wayOut(projectDir))
     }
     // Ask before the first file changes, so that cancelling leaves the project as it was.
     val hasRecipe = File(projectDir, PropelToml.FILE_NAME).exists()
     val accepted = eula || (!hasRecipe && prompts.askForEula())
 
+    val paper = if (hasRecipe) null else paperOfBuild()
+
     var complete = true
     ui.block {
-      complete = if (hasRecipe) checkRecipe() else writeRecipe(accepted)
+      complete = if (paper == null) checkRecipe() else writeRecipe(paper, accepted)
       ignoreLocalState()
     }
     ui.block {
       if (!complete) throw ProgramResult(1)
       success("Propel Dev is set up")
-      if (!hasPlugin) {
+      if (!ProjectFiles.hasPlugin(projectDir)) {
         warning("There is no src/main/resources/plugin.yml yet. Without one, or a build that")
         status("makes one, there is no plugin to start")
       }
@@ -84,12 +85,19 @@ internal class InitCommand(
         false
       }
 
-  private fun TerminalUI.writeRecipe(eula: Boolean): Boolean {
+  private fun paperOfBuild(): ServerSource.Managed {
     val detected = StarterRecipe.versionOf(projectDir, metadata = null)
     if (detected == null) {
-      warning("No Paper version found in the build, so propel.toml uses ${Versions.PAPER_DEFAULT}")
+      ui.block {
+        warning(
+            "No Paper version found in the build, so propel.toml uses ${Versions.PAPER_DEFAULT}"
+        )
+      }
     }
-    val paper = services.forRecipe(ui, ServerSource.Managed(detected ?: Versions.PAPER_DEFAULT))
+    return services.forRecipe(ui, ServerSource.Managed(detected ?: Versions.PAPER_DEFAULT))
+  }
+
+  private fun TerminalUI.writeRecipe(paper: ServerSource.Managed, eula: Boolean): Boolean {
     File(projectDir, PropelToml.FILE_NAME).writeText(StarterRecipe.text(paper, eula))
     fileCreated("${PropelToml.FILE_NAME} (${StarterRecipe.recipe(paper, eula).server.type})")
     return true

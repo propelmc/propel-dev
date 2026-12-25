@@ -28,6 +28,14 @@ well where there is no Propel. A project with the `dev.propelmc` Gradle plugin g
 plugin still does is to generate `plugin.yml` from the `propel { }` block. If you write that file yourself,
 take out both. Everything that Gradle said in the last build is in `.propel/build.log`.
 
+Your plugin gets the libraries in Gradle's `runtimeClasspath`, and those that Shadow's `shadowJar` bundles
+from any other configuration. Each keeps its own name: a `relocate` has no effect here. If a task of your
+own puts libraries into a jar, name them as `implementation` or `runtimeOnly` as well, or your plugin will
+not find them. In native mode the server gets the jar itself, from `shadowJar` or else from `jar`.
+
+Code that uses Minecraft's own classes (`net.minecraft`) needs Paper 1.20.5 or newer. Before that, Paper
+has other names for them than the ones that your code is compiled with, and Propel Dev does not translate.
+
 | Key         |                                                |
 |-------------|------------------------------------------------|
 | `s` + Enter | take a fresh server now                        |

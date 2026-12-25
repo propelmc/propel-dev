@@ -76,14 +76,18 @@ class ProjectRecipeTest {
 
   @Test
   fun `the default recipe is for the Paper API that the project compiles against`() {
-    write("build.gradle.kts", "compileOnly(\"io.papermc.paper:paper-api:1.21.11-R0.1-SNAPSHOT\")")
-    assertEquals("paper@1.21.11", recipe().effective(metadata).server.type)
+    write("build.gradle.kts", "compileOnly(\"io.papermc.paper:paper-api:1.21.4-R0.1-SNAPSHOT\")")
+    assertEquals("paper@1.21", recipe().effective(metadata).server.type, "the build knows")
+    val silent = metadata.copy(paperVersion = "")
+    assertEquals("paper@1.21.4", recipe().effective(silent).server.type)
+    assertFalse(recipe().isGuess(silent))
   }
 
   @Test
   fun `and for a current one when nothing says which`() {
     val type = recipe().effective(metadata.copy(paperVersion = "")).server.type
     assertTrue(type.matches(Regex("paper@\\d.*")), type)
+    assertTrue(recipe().isGuess(metadata.copy(paperVersion = "")))
   }
 
   @Test

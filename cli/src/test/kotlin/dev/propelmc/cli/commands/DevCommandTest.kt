@@ -170,6 +170,18 @@ class DevCommandTest : RenderTestBase() {
   }
 
   @Test
+  fun `nor where the plugins are in the projects below`() {
+    write("shop paper/src/main/resources/plugin.yml", "name: Shop")
+    val (cmd, t) = newCommand(DOWN + ENTER)
+
+    assertEquals(1, cmd.exitCode())
+
+    assertTrue(sessions.isEmpty())
+    assertFalse(t.writes.any { "EULA" in it }, "${t.writes}")
+    t.assertEmittedInOrder("There is no plugin in this project", "'cd \"shop paper\"'")
+  }
+
+  @Test
   fun `pressing Enter alone accepts nothing`() {
     writePaperProject()
     val (cmd, t) = newCommand(ENTER)

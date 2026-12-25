@@ -44,6 +44,18 @@ class PaperVersionDetectorTest {
   }
 
   @Test
+  fun `the files of the build's root count too, after the project's own`() {
+    val project = File(dir, "plugins/shop").apply { mkdirs() }
+    File(dir, "gradle").mkdirs()
+    File(dir, "gradle/libs.versions.toml").writeText("paper = \"1.21.4-R0.1-SNAPSHOT\"")
+    assertNull(PaperVersionDetector.detect(project), "nobody says that these are one build")
+    File(dir, "settings.gradle.kts").writeText("")
+    assertEquals("1.21.4", PaperVersionDetector.detect(project))
+    File(project, "gradle.properties").writeText("paper=1.20.6-R0.1-SNAPSHOT")
+    assertEquals("1.20.6", PaperVersionDetector.detect(project))
+  }
+
+  @Test
   fun `a version that is not Paper's is not taken for it`() {
     assertNull(detect("compileOnly(\"org.spigotmc:spigot-api:1.21.4-R0.1-SNAPSHOT\")"))
     assertNull(detect("id(\"io.papermc.paperweight.userdev\") version \"2.0.0\""))

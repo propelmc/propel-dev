@@ -184,6 +184,9 @@ internal class DevCommand(
       if (!ProjectFiles.isGradleProject(projectDir)) {
         ui.fail("There is no Gradle project in this directory", ProjectFiles.wayOut(projectDir))
       }
+      if (ProjectFiles.isAbovePlugins(projectDir)) {
+        ui.fail("There is no plugin in this project", ProjectFiles.wayOut(projectDir))
+      }
       val recipe = readRecipe(projectDir)
       if (recipe == null) requireEula(projectDir)
       val options =
