@@ -518,8 +518,10 @@ internal class ReloadLoopTest : SessionTestBase() {
   fun `a recipe that Propel would refuse is explained, and the server goes on`() {
     beginAndWatch()
     val server = host.live
+    // What the server is told gets there on its own time.
+    awaiting("the first word to the server") { "status ready" in host.events }
     eventsOf(WAITING) { write("propel.toml", RECIPE + "[wrong]\na = 1\n") }
-    awaiting("word to the server") { host.events.isNotEmpty() } // It gets there on its own time.
+    awaiting("word to the server") { host.events.isNotEmpty() }
     assertEquals(listOf("status error"), host.events.toList())
     assertSaid("propel.toml has")
     assertSaid("The server goes on as it is")

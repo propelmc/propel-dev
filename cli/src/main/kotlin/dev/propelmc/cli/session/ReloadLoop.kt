@@ -41,7 +41,7 @@ internal class Changes(
 /** The first of [paths] as it is in [projectDir], and how many more there are. */
 internal fun shownPaths(projectDir: File, paths: Set<String>): String {
   val project = File(FileWatcher.pathOf(projectDir))
-  val first = File(paths.first()).relativeToOrSelf(project).invariantSeparatorsPath
+  val first = File(paths.first()).relativeToOrSelf(project).invariantSeparatorsPath.ifEmpty { "." }
   return if (paths.size == 1) first else "$first (+${paths.size - 1} more)"
 }
 
@@ -164,7 +164,7 @@ internal class ReloadLoop(
 
   private fun take(changes: Changes) {
     if (changes.force) build.forget() else build.changed(changes.files)
-    if (changes.server) {
+    if (changes.server || recipe.mustReload) {
       undelivered += changes.files
       val before = recipe.declared?.files.orEmpty()
       recipe.reload()

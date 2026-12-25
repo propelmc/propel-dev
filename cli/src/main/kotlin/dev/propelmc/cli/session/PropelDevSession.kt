@@ -63,7 +63,15 @@ internal class PropelDevSession(
 
   private val watcher =
       FileWatcher(
-          roots = { WatchRoots.of(options.projectDir, recipe.declared, services.gradle.siblings) },
+          roots = {
+            val gradle = services.gradle
+            WatchRoots.of(
+                options.projectDir,
+                recipe.declared,
+                gradle.siblings,
+                gradle.localLibraries,
+            )
+          },
           debounceMs = options.debounceMs,
           onChange = { happened(Event.Saved(it)) },
       )
@@ -247,7 +255,10 @@ internal class PropelDevSession(
   private fun openRecord(): LookRequests {
     val requests =
         try {
-          LookRequests(watcher::lookNow)
+          LookRequests {
+            watcher.lookNow()
+            record?.isTrue == true
+          }
         } catch (e: IOException) {
           throw SessionFailedException("No port can be opened here: ${e.message}", cause = e)
         }

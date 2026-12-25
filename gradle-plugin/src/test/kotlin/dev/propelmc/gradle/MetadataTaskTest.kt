@@ -3,6 +3,7 @@ package dev.propelmc.gradle
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import java.io.File
+import java.util.jar.JarOutputStream
 import org.gradle.testkit.runner.GradleRunner
 import org.gradle.testkit.runner.TaskOutcome
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -240,6 +241,68 @@ class MetadataTaskTest {
       val second = runTask(task, "--configuration-cache")
       assertTrue(second.output.contains("Reusing configuration cache"), second.output)
       assertEquals("MyPlugin", readMetadata().get("pluginName").asString)
+    }
+  }
+
+  // ── What a session watches ──────────────────────────────────────────
+
+  private fun writeEmptyJar(file: File) {
+    file.parentFile.mkdirs()
+    JarOutputStream(file.outputStream()).close()
+  }
+
+  @Test
+  fun `the jars that the project has itself are told, and none that Gradle made or fetched`() {
+    val elsewhere = File(projectDir, "elsewhere/other.jar")
+    setupProject(
+        """
+        plugins {
+            java
+            id("dev.propelmc")
+        }
+        repositories { flatDir { dirs("repo") } }
+        dependencies {
+            compileOnly(files("libs/api.jar", "libs/missing.jar", "libs/classes"))
+            compileOnly(files("build/generated.jar", ".gradle/caches/mapped.jar"))
+            compileOnly(files("../../elsewhere/other.jar"))
+            implementation(fileTree("libs/shaded"))
+            implementation(":economy:1.0")
+            implementation(project(":library"))
+        }
+        """
+            .trimIndent()
+    )
+    writeResource("plugin.yml", "name: Shop\nmain: com.example.TestPlugin\nversion: 1\n")
+    val project = File(projectDir, "all")
+    for (name in listOf("src", "build.gradle.kts")) {
+      File(projectDir, name).copyRecursively(File(project, "plugin/$name"))
+    }
+    File(project, "settings.gradle.kts").writeText("include(\"plugin\", \"library\")")
+    File(project, "library").mkdirs()
+    // Not in a `build`, which nothing is taken from anyway.
+    File(project, "library/build.gradle.kts")
+        .writeText("plugins { `java-library` }\ntasks.jar { destinationDirectory = file(\"out\") }")
+    val plugin = File(project, "plugin")
+    writeEmptyJar(elsewhere)
+    val own = listOf("libs/api.jar", "libs/shaded/Gui.JAR", "repo/economy-1.0.jar")
+    for (path in own + "build/generated.jar" + ".gradle/caches/mapped.jar") {
+      writeEmptyJar(File(plugin, path))
+    }
+    File(plugin, "libs/classes").mkdirs()
+
+    val build =
+        GradleRunner.create()
+            .withProjectDir(project)
+            .withPluginClasspath()
+            .withArguments("propelMetadataFast", "--configuration-cache")
+    val metadata = File(plugin, "build/propel/metadata.json")
+    repeat(2) {
+      val output = build.build().output
+      val json = JsonParser.parseString(metadata.readText()).asJsonObject
+      val jars = json.getAsJsonArray("localJars").map { File(it.asString) }
+      val expected = own + "libs/missing.jar"
+      assertEquals(expected.map { File(plugin, it).canonicalFile }.toSet(), jars.toSet(), output)
+      metadata.delete()
     }
   }
 

@@ -7,22 +7,31 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 internal class LookRequestsTest {
 
-  private fun asked(port: Int) = CompletableFuture.supplyAsync { LookRequests.ask(port, 5_000) }
+  /** A thread for each, or many would ask one after the other. */
+  private val programs = Executors.newCachedThreadPool()
+
+  @AfterEach fun endPrograms() = programs.shutdown()
+
+  private fun asked(port: Int) =
+      CompletableFuture.supplyAsync({ LookRequests.ask(port, 5_000) }, programs)
 
   private fun <T> CompletableFuture<T>.soon(): T = get(10, TimeUnit.SECONDS)
 
   @Test
   fun `whoever asks hears when it has looked, and not before`() {
     val gate = CountDownLatch(1)
-    LookRequests { gate.await() }
+    LookRequests { gate.await(5, TimeUnit.SECONDS) }
         .use { requests ->
           requests.start()
           val answer = asked(requests.port)
@@ -34,22 +43,44 @@ internal class LookRequestsTest {
   }
 
   @Test
-  fun `each of several that ask at once gets a look of its own`() {
-    val looks = AtomicInteger()
-    LookRequests { looks.incrementAndGet() }
+  fun `one look is for all who had asked when it began, and for nobody who asks later`() {
+    val looks = LinkedBlockingQueue<CountDownLatch>()
+    LookRequests {
+          CountDownLatch(1).also(looks::add).await()
+          true
+        }
         .use { requests ->
-          val answers = List(5) { asked(requests.port) }
-          Thread.sleep(100)
+          val answers = List(60) { asked(requests.port) }
+          Thread.sleep(300)
           assertFalse(answers.any { it.isDone }, "it has not started yet")
           requests.start()
+          val first = checkNotNull(looks.poll(5, TimeUnit.SECONDS))
+          val late = asked(requests.port)
+          Thread.sleep(100)
+          first.countDown()
           answers.forEach { assertEquals(Answer.LOOKED, it.soon()) }
-          assertEquals(5, looks.get())
+
+          val second = checkNotNull(looks.poll(5, TimeUnit.SECONDS))
+          Thread.sleep(100)
+          assertFalse(late.isDone)
+          second.countDown()
+          assertEquals(Answer.LOOKED, late.soon())
+          assertTrue(looks.isEmpty())
+        }
+  }
+
+  @Test
+  fun `where the look comes to nothing, it hangs up`() {
+    LookRequests { false }
+        .use { requests ->
+          requests.start()
+          assertEquals(Answer.NOBODY, LookRequests.ask(requests.port, 5_000))
         }
   }
 
   @Test
   fun `one that hangs up without an answer is in nobody's way`() {
-    LookRequests {}
+    LookRequests { true }
         .use { requests ->
           requests.start()
           repeat(3) {
@@ -64,7 +95,7 @@ internal class LookRequestsTest {
 
   @Test
   fun `a session that is gone is nobody, and one that is suspended is silent`() {
-    val gone = LookRequests {}.also { it.start() }
+    val gone = LookRequests { true }.also { it.start() }
     gone.close()
     assertEquals(Answer.NOBODY, LookRequests.ask(gone.port, 5_000))
     // The system still takes connections for a program that does nothing.

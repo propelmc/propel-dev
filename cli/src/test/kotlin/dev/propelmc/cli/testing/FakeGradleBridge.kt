@@ -1,6 +1,7 @@
 package dev.propelmc.cli.testing
 
 import dev.propelmc.cli.gradle.GradleBridge
+import dev.propelmc.cli.gradle.LocalLibraries
 import dev.propelmc.cli.gradle.MetadataResult
 import dev.propelmc.cli.gradle.ProjectMetadata
 import dev.propelmc.cli.gradle.SiblingProject
@@ -55,6 +56,11 @@ class FakeGradleBridge(
   /** Has the project in [dir] take part from here on, with everything in it as it is now. */
   fun joinedBy(dir: File, builtSince: Long = System.currentTimeMillis()) {
     siblings += SiblingProject(dir, builtSince)
+  }
+
+  /** Has the build use the jars in [dir] from here on, as they are now. */
+  fun usesJarsIn(dir: File, builtSince: Long = System.currentTimeMillis()) {
+    localLibraries += LocalLibraries(dir, builtSince)
   }
 
   override fun metadata(): MetadataResult {

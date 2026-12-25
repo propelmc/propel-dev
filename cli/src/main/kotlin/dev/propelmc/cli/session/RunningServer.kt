@@ -51,24 +51,29 @@ internal class RunningServer(
     private val answerMs: Long = LookRequests.ANSWER_MS,
     private val connect: () -> PropelClient,
 ) {
-  /** The [result] of a command, and on [oldCode] why that is not from the newest code. */
-  class Answer(val result: ExecResult, val oldCode: RoundProblem?, val codeFrom: Long?)
+  /**
+   * What the session said of the server that the last command was carried out on, whether it did
+   * there what was expected or not. Null when it got to none.
+   */
+  var ranOn: SessionRecord? = null
+    private set
 
   /**
    * Has the console run a line once the plugin runs: first the session gets to finish what it is
    * at, however long that takes. If the server is replaced before the command is done, the next one
    * gets it as well, as nothing of what it did or printed there is certain to have been carried
-   * over.
+   * over. What is saved later and leaves the server as it is changes nothing about its answer.
    */
-  fun exec(request: ExecRequest): Answer {
-    await() // Nobody wakes Propel for a server that is not there.
+  fun exec(request: ExecRequest): ExecResult {
+    ranOn = null
+    usable(atRest()) // Nobody wakes Propel for a server that is not there.
     connect().use { client ->
-      var session = await() // That may have taken a while.
+      var session = atRest() // That may have taken a while.
       while (true) {
-        val server = checkNotNull(session.server) { "await() only returns with one" }
+        val server = usable(session)
         val began = System.nanoTime()
         try {
-          return Answer(client.exec(server, request), session.problem, session.codeFrom)
+          return client.exec(server, request).also { ranOn = session }
         } catch (e: PropelApiException) {
           if (e.code == PropelApiException.INVALID_ARGUMENT) throw e
           // Only a server that was waited for to the last is certain to be there still. Propel also
@@ -76,30 +81,32 @@ internal class RunningServer(
           val took = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began)
           val isThere = e.code == PropelApiException.EXPECT_NOT_MATCHED && took >= request.timeoutMs
           if (!isThere) awaitNews(server)
-          val next = await()
-          if (next.server == server) throw e
+          val next = atRest()
+          if (next.server == server) {
+            ranOn = session
+            throw e
+          }
           session = next
         }
       }
     }
   }
 
-  /**
-   * What the session says once it has looked for changes and is done with all that it found, with a
-   * server that a command can go to.
-   */
-  private fun await(): SessionRecord {
+  /** What the session says once it has looked for changes and is done with all that it found. */
+  private fun atRest(): SessionRecord {
     while (true) {
       val session = lookAgain()
-      if (session.working) {
-        // The next look tells what was saved meanwhile, and that the session is still alive.
-        until(WORK_MS) { !session().working }
-        continue
-      }
-      val problem = session.problem
-      if (session.server != null && (problem == null || allowOld)) return session
-      throw NoServerException(problem ?: NOTHING_RUNS, hintFor(session))
+      if (!session.working) return session
+      // The next look tells what was saved meanwhile, and that the session is still alive.
+      until(WORK_MS) { !session().working }
     }
+  }
+
+  /** The server in [session], if a command can go there. */
+  private fun usable(session: SessionRecord): String {
+    val problem = session.problem
+    if (session.server != null && (problem == null || allowOld)) return session.server
+    throw NoServerException(problem ?: NOTHING_RUNS, hintFor(session))
   }
 
   private fun hintFor(session: SessionRecord) =

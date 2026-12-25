@@ -376,8 +376,8 @@ internal class FakePropelHost : AutoCloseable {
       holder.end()
     }
     val metadata = request.get("metadata")?.takeIf { it.isJsonObject }?.asJsonObject
-    events += "spawn $snapshot"
     val server = start(name, snapshot, metadata)
+    events += "spawn $snapshot" // Whoever waits for it finds the server there.
     spawnAnswerGate.await()
     return json(describe(server))
   }

@@ -18,6 +18,7 @@ import dev.propelmc.cli.propel.PropelEnvironment
 import dev.propelmc.cli.propel.PropelUnreachableException
 import dev.propelmc.cli.session.NoServerException
 import dev.propelmc.cli.session.RunningServer
+import dev.propelmc.cli.session.SessionRecord
 import dev.propelmc.cli.ui.TerminalUI
 import dev.propelmc.cli.util.rethrowInterrupt
 import java.io.File
@@ -57,14 +58,14 @@ internal class ExecCommand(
 
   override fun run() {
     val asJson = json || isJsonWanted()
+    val server = RunningServer(projectDir, allowOld, connect = connect)
     val problem =
         try {
-          val answer = RunningServer(projectDir, allowOld, connect = connect).exec(request())
-          val result = answer.result
-          if (asJson) ui.data(describe(result).toString()) else shown(result).forEach(ui::data)
-          answer.oldCode?.let {
-            val age = RunningServer.ageOf(answer.codeFrom)
-            echo("${it.message}, so this is from the code of $age", err = true)
+          val result = server.exec(request())
+          if (asJson) ui.data(describe(result, server.ranOn).toString())
+          else {
+            shown(result).forEach(ui::data)
+            noteOldCode(server.ranOn)
           }
           return
         } catch (e: InvalidArgument) {
@@ -75,9 +76,21 @@ internal class ExecCommand(
           Problem(e.problem.code, Failure(e.problem.message, listOf(e.hint)), lines, details)
         } catch (e: IOException) {
           e.rethrowInterrupt()
-          problemOf(e)
+          problemOf(e, server.ranOn).also { if (!asJson) noteOldCode(server.ranOn) }
         }
     end(problem, asJson)
+  }
+
+  /** Whoever asked for [allowOld] hears when it made a difference, whatever came of the command. */
+  private fun noteOldCode(ranOn: SessionRecord?) {
+    val problem = ranOn?.problem ?: return
+    val age = RunningServer.ageOf(ranOn.codeFrom)
+    echo("${problem.message}, so this is from the code of $age", err = true)
+  }
+
+  /** The same for a program, which hears either way. Nobody else ever gets old code. */
+  private fun JsonObject.addOldCode(ranOn: SessionRecord?) {
+    if (allowOld && ranOn != null) addProperty("old_code", ranOn.problem != null)
   }
 
   /**
@@ -123,7 +136,7 @@ internal class ExecCommand(
       val isRetryable: Boolean = false,
   )
 
-  private fun problemOf(e: IOException): Problem {
+  private fun problemOf(e: IOException, ranOn: SessionRecord?): Problem {
     val code = errorCodeOf(e)
     if (e !is PropelApiException) {
       return Problem(code, failureOf(e), isRetryable = e is PropelUnreachableException)
@@ -131,7 +144,9 @@ internal class ExecCommand(
     val isMismatch = code == PropelApiException.EXPECT_NOT_MATCHED
     val said = "\"$line\" printed nothing that matches \"$expect\""
     val failure = if (isMismatch) Failure(said) else failureOf(e)
-    return Problem(code, failure, e.output, e.details, e.retryable)
+    val details = e.details ?: JsonObject()
+    details.addOldCode(ranOn)
+    return Problem(code, failure, e.output, details.takeUnless { it.isEmpty }, e.retryable)
   }
 
   private fun arrayOf(lines: List<String>) = JsonArray().apply { lines.forEach(::add) }
@@ -140,12 +155,13 @@ internal class ExecCommand(
   private fun shown(result: ExecResult) =
       if (result.matched) result.lines.takeLast(1) else result.lines
 
-  private fun describe(result: ExecResult) =
+  private fun describe(result: ExecResult, ranOn: SessionRecord?) =
       JsonObject().apply {
         addProperty("line", line)
         addProperty("expect", expect)
         addProperty("matched", result.lines.lastOrNull().takeIf { result.matched })
         add("lines", arrayOf(result.lines))
+        addOldCode(ranOn)
       }
 
   private fun end(problem: Problem, asJson: Boolean): Nothing {

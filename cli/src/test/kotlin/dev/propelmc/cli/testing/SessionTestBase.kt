@@ -1,6 +1,7 @@
 package dev.propelmc.cli.testing
 
 import dev.propelmc.cli.commands.DevOptions
+import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.PropelTomlReader
 import dev.propelmc.cli.config.RequestedMode
 import dev.propelmc.cli.config.SnapshotTuning
@@ -179,12 +180,13 @@ internal abstract class SessionTestBase {
       /** Off, as most tests are about what comes of both layers, whatever is made of them first. */
       smartCold: Boolean = false,
       debounceMs: Long = 0,
+      recipe: PropelToml? = PropelTomlReader.readProject(project),
       propel: () -> PropelClient = host::client,
   ): Running {
     val options =
         DevOptions(
             projectDir = project,
-            recipe = PropelTomlReader.readProject(project),
+            recipe = recipe,
             mode = mode,
             freshWorld = freshWorld,
             instant = instant,

@@ -34,7 +34,7 @@ class ExecCommandTest : RenderTestBase() {
   private lateinit var terminal: RecordingTerminal
 
   private var lock: SessionLock? = null
-  private val requests = LookRequests {}.apply { start() }
+  private val requests = LookRequests { true }.apply { start() }
 
   @AfterEach
   fun endPropel() {
@@ -173,6 +173,10 @@ class ExecCommandTest : RenderTestBase() {
     assertEquals("old", printed())
     val note = Regex("The last build failed, so this is from the code of 3m\\d\\ds ago")
     assertTrue(note.matches(old.stderr.trim()), old.stderr)
+
+    val unmatched = run("list", "--allow-old", "--expect", "new", "--timeout", "50ms")
+    assertEquals(10, unmatched.statusCode)
+    assertTrue(note.matches(unmatched.stderr.trim()), unmatched.stderr)
   }
 
   @Test
@@ -181,6 +185,27 @@ class ExecCommandTest : RenderTestBase() {
     val result = run("list", "--allow-old")
     assertEquals("new", printed())
     assertEquals("", result.stderr)
+    val unmatched = run("list", "--allow-old", "--expect", "old", "--timeout", "50ms")
+    assertEquals(10, unmatched.statusCode)
+    assertEquals("", unmatched.stderr)
+  }
+
+  @Test
+  fun `in JSON it says whether it was, also when the line never came`() {
+    serverThatSays("some")
+    val id = checkNotNull(SessionRecord.read(canonicalTempDir)?.server)
+    for (problem in listOf(null, RoundProblem("build_failed", "The last build failed"))) {
+      write(SessionRecord(server = id, problem = problem))
+      val answer = run("list", "--allow-old", "--json")
+      assertEquals("", answer.stderr)
+      assertEquals(problem != null, json(printed()).get("old_code").asBoolean)
+
+      val failed = run("list", "--allow-old", "--json", "--expect", "none", "--timeout", "50ms")
+      assertEquals(10, failed.statusCode)
+      val details = json(failed.stderr).getAsJsonObject("error").getAsJsonObject("details")
+      assertEquals(problem != null, details.get("old_code").asBoolean)
+      assertEquals("some", details.getAsJsonArray("lines").single().asString)
+    }
   }
 
   @Test

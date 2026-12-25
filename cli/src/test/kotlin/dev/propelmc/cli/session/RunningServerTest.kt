@@ -1,5 +1,6 @@
 package dev.propelmc.cli.session
 
+import dev.propelmc.cli.config.PropelTomlReader
 import dev.propelmc.cli.config.RequestedMode
 import dev.propelmc.cli.gradle.MetadataResult
 import dev.propelmc.cli.propel.ExecRequest
@@ -9,9 +10,12 @@ import dev.propelmc.cli.testing.FakeCompanion
 import dev.propelmc.cli.testing.FakeGradleBridge
 import dev.propelmc.cli.testing.FakePropelHost
 import dev.propelmc.cli.testing.SessionTestBase
+import dev.propelmc.cli.util.replaceFile
 import java.io.File
+import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.nio.file.Files
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
@@ -22,6 +26,7 @@ import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 
@@ -29,15 +34,21 @@ import org.junit.jupiter.api.Timeout
 @Timeout(30) // A command waits for its session however long that takes, and so would a broken one.
 internal class RunningServerTest : SessionTestBase() {
 
-  private fun exec(line: String, expect: String? = null, timeoutMs: Long = 5_000): ExecResult =
-      RunningServer(project, connect = host::client)
-          .exec(ExecRequest(line, expect, timeoutMs))
-          .also { assertNull(it.oldCode) }
-          .result
+  private fun exec(line: String, expect: String? = null, timeoutMs: Long = 5_000): ExecResult {
+    val server = RunningServer(project, connect = host::client)
+    return server.exec(ExecRequest(line, expect, timeoutMs)).also {
+      assertNull(server.ranOn?.problem)
+    }
+  }
 
-  private fun execOnOld(line: String): RunningServer.Answer =
-      RunningServer(project, allowOld = true, connect = host::client)
-          .exec(ExecRequest(line, null, 5_000))
+  /**
+   * The answer of whoever takes old code too, and what the session said of the server it is from.
+   */
+  private fun execOnOld(line: String): Pair<ExecResult, SessionRecord> {
+    val server = RunningServer(project, allowOld = true, connect = host::client)
+    val result = server.exec(ExecRequest(line, null, 5_000))
+    return result to checkNotNull(server.ranOn)
+  }
 
   private fun execMeanwhile(line: String, expect: String? = null) = CompletableFuture.supplyAsync {
     exec(line, expect)
@@ -145,6 +156,19 @@ internal class RunningServerTest : SessionTestBase() {
   }
 
   @Test
+  fun `a save that does not build leaves a command that ran its own answer`() {
+    host.console = { _, line -> listOf("no $line here") }
+    beginAndWatch()
+    val answer = execMeanwhile("shop", expect = "never")
+    awaiting("the command") { "exec shop" in host.events }
+    gradle.compiles = false
+    round(WAITING) { save(body = 2) }
+    val e = assertThrows(ExecutionException::class.java) { answer.soon() }.cause
+    assertEquals(PropelApiException.EXPECT_NOT_MATCHED, (e as PropelApiException).code)
+    assertEquals(listOf("no shop here"), e.output)
+  }
+
+  @Test
   fun `what was expected and never came is an error with what came instead`() {
     sayWhoAnswers()
     beginAndWatch()
@@ -171,6 +195,33 @@ internal class RunningServerTest : SessionTestBase() {
     save(2, "added", "more")
     assertEquals(listOf("ins_3 ran list"), exec("list").lines)
     assertEquals(listOf("instantSwap", "status ready", "exec list"), host.events.takeLast(3))
+  }
+
+  @Test
+  fun `a library of the project is saved like any other file`() {
+    write("libs/api.jar", "one").setLastModified(1)
+    file("libs").setLastModified(1)
+    gradle.duringBuild = { if (gradle.localLibraries.isEmpty()) gradle.usesJarsIn(file("libs")) }
+    beginAndSleep()
+    val builds = gradle.calls.size
+    exec("list")
+    assertEquals(builds, gradle.calls.size, "the first build has seen it")
+
+    write("libs/api.jar", "another")
+    exec("list")
+    assertEquals(builds + 1, gradle.calls.size)
+  }
+
+  @Test
+  fun `a build that fetches a library each time comes to an end`() {
+    gradle.duringBuild = {
+      write("libs/api.jar", "the same each time")
+      if (gradle.localLibraries.isEmpty()) gradle.usesJarsIn(file("libs"))
+    }
+    beginAndSleep()
+    save(body = 2)
+    exec("list")
+    assertTrue(gradle.calls.size <= 3, "${gradle.calls}")
   }
 
   @Test
@@ -271,22 +322,22 @@ internal class RunningServerTest : SessionTestBase() {
     }
     assertFalse("exec list" in host.events)
 
-    val answer = execOnOld("list")
-    assertEquals(listOf("ins_1 ran list"), answer.result.lines)
-    assertEquals(RoundProblem.BUILD_FAILED, answer.oldCode?.code)
-    assertEquals(began, answer.codeFrom)
+    val (answer, server) = execOnOld("list")
+    assertEquals(listOf("ins_1 ran list"), answer.lines)
+    assertEquals(RoundProblem.BUILD_FAILED, server.problem?.code)
+    assertEquals(began, server.codeFrom)
 
     gradle.compiles = true
     save(body = 3)
     assertEquals(listOf("ins_1 ran list"), exec("list").lines)
-    assertNull(execOnOld("list").oldCode)
+    assertNull(execOnOld("list").second.problem)
   }
 
   @Test
   fun `whoever takes old code still gets the new where that builds`() {
     beginAndSleep()
     save(1, "added")
-    assertEquals(listOf("ins_2 ran list"), execOnOld("list").result.lines)
+    assertEquals(listOf("ins_2 ran list"), execOnOld("list").first.lines)
   }
 
   @Test
@@ -320,6 +371,38 @@ internal class RunningServerTest : SessionTestBase() {
     val gone = refusal { exec("list") }.problem
     assertEquals(RoundProblem.BUILD_FAILED, gone.code)
     assertTrue("not applied" in gone.message)
+  }
+
+  @Test
+  fun `a recipe that is refused stays that, whatever is saved after it`() {
+    beginAndSleep()
+    val refused = listOf("$RECIPE[vm]\nvcpus = 0\n", RECIPE.replace("true", "false"))
+    for (recipe in refused) {
+      write("propel.toml", recipe)
+      assertEquals(PropelApiException.RECIPE_INVALID, refused { exec("list") })
+      val others =
+          listOf(
+              { save(body = 2) },
+              { save(1, "added") },
+              { write("src/main/resources/config.yml", recipe) },
+          )
+      for (save in others) {
+        save()
+        assertEquals(PropelApiException.RECIPE_INVALID, refused { exec("list") })
+      }
+    }
+    assertFalse("exec list" in host.events)
+    write("propel.toml", "$RECIPE[vm]\nvcpus = 3\n")
+    assertEquals(listOf("ins_2 ran list"), exec("list").lines)
+    assertTrue("vcpus = 3" in host.recipes.last(), host.recipes.last())
+  }
+
+  @Test
+  fun `a recipe that was saved before anybody watched it is the one that counts`() {
+    val asRead = PropelTomlReader.readProject(project)
+    write("propel.toml", "$RECIPE[vm]\nvcpus = 3\n")
+    round(WATCHING) { begin(recipe = asRead, debounceMs = 600_000) }
+    assertTrue("vcpus = 3" in host.recipes.last(), host.recipes.last())
   }
 
   @Test
@@ -361,7 +444,29 @@ internal class RunningServerTest : SessionTestBase() {
       host.client()
     }
     val answer = RunningServer(project, connect = slowly).exec(ExecRequest("list", null, 5_000))
-    assertEquals(listOf("ins_2 ran list"), answer.result.lines)
+    assertEquals(listOf("ins_2 ran list"), answer.lines)
+  }
+
+  @Test
+  fun `so is one that the server only takes as a patch`() {
+    beginAndSleep()
+    val slowly = {
+      save(body = 2)
+      host.client()
+    }
+    RunningServer(project, connect = slowly).exec(ExecRequest("list", null, 5_000))
+    assertEquals(listOf("instantSwap", "status ready", "exec list"), host.events.takeLast(3))
+  }
+
+  @Test
+  fun `a session that is ending takes no more commands`() {
+    host.behavior = FakeCompanion.Behavior(ignores = "pullDelta") // So it takes its time.
+    beginAndWatch()
+    val end = CompletableFuture.runAsync { running().stop() }
+    awaiting("the end") { host.events.any { it.startsWith("pullDelta") } }
+    assertEquals(NOT_FOUND, refused { exec("list") })
+    assertFalse("exec list" in host.events)
+    end.soon()
   }
 
   @Test
@@ -392,7 +497,48 @@ internal class RunningServerTest : SessionTestBase() {
     File(project, ".propel/${SessionRecord.FILE}/in-the-way").mkdirs()
     beginAndWatch()
     round(WATCHING) { save(body = 2) }
-    assertEquals(1, timesSaid("'propel dev exec' will not find this session"))
+    assertEquals(1, timesSaid("'propel dev exec' gets no answer from this session"))
+  }
+
+  @Test
+  fun `a record that can neither be written nor removed is not believed`() {
+    beginAndSleep()
+    val directory = file(".propel")
+    val before = record()
+    assertTrue(directory.setWritable(false))
+    try {
+      assumeFalse(Files.isWritable(directory.toPath()), "nothing is forbidden to this user")
+      save(body = 2)
+      assertTrue("does not answer" in refusal { exec("list") }.problem.message)
+      assertEquals(before, record(), "it still has the old one")
+      assertFalse("exec list" in host.events)
+      assertSaid("'propel dev exec' gets no answer from this session")
+    } finally {
+      directory.setWritable(true)
+    }
+    save(body = 3)
+    assertEquals(listOf("ins_1 ran list"), exec("list").lines, "it can be written again")
+  }
+
+  @Test
+  fun `one that cannot be written takes the last one along`() {
+    var isDiskFull = false
+    val keeper =
+        SessionRecord.Keeper(project, ui, port = 1) { target, write ->
+          if (isDiskFull) throw IOException("No space left on device")
+          replaceFile(target, write)
+        }
+    keeper.write(SessionRecord(server = "ins_1"))
+    assertTrue(keeper.isTrue)
+    isDiskFull = true
+    repeat(2) { keeper.write(SessionRecord(working = true)) }
+    assertFalse(keeper.isTrue)
+    assertNull(record())
+    assertEquals(1, timesSaid("No space left on device"))
+    isDiskFull = false
+    keeper.write(SessionRecord(server = "ins_2"))
+    assertTrue(keeper.isTrue)
+    assertEquals("ins_2", record()?.server)
   }
 
   private companion object {

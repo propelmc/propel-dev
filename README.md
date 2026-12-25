@@ -155,7 +155,7 @@ If a jar that `propel.toml` names from outside a `build` directory changes while
 once more, so that your plugin is built against what its server gets.
 
 The projects of an included build (`includeBuild`) and `buildSrc` are not watched: after a change there,
-`s` + Enter takes a fresh server with it.
+save `build.gradle.kts` as well, or press `s` + Enter for a fresh server.
 
 ### The dev world elsewhere
 
@@ -203,9 +203,10 @@ If the last save does not get to a server, the command does not run and fails wi
   The server still runs the code from 3m12s ago. For that, add --allow-old
 ```
 
-`--allow-old` sends it to that server all the same, and says on stderr that it did. That is for commands
-that have nothing to do with your code, such as `time set day` while a class is half written. Without a
-server, as after a crash, it fails too.
+`--allow-old` sends it to that server all the same, and says on stderr that it did, whatever comes of the
+command. With `--json`, `old_code` is `true` then, in the answer or in the error's `details`. That is for
+commands that have nothing to do with your code, such as `time set day` while a class is half written.
+Without a server, as after a crash, it fails too.
 
 | Option           |                                                                    |
 |------------------|--------------------------------------------------------------------|
@@ -223,8 +224,21 @@ server, as after a crash, it fails too.
 | `13`      | Propel's runtime does not answer, or has no room for the server                    |
 | `14`      | a wrong argument, a `propel.toml` that is refused, or no session here that answers |
 
-What is not watched is not waited for either: after a change in `buildSrc`, in an included build or in
-sources outside `src`, press `s` + Enter first.
+What is not watched is not waited for either. These saves go unnoticed:
+
+- in `buildSrc` or an included build
+- in a script plugin, such as `gradle/publishing.gradle.kts`, or a version catalog other than
+  `gradle/libs.versions.toml`
+- in sources outside `src`
+- of a jar outside the project, such as one in `~/.m2` (one in `libs/` that your build uses is watched)
+
+After such a save, touch the project's build file, and the next command waits for a new build. In the
+session's own terminal, `s` + Enter does the same with a fresh server.
+
+```bash
+touch build.gradle.kts
+propel dev exec "myplugin status"
+```
 
 ### The first start
 

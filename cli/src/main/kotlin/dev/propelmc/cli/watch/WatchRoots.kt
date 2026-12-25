@@ -4,6 +4,7 @@ import dev.propelmc.cli.config.PluginSource
 import dev.propelmc.cli.config.ProjectJars
 import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.ServerSource
+import dev.propelmc.cli.gradle.LocalLibraries
 import dev.propelmc.cli.gradle.SiblingProject
 import dev.propelmc.cli.server.ProjectServers
 import java.io.File
@@ -21,20 +22,23 @@ internal object WatchRoots {
       )
 
   /**
-   * The sources and the build files of the project and its [siblings], and what the server is made
-   * from ([ofServer]). Files that do not exist are listed too: creating one is a change.
+   * The sources and the build files of the project and its [siblings], the jars in [libraries], and
+   * what the server is made from ([ofServer]). Files that do not exist are listed too: creating one
+   * is a change.
    */
   fun of(
       projectDir: File,
       recipe: PropelToml?,
-      siblings: List<SiblingProject>,
+      siblings: List<SiblingProject> = emptyList(),
+      libraries: List<LocalLibraries> = emptyList(),
   ): List<WatchRoot> {
     val own = (ofBuild(projectDir) + ofServer(projectDir, recipe)).distinct().map(::WatchRoot)
     val others = siblings.flatMap { project ->
       val files = if (project.onlyScripts) buildFilesOf(project.dir) else ofBuild(project.dir)
       files.map { WatchRoot(it, project.builtSince) }
     }
-    return (own + others).distinctBy { it.file }
+    val jars = libraries.map { WatchRoot(it.dir, it.builtSince, onlyJars = true) }
+    return (own + others + jars).distinctBy { it.file }
   }
 
   private fun ofBuild(projectDir: File) =
@@ -48,7 +52,7 @@ internal object WatchRoots {
   /**
    * What a change needs a new base snapshot for: `propel.toml`, `propel.lock`, and every file that
    * [recipe] brings into the server. A directory of plugins is listed with the jars in it, since
-   * [FileWatcher] passes over any jar that it is not given by name.
+   * nothing else in there gets to the server.
    *
    * Not the seed in `[world] path`: the dev world is copied from it once, and a seed that changes
    * later is for the next session to point out.

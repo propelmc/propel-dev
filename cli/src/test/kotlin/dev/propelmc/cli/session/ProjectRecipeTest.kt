@@ -86,6 +86,38 @@ class ProjectRecipeTest {
     assertTrue(type.matches(Regex("paper@\\d.*")), type)
   }
 
+  @Test
+  fun `it is to be read again until that has worked`() {
+    write("propel.toml", RECIPE)
+    val recipe = recipe()
+    assertTrue(recipe.mustReload, "nobody has watched it since it was read")
+    recipe.reload()
+    assertFalse(recipe.mustReload)
+
+    write("propel.toml", "nothing")
+    repeat(2) {
+      problemsOf(recipe)
+      assertTrue(recipe.mustReload)
+    }
+    write("propel.toml", RECIPE)
+    recipe.reload()
+    assertFalse(recipe.mustReload)
+  }
+
+  @Test
+  fun `a save right after it was read is a change`() {
+    val file = write("propel.toml", RECIPE)
+    var hasRead: () -> Unit = {}
+    val recipe =
+        ProjectRecipe(project, null) { dir -> PropelTomlReader.readProject(dir).also { hasRead() } }
+    recipe.reload()
+    assertFalse(recipe.changes(pathOf("propel.toml")))
+
+    hasRead = { file.appendText("# saved meanwhile") }
+    recipe.reload()
+    assertTrue(recipe.changes(pathOf("propel.toml")))
+  }
+
   // ── What concerns it ────────────────────────────────────────────────
 
   @Test
@@ -114,6 +146,24 @@ class ProjectRecipeTest {
     val sorted = recipe().sort(listOf(source, pathOf("propel.toml")))
     assertEquals(listOf(source), sorted.ofPlugin)
     assertFalse(sorted.changesServer)
+  }
+
+  @Test
+  fun `a library that is written again as it was is nobody's change`() {
+    write("propel.toml", RECIPE)
+    val recipe = recipe()
+    val path = pathOf("libs/api.jar")
+    val changes = { recipe.sort(listOf(path)).news.isNotEmpty() }
+    write("libs/api.jar", "one")
+    assertTrue(changes(), "nobody knows what was there before")
+    write("libs/api.jar", "one").setLastModified(1)
+    assertFalse(changes())
+    write("libs/api.jar", "two")
+    assertTrue(changes())
+    File(project, "libs/api.jar").delete()
+    assertTrue(changes())
+    write("libs/api.jar", "two")
+    assertTrue(changes())
   }
 
   @Test

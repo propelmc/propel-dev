@@ -31,20 +31,34 @@ internal data class SessionRecord(
     val port: Int? = null,
 ) {
   /** Keeps the record of the session in [projectDir], and removes it at the end. */
-  class Keeper(projectDir: File, private val ui: TerminalUI, private val port: Int) :
-      AutoCloseable {
+  class Keeper(
+      projectDir: File,
+      private val ui: TerminalUI,
+      private val port: Int,
+      private val replace: (target: Path, write: (Path) -> Unit) -> Unit = ::replaceFile,
+  ) : AutoCloseable {
     private val file = fileIn(projectDir)
     private var hasFailed = false
 
+    /** Whether the file has what was last [write]n. If not, nobody is to be sent to read it. */
+    @Volatile
+    var isTrue = false
+      private set
+
     fun write(record: SessionRecord) {
       try {
-        patiently {
-          replaceFile(file) { Files.writeString(it, gson.toJson(record.copy(port = port))) }
-        }
+        patiently { replace(file) { Files.writeString(it, gson.toJson(record.copy(port = port))) } }
+        isTrue = true
       } catch (e: IOException) {
+        isTrue = false
         // The session can do without. The last record must not stand for this one.
         close()
-        if (!hasFailed) ui.warning("'propel dev exec' will not find this session: ${e.message}")
+        if (!hasFailed) {
+          ui.warning(
+              "'propel dev exec' gets no answer from this session, " +
+                  "as .propel cannot be written to: ${e.message}"
+          )
+        }
         hasFailed = true
       }
     }

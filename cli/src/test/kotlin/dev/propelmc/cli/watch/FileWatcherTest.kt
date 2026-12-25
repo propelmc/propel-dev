@@ -4,12 +4,17 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.FileTime
 import java.time.Instant
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -89,16 +94,48 @@ class FileWatcherTest {
   }
 
   @Test
-  fun `build output is ignored, below any root`() {
-    write("src/A.kt", "a")
+  fun `one that takes the place of another is seen, though its time and size are the same`() {
+    val file = write("src/A.kt", "one")
+    val other = write("other/A.kt", "two")
+    val time = Instant.ofEpochSecond(1_800_000_000)
+    for (each in listOf(file, other)) withTime(each.toPath(), time)
+    val key = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java).fileKey()
+    assumeTrue(key != null, "this system does not tell files apart")
     watch()
 
-    for (path in listOf("src/A.class", "src/lib.jar", "src/.DS_Store", "src/build/B.kt")) {
-      write(path, "output")
-    }
-    write("src/C.kt", "source")
+    Files.move(other.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
 
-    assertEquals(paths("src/C.kt"), nextReport())
+    assertEquals(FileTime.from(time), Files.getLastModifiedTime(file.toPath()))
+    assertEquals(paths("src/A.kt"), nextReport())
+  }
+
+  @Test
+  fun `everything in the sources is watched, but for what tools leave there`() {
+    watch()
+
+    for (path in listOf("src/.DS_Store", "src/.gradle/A.lock", "src/web/node_modules/a/index.js")) {
+      write(path, "of some tool")
+    }
+    val sources = listOf("src/shop/build/Plot.kt", "src/build/B.kt", "src/lib.jar", "src/A.class")
+    for (path in sources) write(path, "source")
+
+    assertEquals(paths(*sources.toTypedArray()), nextReport())
+  }
+
+  @Test
+  fun `a directory of libraries is watched for the jars in it alone`() {
+    val known = System.currentTimeMillis()
+    for (path in listOf("libs/api.jar", "libs/gone.jar")) write(path, "1").setLastModified(1)
+    file("libs").setLastModified(1)
+    watch()
+    late = listOf(WatchRoot(file("libs"), known, onlyJars = true))
+    Thread.sleep(300) // They were known, so that is no report.
+
+    for (path in listOf("libs/notes.txt", "libs/old/api.jar")) write(path, "nothing to build with")
+    write("libs/api.jar", "another")
+    write("libs/New.JAR", "new")
+    file("libs/gone.jar").delete()
+    assertEquals(paths("libs/api.jar", "libs/New.JAR", "libs/gone.jar"), nextReport())
   }
 
   @Test
@@ -154,7 +191,7 @@ class FileWatcherTest {
   @Test
   fun `what was deleted before a root joined shows in the directory that it was in`() {
     val known = System.currentTimeMillis()
-    for (path in listOf("api/src/kept/A.kt", "api/src/gone/B.kt", "api/src/build/C.kt")) {
+    for (path in listOf("api/src/kept/A.kt", "api/src/gone/B.kt", "api/src/.gradle/C.kt")) {
       write(path, "old").setLastModified(known - 1)
     }
     file("api/src/gone/B.kt").delete()
@@ -243,6 +280,26 @@ class FileWatcherTest {
     assertEquals(paths("src/B.kt", "src/C.kt"), nextReport())
     watcher.lookNow()
     assertTrue(reports.isEmpty(), "each change is reported once")
+  }
+
+  /** Whoever asked would find a session that has yet to say that it is working. */
+  @Test
+  fun `a look does not end before another one has reported what it found`() {
+    val (reporting, gate) = CountDownLatch(1) to CountDownLatch(1)
+    watch(debounceMs = 60_000) {
+      reporting.countDown()
+      gate.await()
+    }
+    val watcher = checkNotNull(watcher)
+    write("src/A.kt", "a")
+    val first = CompletableFuture.runAsync(watcher::lookNow)
+    assertTrue(reporting.await(5, TimeUnit.SECONDS))
+    val second = CompletableFuture.runAsync(watcher::lookNow)
+    Thread.sleep(200)
+    assertFalse(second.isDone)
+    gate.countDown()
+    CompletableFuture.allOf(first, second).get(5, TimeUnit.SECONDS)
+    assertEquals(1, reports.size)
   }
 
   @Test
