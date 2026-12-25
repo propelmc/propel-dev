@@ -104,8 +104,8 @@ internal class StateKeeper(
       SeedWorldTracker.State.NEW -> ui.success("World '${state.world.name}' starts fresh")
       SeedWorldTracker.State.DRIFTED ->
           ui.warning(
-              "Seed world in propel.toml changed. ${Key.RESET_WORLD.howTo} starts the dev world " +
-                  "over from it"
+              "Seed world in propel.toml changed. ${Key.RESET_WORLD.howToAnywhere} starts " +
+                  "the dev world over from it"
           )
       SeedWorldTracker.State.KEPT -> {}
     }
@@ -125,7 +125,7 @@ internal class StateKeeper(
         "$plugin keeps its own data, so these are not copied again: " +
             "${kept.joinToString { it.src }} (if_missing)"
     )
-    ui.status("${Key.RESET_WORLD.howTo} starts that over as well, and the world")
+    ui.status("${Key.RESET_WORLD.howToAnywhere} starts that over as well, and the world")
   }
 
   /**

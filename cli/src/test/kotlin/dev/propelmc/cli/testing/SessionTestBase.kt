@@ -180,6 +180,7 @@ internal abstract class SessionTestBase {
       smartCold: Boolean = false,
       debounceMs: Long = 0,
       eula: Boolean = false,
+      inBackground: Boolean = false,
       recipe: PropelToml? = PropelTomlReader.readProject(project),
       propel: () -> PropelClient = host::client,
   ): Running {
@@ -197,12 +198,15 @@ internal abstract class SessionTestBase {
             layered = layered,
             refreshBase = refreshBase,
             smartCold = smartCold,
+            inBackground = inBackground,
         )
     keyboard = Keyboard()
     val cache = DevCache(cacheDir)
     val services = SessionServices(gradle, { propel() }, embedded, limits, cache, tuning)
     val prompts = InteractivePrompts(RecordingTerminal(isTty, scriptedReader = keyboard))
-    return Running(PropelDevSession(options, ui, prompts, services)).also { sessions += it }
+    lateinit var session: PropelDevSession
+    session = PropelDevSession(options, ui, prompts, services) { session.stop() }
+    return Running(session).also { sessions += it }
   }
 
   /** The last session that began. */

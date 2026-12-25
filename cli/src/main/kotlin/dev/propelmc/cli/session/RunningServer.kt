@@ -4,37 +4,8 @@ import dev.propelmc.cli.propel.ExecRequest
 import dev.propelmc.cli.propel.ExecResult
 import dev.propelmc.cli.propel.PropelApiException
 import dev.propelmc.cli.propel.PropelClient
-import dev.propelmc.cli.util.formatAge
 import java.io.File
 import java.util.concurrent.TimeUnit
-
-/**
- * No server has what was last saved, or there is no session at all. [problem] is for the user, and
- * [hint] says what to do.
- */
-internal class NoServerException(val problem: RoundProblem, val hint: String) :
-    Exception(problem.message) {
-  companion object {
-    fun noSession() =
-        NoServerException(
-            RoundProblem(
-                PropelApiException.NOT_FOUND,
-                "No 'propel dev' is running in this project",
-            ),
-            "Start one there with 'propel dev'",
-        )
-
-    /** It is suspended, or stuck, or cannot write its [SessionRecord], or is of another version. */
-    fun silentSession() =
-        NoServerException(
-            RoundProblem(
-                PropelApiException.NOT_FOUND,
-                "The 'propel dev' of this project does not answer",
-            ),
-            "Go on with it if it is suspended, or stop it and start it again",
-        )
-  }
-}
 
 /**
  * The server of the session that runs in [projectDir], for another process than the session's. It
@@ -45,10 +16,9 @@ internal class NoServerException(val problem: RoundProblem, val hint: String) :
  * with older code.
  */
 internal class RunningServer(
-    private val projectDir: File,
+    projectDir: File,
     private val allowOld: Boolean = false,
-    /** For the session to answer a request, which takes it no longer than a look at the files. */
-    private val answerMs: Long = LookRequests.ANSWER_MS,
+    private val session: RunningSession = RunningSession(projectDir),
     private val connect: () -> PropelClient,
 ) {
   /**
@@ -66,101 +36,43 @@ internal class RunningServer(
    */
   fun exec(request: ExecRequest): ExecResult {
     ranOn = null
-    usable(atRest()) // Nobody wakes Propel for a server that is not there.
+    usable(session.atRest()) // Nobody wakes Propel for a server that is not there.
     connect().use { client ->
-      var session = atRest() // That may have taken a while.
+      var latest = session.atRest() // That may have taken a while.
       while (true) {
-        val server = usable(session)
+        val server = usable(latest)
         val began = System.nanoTime()
         try {
-          return client.exec(server, request).also { ranOn = session }
+          return client.exec(server, request).also { ranOn = latest }
         } catch (e: PropelApiException) {
           if (e.code == PropelApiException.INVALID_ARGUMENT) throw e
           // Only a server that was waited for to the last is certain to be there still. Propel also
           // says that nothing matched when the log ended without it.
           val took = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began)
           val isThere = e.code == PropelApiException.EXPECT_NOT_MATCHED && took >= request.timeoutMs
-          if (!isThere) awaitNews(server)
-          val next = atRest()
+          if (!isThere) session.awaitNews(server)
+          val next = session.atRest()
           if (next.server == server) {
-            ranOn = session
+            ranOn = latest
             throw e
           }
-          session = next
+          latest = next
         }
       }
     }
   }
 
-  /** What the session says once it has looked for changes and is done with all that it found. */
-  private fun atRest(): SessionRecord {
-    while (true) {
-      val session = lookAgain()
-      if (!session.working) return session
-      // The next look tells what was saved meanwhile, and that the session is still alive.
-      until(WORK_MS) { !session().working }
-    }
-  }
-
-  /** The server in [session], if a command can go there. */
+  /** The server of the session [at rest][RunningSession.atRest], if a command can go there. */
   private fun usable(session: SessionRecord): String {
-    val problem = session.problem
-    if (session.server != null && (problem == null || allowOld)) return session.server
-    throw NoServerException(problem ?: NOTHING_RUNS, hintFor(session))
-  }
-
-  private fun hintFor(session: SessionRecord) =
-      if (session.server == null) "The next save starts another server"
-      else
-          "The server still runs the code from ${ageOf(session.codeFrom)}. For that, add $ALLOW_OLD"
-
-  /** A session takes a moment to notice that its [server] is gone. */
-  private fun awaitNews(server: String) =
-      until(NEWS_MS) { session().let { it.working || it.server != server } }
-
-  /** What the session says. It may have only just begun, or be about to say something else. */
-  private fun session(): SessionRecord = ofSession { it }
-
-  /** What the session says once it has looked for changes that nobody has told it of. */
-  private fun lookAgain(): SessionRecord = ofSession { before ->
-    when (before.port?.let { LookRequests.ask(it, answerMs) }) {
-      LookRequests.Answer.LOOKED -> SessionRecord.read(projectDir)
-      LookRequests.Answer.SILENCE -> throw NoServerException.silentSession()
-      else -> null
-    }
-  }
-
-  private fun ofSession(ask: (SessionRecord) -> SessionRecord?): SessionRecord {
-    var answer: SessionRecord? = null
-    until(NEWS_MS) {
-      if (!SessionLock.isHeld(projectDir)) throw NoServerException.noSession()
-      answer = SessionRecord.read(projectDir)?.let(ask)
-      answer != null
-    }
-    return answer ?: throw NoServerException.silentSession()
-  }
-
-  /** Waits until [isDone], for [limitMs] at the most. */
-  private fun until(limitMs: Long, isDone: () -> Boolean) {
-    val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(limitMs)
-    while (!isDone() && System.nanoTime() < deadline) Thread.sleep(LOOK_MS)
+    val trouble = session.trouble
+    if (session.server != null && (trouble == null || allowOld)) return session.server
+    val left = session.whatIsLeft()
+    val hint = if (session.server == null) left else "$left. For that, add $ALLOW_OLD"
+    throw NoServerException(trouble ?: SessionRecord.NOTHING_RUNS, hint)
   }
 
   companion object {
     /** The option of `propel dev exec`. */
     const val ALLOW_OLD = "--allow-old"
-    private const val LOOK_MS = 50L
-    private const val WORK_MS = 5_000L
-
-    /** The session looks that often, and may have to ask Propel then. */
-    private val NEWS_MS = SessionLimits().watchMs + 2_500L
-
-    private val NOTHING_RUNS =
-        RoundProblem(RoundProblem.PLUGIN_FAILED, "The plugin is not running on any server")
-
-    /** How long ago [since] was. */
-    fun ageOf(since: Long?): String {
-      return "${formatAge(System.currentTimeMillis() - (since ?: 0))} ago"
-    }
   }
 }

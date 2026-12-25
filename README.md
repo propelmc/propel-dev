@@ -11,6 +11,12 @@ propel dev init        # write a propel.toml for the plugin project that is here
 propel dev clean       # delete the dev world and the data of the plugins in it
 propel dev warm        # make the snapshot ahead of the first start
 propel dev exec CMD    # run a console command on the running dev server
+
+propel dev --detach    # the dev server without a terminal, for scripts and coding agents
+propel dev status      # whether it has what was last saved, and where to join
+propel dev reload      # build, and take a fresh server
+propel dev logs -f     # what the session says, with the server's log
+propel dev stop        # save the world and end the session
 ```
 
 ## Dev or Box?
@@ -69,19 +75,19 @@ not find them. In native mode the server gets the jar itself, from `shadowJar` o
 Code that uses Minecraft's own classes (`net.minecraft`) needs Paper 1.20.5 or newer. Before that, Paper
 has other names for them than the ones that your code is compiled with, and Propel Dev does not translate.
 
-| Key         |                                                |
-|-------------|------------------------------------------------|
-| `s` + Enter | take a fresh server now                        |
-| `d` + Enter | new data for the plugins that start with yours |
-| `r` + Enter | start the dev world and all data over          |
-| Ctrl-C      | save the world, stop the server and end with 0 |
+| Key         | From elsewhere                    |                                                |
+|-------------|-----------------------------------|------------------------------------------------|
+| `s` + Enter | `propel dev reload`               | take a fresh server now                        |
+| `d` + Enter | `propel dev reload --fresh-data`  | new data for the plugins that start with yours |
+| `r` + Enter | `propel dev reload --fresh-world` | delete the dev world, and start it and all data over |
+| Ctrl-C      | `propel dev stop`                 | save the world, stop the server and end with 0 |
 
-If the world cannot be saved, Ctrl-C ends with 130. A session without a terminal, such as one in the
-background, has no keys: save a file to reload, and start with `--fresh-world` for a new world. `kill`
-(SIGTERM) ends it. That saves the world and stops the server in the same way, and the exit code is 143.
+If the world cannot be saved, Ctrl-C ends with 130. `kill` (SIGTERM) saves the world and stops the server
+in the same way, with the exit code 143.
 
 | Option            |                                                                          |
 |-------------------|--------------------------------------------------------------------------|
+| `--detach`        | run in the background, and return once the server is ready (see below)   |
 | `--port N`        | the port to join on; Propel picks one otherwise                          |
 | `--fresh-world`   | start the dev world and all data over first                              |
 | `--no-instant`    | never patch, always take a fresh server                                  |
@@ -137,7 +143,7 @@ for later sessions, also that of `--eula`. Where a `propel.toml` says no, `--eul
 
 `propel dev clean` deletes the world, its players and the data of your plugin and of those that start with
 it. The operators and the accepted EULA stay, unless you add `--all`. It asks first, but not with `--yes`,
-and refuses while a session runs, where `r` + Enter does the same.
+and refuses while a session runs, where `propel dev reload --fresh-world` does the same without a question.
 
 ### Files from your project
 
@@ -162,7 +168,7 @@ from yours:
 
 - `d` + Enter gives the plugins that start with yours new data. Your plugin's own stays, and so does the
   world.
-- `r` + Enter or `--fresh-world` starts the world and the data of all plugins over.
+- `r` + Enter or `propel dev reload --fresh-world` starts the world and the data of all plugins over.
 - For this file alone, end the session and delete the server's copy, below `.propel/dev-world/@plugins/`
   (in native mode `.propel/native/dev-world/@plugins/`, and for the operators `.propel/native/ops.json`).
 
@@ -242,7 +248,7 @@ If a jar that `propel.toml` names from outside a `build` directory changes while
 once more, so that your plugin is built against what its server gets.
 
 The projects of an included build (`includeBuild`) and `buildSrc` are not watched: after a change there,
-save `build.gradle.kts` as well, or press `s` + Enter for a fresh server.
+press `s` + Enter or run `propel dev reload`.
 
 ### The dev world elsewhere
 
@@ -264,6 +270,54 @@ path = "worlds/arena"
 
 A world of an older Propel Dev becomes a complete one with the next session. It gets its `level.dat`
 once that session has saved it.
+
+### A session in the background
+
+```bash
+propel dev --detach        # returns once the server is ready, or fails and says why
+propel dev status          # whether the server has what was last saved, and where to join
+propel dev reload          # build and take a fresh server, whatever has changed
+propel dev logs -f         # what the session says and has said, until it ends
+propel dev stop            # save the world, stop the server and end the session
+```
+
+`--detach` goes with all options of a session, and prints the address to join at. If the server doesn't get
+ready, also because the plugin does not build, nothing stays behind in the background. The same goes for a
+command that is cut off before that, with Ctrl-C or by a time limit. Otherwise the session goes on when the
+terminal is closed, and reloads on every save. Stop it before you log out or shut the machine down: Propel
+itself may end first then, and what has changed in the world since the last reload is lost.
+
+Where a session runs already, in a terminal too, `--detach` waits until that one is ready and prints its
+address. So it does no harm to run it once more. It only fails if you give an option that the session was not
+started with, such as another `--port`.
+
+The other four are for the session of the project in whose folder they run, also for one in a terminal. A
+save is noticed at once: `status --wait` returns when the server has it, and fails with the reason if it
+does not get there. `reload` waits in the same way. `stop` where no session runs is no failure.
+
+| Option                 |                                                                              |
+|------------------------|------------------------------------------------------------------------------|
+| `status --wait`        | wait until the server has what was last saved                                |
+| `status --timeout DUR` | the same, but for no longer than this                                        |
+| `reload --timeout DUR` | wait no longer than this; the reload goes on                                 |
+| `reload --fresh-data`  | give the plugins that start with yours new data                              |
+| `reload --fresh-world` | delete the dev world, and start it and all data over; there is no question   |
+| `logs -f`              | go on with new lines until the session ends                                  |
+| `logs --tail N`        | only the last N lines                                                        |
+
+When `--timeout` is over, the exit code is 10, and the message says what the session is still doing.
+
+What the session says is in `.propel/session.log`, up to 10 MB of it, until the next session begins.
+
+With `--json`, `--detach`, `status` and `reload` print the session on one line:
+
+```json
+{"state":"ready","server":"ins_01MAQD","address":"127.0.0.1:25600","ports":[{"number":8110,"address":"127.0.0.1:8110"}],"code_from":1798229914421,"pid":41234}
+```
+
+`state` is `ready`, `working` or `failed`. A session that has failed has a `problem` as well, with a `code`, a
+`message` and `lines`, and one that is working often says what it is `doing`. `code_from` is when the build of the code that runs there began, in milliseconds since
+1970. What a session does not have is left out.
 
 ### Console commands from a script
 
@@ -313,13 +367,8 @@ What is not watched is not waited for either. These saves go unnoticed:
 - in sources outside `src`
 - of a jar outside the project, such as one in `~/.m2` (one in `libs/` that your build uses is watched)
 
-After such a save, touch the project's build file, and the next command waits for a new build. In the
-session's own terminal, `s` + Enter does the same with a fresh server.
-
-```bash
-touch build.gradle.kts
-propel dev exec "myplugin status"
-```
+After such a save, `propel dev reload` builds and takes a fresh server, as `s` + Enter does in the
+session's own terminal.
 
 ### The first start
 
@@ -413,21 +462,21 @@ Every command takes these, before and after its name. `propel -q dev warm` means
 
 | Option            |                                                                                     |
 |-------------------|-------------------------------------------------------------------------------------|
-| `--json`          | the answer as one line of JSON; only `exec` has one                                 |
+| `--json`          | the answer as one line of JSON; `exec`, `--detach`, `status`, `reload`, `stop` and `logs` have one |
 | `-q`, `--quiet`   | only results, warnings and errors                                                   |
 | `-v`, `--verbose` | also what the runtime says of an error, and in native mode all of the server's start |
 | `--host URL`      | use the runtime at this address, not your own                                       |
 
-What was asked for goes to stdout, such as the lines that `exec` prints. All else goes to stderr, also
+What was asked for goes to stdout, such as the lines that `exec` and `logs` print. All else goes to stderr, also
 what a session shows. With `--json` an error is one line of JSON on stderr. Where nobody can answer, a
 command that has a question ends with 14 and names the option that answers it.
 
 | Exit code    |                                                                                  |
 |--------------|----------------------------------------------------------------------------------|
-| `0`          | it worked; also a session that Ctrl-C has ended                                  |
+| `0`          | it worked; also a session that Ctrl-C or `stop` has ended                        |
 | `1`          | a bug in Propel Dev, or a check of `propel doctor` that failed                   |
-| `10`         | what `--expect` waits for did not come                                           |
-| `11`         | the server crashed, or could not be made or started, or a download failed        |
+| `10`         | what `--expect` waits for did not come, or `--timeout` is over                   |
+| `11`         | the server crashed, or could not be made or started, or a download failed; `stop` could not save the world |
 | `12`         | the last save did not build, or the plugin did not load                          |
 | `13`         | the Propel runtime doesn't answer, is too old or has no room for the server; another session runs here; the port is taken |
 | `14`         | a wrong argument, a `propel.toml` that is refused, or no project or session here |

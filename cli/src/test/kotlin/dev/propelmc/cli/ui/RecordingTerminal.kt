@@ -62,6 +62,8 @@ class RecordingTerminal(
     dataWrites += text
   }
 
+  override var isDataRead = true
+
   override fun flush() {
     // no-op — buffer is in-memory, nothing to flush
   }

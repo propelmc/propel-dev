@@ -98,8 +98,7 @@ internal class ReloadLoop(
     get() = problems.last
 
   /** When the round began that brought the code to the server that runs there. */
-  var codeFrom: Long? = null
-    private set
+  private var codeFrom: Long? = null
 
   /**
    * What [server] runs on, or the last one did. Null when something that is in it has changed
@@ -147,9 +146,20 @@ internal class ReloadLoop(
   val dependencies: List<String>
     get() = states.dependencies.orEmpty()
 
-  /** The id of the server, if the plugin runs on it. */
-  val playable: String?
-    get() = server?.takeIf { it.isPluginRunning }?.id
+  /** What the last round has come to, for others. It has a server only if the plugin runs there. */
+  fun record(): SessionRecord {
+    val playable = server?.takeIf { it.isPluginRunning } ?: return SessionRecord(problem = problem)
+    return SessionRecord(
+        server = playable.id,
+        codeFrom = codeFrom,
+        problem = problem,
+        address = host.ports.addressOf(playable).toString(),
+        ports =
+            host.ports.extra
+                .map { SessionRecord.Port(it.number, it.address.toString()) }
+                .takeIf { it.isNotEmpty() },
+    )
+  }
 
   /** Throws [what] of the state away, and has a fresh server begin without it. */
   fun startOver(what: StartOver, changes: Changes): PhaseEnd = round { began ->
@@ -275,7 +285,7 @@ internal class ReloadLoop(
     drop(server)
     hasCrashed = true
     ui.status("What changed in the world since the last reload is lost")
-    ui.status("The next save starts a new server, and so does ${Key.SWAP.howTo}")
+    ui.status("The next save starts a new server, and so does ${Key.SWAP.howToAnywhere}")
     return PhaseEnd.Waiting
   }
 

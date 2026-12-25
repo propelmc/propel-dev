@@ -4,14 +4,18 @@ import java.io.IOException
 import org.jline.utils.NonBlockingReader
 
 /** What a key does in a running session. */
-internal enum class Key(val letter: Char) {
-  SWAP('s'),
-  RESET_DEPENDENCIES('d'),
-  RESET_WORLD('r');
+internal enum class Key(val letter: Char, private val command: String) {
+  SWAP('s', "propel dev reload"),
+  RESET_DEPENDENCIES('d', "propel dev reload --fresh-data"),
+  RESET_WORLD('r', "propel dev reload --fresh-world");
 
   /** What to press, for the user. */
   val howTo: String
     get() = "$letter + Enter"
+
+  /** The same where the session may have no terminal, or somebody reads it in another one. */
+  val howToAnywhere: String
+    get() = "$howTo or '$command'"
 }
 
 /**

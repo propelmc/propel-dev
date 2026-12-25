@@ -60,7 +60,7 @@ internal class WorldSafetyTest : SessionTestBase() {
     beginAndWatch()
     write("seed/level.dat", "a seed")
     round(WATCHING) { write("propel.toml", RECIPE + "[world]\npath = \"seed\"\n") }
-    assertSaid("Seed world in propel.toml changed. r + Enter starts the dev world over from it")
+    assertSaid("Seed world in propel.toml changed. r + Enter or 'propel dev reload")
     assertEquals("generated", serverHas()["world/level.dat"])
     round(WATCHING) { press('r') }
     assertEquals("a seed", serverHas()["world/level.dat"])

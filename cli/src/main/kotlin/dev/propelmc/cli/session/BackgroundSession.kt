@@ -1,0 +1,106 @@
+package dev.propelmc.cli.session
+
+import dev.propelmc.cli.util.Platform
+import java.io.File
+import java.lang.ProcessBuilder.Redirect
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.TimeUnit
+
+/**
+ * `propel dev` as a program of its own, which goes on when this one and its terminal are gone. What
+ * it says goes to [show] for as long as this waits for it, and to its [SessionLog] always.
+ */
+internal class BackgroundSession(
+    private val projectDir: File,
+    private val command: List<String>,
+    private val show: (String) -> Unit,
+) {
+  /** How it went: [session] is ready, or has ended with [exitCode]. */
+  class Start(val session: SessionRecord?, val exitCode: Int)
+
+  private val said = LineReader()
+
+  /**
+   * Starts it and waits until it is ready, however long that takes. If its first round comes to
+   * nothing, it ends by itself ([dev.propelmc.cli.commands.DevOptions.inBackground]).
+   */
+  fun start(): Start {
+    val program =
+        ProcessBuilder(command).directory(projectDir).redirectOutput(Redirect.DISCARD).start()
+    program.outputStream.close()
+    val cancel = Thread({ end(program) }, "background-session-cancel")
+    Runtime.getRuntime().addShutdownHook(cancel)
+    val session = firstRest(program)
+    try {
+      Runtime.getRuntime().removeShutdownHook(cancel)
+    } catch (_: IllegalStateException) {
+      cancel.join() // Ctrl-C has ended both, and the exit code is the signal's.
+      Thread.sleep(Long.MAX_VALUE)
+    }
+    return Start(session, if (session == null) program.waitFor() else 0)
+  }
+
+  /** Null when it has ended before. */
+  private fun firstRest(program: Process): SessionRecord? {
+    while (true) {
+      // Both before what it says is read, which has all of that then.
+      val isOver = !program.isAlive
+      val session = recordOf(program)?.takeUnless { it.working }
+      showWhatCame(program)
+      if (isOver) return null
+      if (session != null) return session
+      Thread.sleep(LOOK_MS)
+    }
+  }
+
+  private fun showWhatCame(program: Process) = said.from(program.errorStream).forEach(show)
+
+  /** One that it has not written may be there from a session that was killed. */
+  private fun recordOf(program: Process) =
+      SessionRecord.read(projectDir)?.takeIf { it.pid == program.pid() }
+
+  private fun end(program: Process) {
+    if (recordOf(program) != null) {
+      try {
+        RunningSession(projectDir).stop()
+      } catch (_: NoServerException) {
+        // It is ending already, or never will by itself.
+      }
+    }
+    // By its handle: `program.destroy()` closes what it says as well, which is still to be read.
+    program.toHandle().destroy()
+    if (!program.waitFor(END_MS, TimeUnit.MILLISECONDS)) program.toHandle().destroyForcibly()
+  }
+
+  companion object {
+    private const val LOOK_MS = 50L
+    private const val END_MS = 30_000L
+
+    /**
+     * What runs this program again with [args], out of the reach of the terminal: `setsid` has it
+     * begin a session of its own, for which macOS only has Perl. Without either it still goes on
+     * when the terminal is closed, but whoever ends everything that a script has started also ends
+     * it. On Windows, `javaw` has no part in the console.
+     */
+    fun commandFor(args: List<String>, path: String? = System.getenv("PATH")): List<String> {
+      val java = if (Platform.isWindows) "javaw.exe" else "java"
+      return detachedBy(path) +
+          Path.of(System.getProperty("java.home"), "bin", java).toString() +
+          // As the launchers have it, and with the encoding that its output is read in.
+          listOf("--enable-native-access=ALL-UNNAMED", "-Dstderr.encoding=UTF-8") +
+          listOf("-cp", System.getProperty("java.class.path"), "dev.propelmc.cli.PropelDevKt") +
+          args
+    }
+
+    private fun detachedBy(path: String?): List<String> {
+      if (Platform.isWindows) return emptyList()
+      fun find(name: String) = Platform.onPath(path, name).firstOrNull(Files::isExecutable)
+      find("setsid")?.let {
+        return listOf("$it")
+      }
+      val perl = find("perl") ?: return emptyList()
+      return listOf("$perl", "-MPOSIX=setsid", "-e", "setsid(); exec { \$ARGV[0] } @ARGV; die $!")
+    }
+  }
+}

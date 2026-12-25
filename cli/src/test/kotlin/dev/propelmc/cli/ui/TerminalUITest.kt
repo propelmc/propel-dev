@@ -56,6 +56,23 @@ class TerminalUITest {
   }
 
   @Test
+  fun `a copy has each line once, without colours, though a terminal is drawn again`() {
+    val ui = TerminalUI(RecordingTerminal(isTty = true))
+    val copy = mutableListOf<String>()
+    ui.success("Before anybody wanted one")
+    ui.copyTo(copy::add)
+    ui.phase {
+      ui.spin("Building") { success("Built") }
+      ui.serverLog("\u001b[32m[INFO]\u001b[0m: Hello")
+      info("Server:", "localhost")
+      PhaseEnd.Watching
+    }
+    ui.log("For the copy alone")
+    val lines = listOf("  ✓  Built", "[INFO]: Hello", "  ➜  Server:  localhost")
+    assertEquals(lines + "For the copy alone", copy.filter { it.isNotEmpty() })
+  }
+
+  @Test
   fun `success without duration emits the check icon and message`() {
     val (ui, t) = newUi()
     ui.success("Built")

@@ -164,7 +164,11 @@ internal class PropelDevSessionTest : SessionTestBase() {
     beginAndWatch()
     val second = begin()
     second.thread.join(5_000)
-    assertTrue("Another 'propel dev'" in second.failure!!.message!!)
+    val refusal = second.failure as CommandFailed
+    val address = checkNotNull(SessionRecord.read(project)?.address)
+    assertEquals("Another 'propel dev' is running in this project, at $address", refusal.message)
+    assertTrue("'propel dev logs -f'" in refusal.hints.single(), "${refusal.hints}")
+    assertEquals("in_use", refusal.code)
     assertEquals("in_use", (second.failure as CommandFailed).code)
     assertTrue(host.live!!.isUp, "the first one goes on")
   }
@@ -196,14 +200,40 @@ internal class PropelDevSessionTest : SessionTestBase() {
   }
 
   @Test
-  fun `without a terminal, it is said once that there are no keys, and what else there is`() {
+  fun `without a terminal, it is said once what there is in place of the keys`() {
     round(WATCHING) { begin(isTty = false) }
     assertNotSaid("s + Enter")
-    assertSaid("There is no terminal here, and so no keys: save a file to reload")
-    assertSaid("start with --fresh-world")
-    val once = timesSaid("no terminal here")
+    assertSaid("No keys here: 'propel dev reload' takes a fresh server, 'propel dev stop' ends all")
+    assertSaid("'propel dev reload --fresh-world' starts the world and all data over")
+    val once = timesSaid("No keys here")
     round(WATCHING) { save(1, "added") }
-    assertEquals(once, timesSaid("no terminal here"))
+    assertEquals(once, timesSaid("No keys here"))
+    running().stop()
+  }
+
+  @Test
+  fun `one in the background ends when its first round comes to nothing, and later ones do not`() {
+    gradle.compiles = false
+    val failure = failureOf { begin(isTty = false, inBackground = true) }
+    assertEquals("build_failed", failure.code)
+    assertEquals(
+        "Nothing runs in the background now. Put that right and start it again",
+        failure.hints.single(),
+    )
+    assertNotSaid("No keys here")
+    assertFalse(SessionLock.isHeld(project))
+    assertNull(SessionRecord.read(project))
+
+    gradle.compiles = true
+    host.behavior = FakeCompanion.Behavior(loadProblem = "no shop today")
+    assertEquals("plugin_failed", failureOf { begin(isTty = false, inBackground = true) }.code)
+    assertNull(host.live)
+
+    host.behavior = FakeCompanion.Behavior()
+    round(WATCHING) { begin(isTty = false, inBackground = true) }
+    gradle.compiles = false
+    round(WAITING) { save(1, "added") }
+    assertTrue(SessionLock.isHeld(project))
   }
 
   @Test

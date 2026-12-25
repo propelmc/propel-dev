@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs a release archive (cli/build/dist/propel-dev-*.tar.gz) the way a user without Java would:
 # no JAVA_HOME, and a PATH of a few POSIX tools and no `java`. It has to print its version,
-# answer `--doctor --json` from its bundled runtime, and scaffold a project with `new`.
+# answer `--doctor --json` from its bundled runtime, scaffold a project with `new`, and start a
+# session of it in the background, which gets no further than a Propel that isn't there.
 #
 #   scripts/smoke-bundle.sh ARCHIVE [VERSION]
 #
@@ -56,4 +57,13 @@ run propel-dev --help | grep -q "Usage: propel dev"
 test -f "$work/projects/smoke/propel.toml"
 doctor=$(cd "$work/projects/smoke" && run propel-dev --doctor --json)
 check dev.recipe pass || { echo "smoke: the new project's recipe is not valid: $doctor" >&2; exit 1; }
+
+status=0
+said=$(cd "$work/projects/smoke" &&
+  run PROPEL_HOST=http://127.0.0.1:9 PROPEL_API_TOKEN=smoke propel-dev --detach --eula --json 2>&1) || status=$?
+echo "$said"
+if [ $status != 13 ] || [ "$(jq -r .error.code <<< "$said")" != daemon_unreachable ]; then
+  echo "smoke: --detach ended with $status" >&2
+  exit 1
+fi
 echo "smoke: $archive runs without Java"

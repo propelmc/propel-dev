@@ -255,6 +255,15 @@ class ProjectTemplatesTest : RenderTestBase() {
   }
 
   @Test
+  fun `coding agents are told how to have a session of their own, and to end it`() {
+    val text = ProjectTexts.agents(spec())
+    for (command in listOf("status --timeout", "--detach", "stop", "reload", "logs")) {
+      assertTrue("propel dev $command" in text, command)
+    }
+    assertTrue("`--fresh-world` it **deletes the dev world**" in text, text)
+  }
+
+  @Test
   fun `whoever wants neither the workflow nor AGENTS_md gets neither`() {
     ProjectScaffolder().scaffold(spec(ci = false))
     assertTrue(created().none { "AGENTS" in it || ".github" in it }, "${created()}")

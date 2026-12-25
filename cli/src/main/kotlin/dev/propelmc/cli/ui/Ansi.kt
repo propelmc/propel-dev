@@ -22,6 +22,11 @@ internal object Ansi {
   const val SHOW_CURSOR = "\u001b[?25h"
   const val CR = "\r"
 
+  private val ESCAPE = Regex("\u001b\\[[0-9;?]*[a-zA-Z]")
+
+  /** [text] as it is without any of them. */
+  fun strip(text: String): String = ESCAPE.replace(text, "")
+
   fun cursorUp(n: Int = 1): String = "\u001b[${n}A"
 
   fun cursorDown(n: Int = 1): String = "\u001b[${n}B"

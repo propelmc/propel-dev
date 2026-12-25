@@ -1,7 +1,7 @@
 package dev.propelmc.cli.commands
 
 import dev.propelmc.cli.testing.PseudoTerminal
-import dev.propelmc.cli.testing.SessionThatLosesItsWorld
+import dev.propelmc.cli.testing.SessionOfItsOwn
 import dev.propelmc.cli.testing.startMain
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -29,9 +29,10 @@ internal class OwnProcessTest {
         val streams = terminal.file
         val process =
             startMain(
-                SessionThatLosesItsWorld,
+                SessionOfItsOwn,
                 "$project",
                 "$cache",
+                "${SessionOfItsOwn.Thing.LOSE_ITS_WORLD}",
                 input = streams,
                 errors = streams,
             )

@@ -33,7 +33,9 @@ internal abstract class PropelCommand(
     protected val environment: PropelEnvironment,
 ) : CliktCommand(name) {
   private val common by CommonOptions()
-  private var arguments = emptyList<String>()
+  /** The whole command line, for the outermost command alone. */
+  protected var arguments = emptyList<String>()
+    private set
 
   /** Whether it answers in JSON when asked to. Whoever asks another one for that is told no. */
   protected open val answersInJson: Boolean
@@ -122,8 +124,10 @@ internal abstract class PropelCommand(
 
   /** Says why the command came to nothing, and ends it. */
   private fun end(failure: CommandFailed): Nothing {
-    if (inJson) echo(failure.toJson(), err = true)
-    else {
+    if (inJson) {
+      echo(failure.toJson(), err = true)
+      ui.log(failure.message)
+    } else {
       ui.block {
         error(failure.message)
         failure.lines.forEach(::status)

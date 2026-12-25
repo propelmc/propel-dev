@@ -23,11 +23,14 @@ import dev.propelmc.cli.gradle.PaperVersionDetector
 import dev.propelmc.cli.propel.PropelClient
 import dev.propelmc.cli.propel.PropelConnection
 import dev.propelmc.cli.propel.PropelEnvironment
+import dev.propelmc.cli.session.AlreadyRuns
 import dev.propelmc.cli.session.BackgroundLayerWarmer
+import dev.propelmc.cli.session.BackgroundSession
 import dev.propelmc.cli.session.EarlyStart
 import dev.propelmc.cli.session.EulaRecord
 import dev.propelmc.cli.session.PropelDevSession
 import dev.propelmc.cli.session.SessionLock
+import dev.propelmc.cli.session.SessionOptions
 import dev.propelmc.cli.session.SessionServices
 import dev.propelmc.cli.ui.InteractivePrompts
 import dev.propelmc.cli.ui.TerminalUI
@@ -62,14 +65,17 @@ internal data class DevOptions(
      * former for as long as nothing in it changes.
      */
     val smartCold: Boolean = true,
+    /** Whether `--detach` has started it, which is told how the first round went. */
+    val inBackground: Boolean = false,
 )
 
 /**
  * The program: `propel dev` runs `propel-dev` with what follows `dev` (`propel dev new x` is
  * `propel-dev new x`), so this is `propel dev` itself. Without a subcommand it is the dev session:
  * reads and checks everything the session needs, then hands over to [startSession], which returns
- * when it is over. `new`, `init`, `clean`, `exec`, `warm` and `help` are its subcommands, and
- * `--doctor` is what `propel doctor` asks of it ([Doctor]).
+ * when it is over. With `--detach` another program is the session, unless one runs already
+ * ([Detach]). `new`, `init`, `clean`, `exec`, `status`, `reload`, `stop`, `logs`, `warm` and `help`
+ * are its subcommands, and `--doctor` is what `propel doctor` asks of it ([Doctor]).
  */
 internal class DevCommand(
     ui: TerminalUI,
@@ -78,16 +84,28 @@ internal class DevCommand(
     propel: ((String) -> Unit) -> PropelClient = PropelConnection(environment)::open,
     private val services: SetupServices = SetupServices(WarmUp(ui, propel, environment)),
     private val doctor: () -> Doctor = { Doctor(File(System.getProperty("user.dir"))) },
+    private val startInBackground: StartInBackground = { directory, args, show ->
+      BackgroundSession(directory, BackgroundSession.commandFor(args), show).start()
+    },
     private val startSession: (DevOptions) -> Unit = {
       runSession(it, ui, prompts, SessionServices(GradleBridge(it.projectDir, ui), propel))
     },
 ) : PropelCommand("propel dev", ui, environment) {
   override val invokeWithoutSubcommand = true
   override val answersInJson
-    get() = checkUp
+    get() = checkUp || detach || isDetached
 
   private val checkUp by
       option("--doctor", help = "Check that Propel Dev can work here, and exit").flag()
+  private val detach by
+      option(
+              Detach.OPTION,
+              help = "Have it run in the background, and return once the server is ready",
+          )
+          .flag()
+
+  /** What [detach] starts has this instead. */
+  private val isDetached by option(Detach.IS_DETACHED, hidden = true).flag()
   private val freshWorld by
       option("--fresh-world", help = "Start the dev world and all data over first").flag()
   private val noInstant by
@@ -138,6 +156,10 @@ internal class DevCommand(
         InitCommand(ui, prompts, environment, services),
         CleanCommand(ui, prompts, environment),
         ExecCommand(ui, environment) { propel {} },
+        StatusCommand(ui, environment),
+        ReloadCommand(ui, environment),
+        StopCommand(ui, environment),
+        LogsCommand(ui, environment),
         WarmCommand(ui, environment, services),
         HelpCommand(ui, environment, ::parseArguments),
     )
@@ -155,37 +177,60 @@ internal class DevCommand(
   }
 
   private fun session() {
-    ui.header(Versions.propelDev())
+    if (detach && inJson) ui.quiet = true // Its answer and an error are all that is printed.
+    if (!isDetached) ui.header(Versions.propelDev())
     val projectDir = File(System.getProperty("user.dir"))
     requirePlugin(projectDir)
+    if (detach) return detach(projectDir)
+    try {
+      if (isDetached && SessionLock.isHeld(projectDir)) throw AlreadyRuns(projectDir)
+      run(projectDir)
+    } catch (e: AlreadyRuns) {
+      throw if (isDetached) ProgramResult(Detach.RUNS_ALREADY) else e
+    }
+  }
+
+  private fun detach(projectDir: File) {
+    val typed = arguments.map { it.substringBefore('=') }
+    val asked = SessionOptions.of(options(projectDir, null)).filterKeys { it in typed }
+    val printError = { error: String -> echo(error, err = true) }.takeIf { inJson }
+    Detach(ui, projectDir, startInBackground, printError).run(arguments, asked) {
+      requireEula(projectDir, readRecipe(projectDir))
+    }
+  }
+
+  private fun run(projectDir: File) {
     val declared = readRecipe(projectDir)
     requireEula(projectDir, declared)
     val recipe =
         declared
             ?.let { if (refresh) refreshed(projectDir, it) else it }
             ?.let { if (eula) it.withEula() else it }
-    val options =
-        DevOptions(
-            projectDir = projectDir,
-            recipe = recipe,
-            mode = mode,
-            freshWorld = freshWorld,
-            instant = !noInstant,
-            port = port,
-            debounceMs = debounce,
-            eula = eula,
-            parallelStart = EarlyStart.isWanted(environment::variable),
-            layered = !noLayers && Switches.wantsLayers(environment),
-            refreshBase = refresh,
-            smartCold = BackgroundLayerWarmer.isWanted(environment::variable),
-        )
+    val options = options(projectDir, recipe)
     describe(options)
     startSession(options)
   }
 
+  private fun options(projectDir: File, recipe: PropelToml?) =
+      DevOptions(
+          projectDir = projectDir,
+          recipe = recipe,
+          mode = mode,
+          freshWorld = freshWorld,
+          instant = !noInstant,
+          port = port,
+          debounceMs = debounce,
+          eula = eula,
+          parallelStart = EarlyStart.isWanted(environment::variable),
+          layered = !noLayers && Switches.wantsLayers(environment),
+          refreshBase = refresh,
+          smartCold = BackgroundLayerWarmer.isWanted(environment::variable),
+          inBackground = isDetached,
+      )
+
   /** Not under a session that runs: it would take the new recipe, and this one ends right after. */
   private fun refreshed(projectDir: File, recipe: PropelToml): PropelToml {
-    if (SessionLock.isHeld(projectDir)) throw SessionLock.alreadyRuns()
+    if (SessionLock.isHeld(projectDir)) throw AlreadyRuns(projectDir)
     return services.refreshed(ui, projectDir, recipe)
   }
 
@@ -209,7 +254,7 @@ internal class DevCommand(
   }
 
   private fun askForEula() {
-    if (!prompts.isInteractive) throw eulaNotAccepted()
+    if (inJson || !prompts.isInteractive) throw eulaNotAccepted()
     if (!prompts.askForEula()) throw CommandFailed(CANCELLED, NO_EULA, listOf(EULA_HINT))
   }
 
@@ -245,7 +290,7 @@ internal fun runSession(
     services: SessionServices,
     exit: (Int) -> Unit = ::exitProcess,
 ) {
-  val session = PropelDevSession(options, ui, prompts, services)
+  lateinit var session: PropelDevSession
   val isKilled = AtomicBoolean()
   fun end() {
     val endedWell = session.stop()
@@ -257,6 +302,7 @@ internal fun runSession(
         }
     )
   }
+  session = PropelDevSession(options, ui, prompts, services, ::end)
   Signal.handle(Signal("INT")) { end() }
   // Not left to the hook below: JLine closes the terminal in one of its own, at the same time, and
   // the session still has things to say.

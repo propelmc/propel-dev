@@ -109,7 +109,7 @@ internal class RunningServerTest : SessionTestBase() {
     ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { nobodyAccepts ->
       SessionRecord.Keeper(project, ui, nobodyAccepts.localPort).write(SessionRecord(server = "x"))
       val e = refusal {
-        RunningServer(project, answerMs = 100, connect = host::client)
+        RunningServer(project, session = RunningSession(project, 100), connect = host::client)
             .exec(ExecRequest("list", null, 5_000))
       }
       assertTrue("does not answer" in e.problem.message)
@@ -498,7 +498,7 @@ internal class RunningServerTest : SessionTestBase() {
     File(project, ".propel/${SessionRecord.FILE}/in-the-way").mkdirs()
     beginAndWatch()
     round(WATCHING) { save(body = 2) }
-    assertEquals(1, timesSaid("'propel dev exec' gets no answer from this session"))
+    assertEquals(1, timesSaid("Other commands get no answer from this session"))
   }
 
   @Test
@@ -513,7 +513,7 @@ internal class RunningServerTest : SessionTestBase() {
       assertTrue("does not answer" in refusal { exec("list") }.problem.message)
       assertEquals(before, record(), "it still has the old one")
       assertFalse("exec list" in host.events)
-      assertSaid("'propel dev exec' gets no answer from this session")
+      assertSaid("Other commands get no answer from this session")
     } finally {
       directory.setWritable(true)
     }

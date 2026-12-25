@@ -59,9 +59,26 @@ class TerminalUI(
 
   private var hasDrawn = false
 
+  /** Where a copy of all that is said goes, line by line, and what is in it by now. */
+  private var copy: ((String) -> Unit)? = null
+  private val copied = BlockState(isTty = false)
+
+  /** From now on, [write] gets every line as well, as it is where there is no terminal. */
+  fun copyTo(write: (String) -> Unit) = lock.withLock { copy = write }
+
+  /** Hears of each step that takes a while, as it begins: what [spin] shows. */
+  @Volatile var onStep: (String) -> Unit = {}
+
+  /** For the copy alone, where the terminal has it in another form. */
+  fun log(text: String) = lock.withLock { copy?.invoke(text) }
+
   /** Drives [state] under the lock and renders the resulting ops. */
   private inline fun run(block: BlockState.() -> List<RenderOp>) {
-    lock.withLock { render(state.block()) }
+    lock.withLock {
+      render(state.block())
+      val write = copy ?: return
+      for (op in copied.block()) if (op is RenderOp.WriteLine) write(Ansi.strip(op.text))
+    }
   }
 
   private fun render(ops: List<RenderOp>) {
@@ -158,6 +175,10 @@ class TerminalUI(
    * indent and no colour, and not left out when [quiet]. All else that this prints is on stderr.
    */
   fun data(text: String) = terminal.writeData(text)
+
+  /** Whether somebody still reads what [data] prints, as far as that shows. */
+  val isDataRead: Boolean
+    get() = terminal.isDataRead
 
   /** Prints a server log line above the pinned footer. */
   fun serverLog(line: String) = run { serverLog(line) }
@@ -259,10 +280,11 @@ class TerminalUI(
    * detail text.
    */
   fun <T> spin(message: String, block: () -> T): T {
+    onStep(message.removeSuffix("..."))
     val autoBlock = lock.withLock {
       val auto = !state.isBlockActive
-      if (auto) render(state.beginBlock(BlockState.BlockType.PERSIST))
-      render(state.setSpinner(message, null))
+      if (auto) beginBlock()
+      run { setSpinner(message, null) }
       auto
     }
 
@@ -272,7 +294,7 @@ class TerminalUI(
             {
               // A sleep would hold up whatever follows a step until the end of the frame.
               while (!done.await(SPINNER_FRAME_INTERVAL_MS, TimeUnit.MILLISECONDS)) {
-                lock.withLock { if (done.count > 0) render(state.tickSpinner()) }
+                lock.withLock { if (done.count > 0) run { tickSpinner() } }
               }
             },
             "spinner",
@@ -286,8 +308,8 @@ class TerminalUI(
       done.countDown()
       thread.join(SPINNER_THREAD_JOIN_TIMEOUT_MS)
       lock.withLock {
-        val ops = state.clearSpinner() + if (autoBlock) state.endBlock() else emptyList()
-        render(ops)
+        run { clearSpinner() }
+        if (autoBlock) endBlock()
       }
     }
   }

@@ -308,9 +308,6 @@ internal class BlockState(
     /** Default terminal width used when no provider is supplied (tests, non-TTY paths). */
     const val DEFAULT_WIDTH = 80
 
-    /** Strips ANSI escape sequences so width math counts visible characters only. */
-    private val ANSI_ESCAPE = Regex("\u001b\\[[0-9;?]*[a-zA-Z]")
-
     /**
      * Computes the number of physical terminal rows a logical line will occupy when rendered via
      * `println` at [width] columns. ANSI escape sequences are stripped (they don't consume visible
@@ -320,7 +317,7 @@ internal class BlockState(
      */
     internal fun visualRows(text: String, width: Int): Int {
       if (width <= 0) return 1
-      val visibleLength = ANSI_ESCAPE.replace(text, "").length
+      val visibleLength = Ansi.strip(text).length
       if (visibleLength == 0) return 1
       return (visibleLength + width - 1) / width
     }

@@ -48,6 +48,9 @@ interface Terminal {
    */
   fun writeData(text: String)
 
+  /** False once what [writeData] prints goes nowhere, as in `propel dev logs -f | head`. */
+  val isDataRead: Boolean
+
   /** Flushes the output buffer. Required after raw cursor/clear sequences before the next read. */
   fun flush()
 

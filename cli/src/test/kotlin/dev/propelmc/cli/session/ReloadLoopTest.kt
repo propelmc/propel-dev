@@ -203,7 +203,7 @@ internal class ReloadLoopTest : SessionTestBase() {
     host.behavior = FakeCompanion.Behavior(worldProblem = "it is from a newer version")
     round(WAITING) { begin() }
     assertSaid("did not load: it is from a newer version")
-    assertSaid("r + Enter starts it over")
+    assertSaid("r + Enter or 'propel dev reload --fresh-world' starts it over")
   }
 
   @Test

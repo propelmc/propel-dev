@@ -84,11 +84,11 @@ internal sealed interface LoadWaitResult {
 internal fun loadFailureHint(result: LoadWaitResult): String? =
     when (result) {
       is LoadWaitResult.Ok -> null
-      is LoadWaitResult.Failed -> "The server's log, where 'propel dev' runs, has the whole error"
+      is LoadWaitResult.Failed -> "The whole error is in the log: 'propel dev logs'"
       LoadWaitResult.TimedOut -> "The plugin never reported back. $LOG_MAY_TELL"
       LoadWaitResult.ServerExited ->
           "The server crashed while loading, likely in the plugin's static initializer or " +
               "onEnable. $LOG_MAY_TELL"
     }
 
-private const val LOG_MAY_TELL = "The server's log, where 'propel dev' runs, may say why"
+private const val LOG_MAY_TELL = "The log may say why: 'propel dev logs'"

@@ -1,0 +1,290 @@
+package dev.propelmc.cli.commands
+
+import com.github.ajalt.clikt.testing.CliktCommandTestResult
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import dev.propelmc.cli.session.BackgroundSession
+import dev.propelmc.cli.session.LookRequests
+import dev.propelmc.cli.session.RoundProblem
+import dev.propelmc.cli.session.SessionLock
+import dev.propelmc.cli.session.SessionRecord
+import dev.propelmc.cli.testing.RenderTestBase
+import dev.propelmc.cli.ui.RecordingTerminal
+import dev.propelmc.cli.ui.assertEmittedInOrder
+import dev.propelmc.cli.ui.assertViewClosed
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+
+/** What `propel dev --detach` says. `BackgroundSessionTest` has the programs themselves. */
+@Timeout(60)
+class DetachTest : RenderTestBase() {
+
+  private lateinit var terminal: RecordingTerminal
+  private val sessions = mutableListOf<DevOptions>()
+
+  private var lock: SessionLock? = null
+  private val requests = LookRequests { true }.apply { start() }
+
+  @AfterEach
+  fun endSession() {
+    requests.close()
+    lock?.close()
+  }
+
+  /** Has a session run here that was started with [options]. */
+  private fun session(record: SessionRecord, options: Map<String, String>? = null) {
+    lock = lock ?: checkNotNull(SessionLock.take(canonicalTempDir))
+    SessionRecord.Keeper(canonicalTempDir, newUi().first, requests.port, options).write(record)
+  }
+
+  /** The arguments that sessions in the background were started with. */
+  private val started = mutableListOf<List<String>>()
+
+  /** What the next one says, does and comes to. */
+  private var asItStarts: () -> Unit = {}
+  private var says = listOf<String>()
+  private var start = BackgroundSession.Start(SessionRecord(server = "ins_1", address = ADDRESS), 0)
+
+  @BeforeEach
+  fun aProject() {
+    write("build.gradle.kts", "")
+    write("propel.toml", RECIPE)
+  }
+
+  private fun run(vararg args: String, isTty: Boolean = false): CliktCommandTestResult {
+    val (ui, screen) = newUi(isTty = isTty)
+    terminal = screen
+    val background: StartInBackground = { directory, arguments, show ->
+      assertEquals(canonicalTempDir, directory)
+      started += arguments
+      says.forEach(show)
+      asItStarts()
+      start
+    }
+    return DevCommand(
+            ui,
+            newPrompts(screen),
+            environmentOf(),
+            startInBackground = background,
+        ) {
+          sessions += it
+        }
+        .result(*args)
+  }
+
+  private fun errorOf(result: CliktCommandTestResult): JsonObject =
+      JsonParser.parseString(result.stderr).asJsonObject.getAsJsonObject("error")
+
+  @Test
+  fun `it shows what the session says until it is ready, and prints where to join`() {
+    says = listOf("", "  ✓  Build succeeded 2s", "", "", "  ✓  Server started 1s", "")
+    assertEquals(0, run("--detach", "--port", "25565", "-v").statusCode)
+    assertEquals(listOf(listOf("--detached", "--port", "25565", "-v")), started)
+    assertEquals(emptyList<DevOptions>(), sessions, "this program is no session")
+    assertEquals(listOf(ADDRESS), terminal.data)
+    terminal.assertEmittedInOrder(
+        "Propel Dev",
+        "Build succeeded 2s",
+        "Server started 1s",
+        "Goes on in the background. 'propel dev logs -f' shows it",
+    )
+    val text = terminal.writes.joinToString("\n") { it.trimEnd() }
+    assertTrue("Build succeeded 2s\n\n  ✓  Server started 1s\n\n  ✓  Goes on" in text, text)
+    assertFalse("\n\n\n" in text, text)
+    terminal.assertViewClosed()
+  }
+
+  @Test
+  fun `for a program it is the line of status alone`() {
+    says = listOf("  ✓  Build succeeded 2s")
+    val result = run("--detach", "--json")
+    assertEquals(0, result.statusCode)
+    assertEquals(
+        """{"state":"ready","server":"ins_1","address":"$ADDRESS"}""",
+        terminal.data.single(),
+    )
+    assertEquals(emptyList<String>(), terminal.writes)
+    assertEquals("", result.stderr)
+  }
+
+  @Test
+  fun `one whose first round came to nothing says what a program needs to know`() {
+    val broken = RoundProblem("build_failed", "The last build failed", listOf("A.java:3: no"))
+    val failure = Detach.failed(broken)
+    assertEquals("The last build failed", failure.message)
+    assertEquals(
+        """{"code":"build_failed","message":"The last build failed","retryable":false,""" +
+            """"details":{"lines":["A.java:3: no"]},"hint":"${failure.hints.single()}"}""",
+        failure.toJson().removeSurrounding("{\"error\":", "}"),
+    )
+  }
+
+  @Test
+  fun `one that ends by itself has said why, and its exit code is this one's`() {
+    start = BackgroundSession.Start(null, 13)
+    says = listOf("  ✗  The runtime cannot be reached")
+    assertEquals(13, run("--detach").statusCode)
+    val problems = terminal.writes.filter { "✗" in it }
+    assertEquals(1, problems.size, "$problems")
+
+    says = listOf("""{"error":{"code":"daemon_unreachable","message":"no"}}""")
+    val failed = run("--detach", "--json")
+    assertEquals(13, failed.statusCode)
+    assertEquals("daemon_unreachable", errorOf(failed).get("code").asString)
+  }
+
+  @Test
+  fun `one that was ended, or could not even start`() {
+    start = BackgroundSession.Start(null, 0)
+    assertEquals(130, run("--detach").statusCode)
+    terminal.assertEmittedInOrder("It was ended before it was ready")
+    assertEquals("cancelled", errorOf(run("--detach", "--json")).get("code").asString)
+
+    start = BackgroundSession.Start(null, 1)
+    says = listOf("Error: no such Java")
+    assertEquals("internal", errorOf(run("--detach", "--json")).get("code").asString)
+  }
+
+  @Test
+  fun `what has to be asked or refused is so before anything starts`() {
+    write("propel.toml", RECIPE.replace("true", "false"))
+    assertEquals(14, run("--detach").statusCode)
+    file("propel.toml").delete()
+    val unasked = run("--detach", "--json", isTty = true)
+    assertEquals(14, unasked.statusCode, "a program gets no question")
+    assertTrue("--eula" in errorOf(unasked).get("hint").asString, unasked.stderr)
+    file("build.gradle.kts").delete()
+    assertEquals(14, run("--detach").statusCode)
+    assertEquals(emptyList<List<String>>(), started)
+  }
+
+  // ── Beside one that runs ────────────────────────────────────────────
+
+  @Test
+  fun `where one runs already, that is the answer, and none is started`() {
+    session(ready)
+    file("propel.toml").delete() // What a new one needs is not asked for.
+    assertEquals(0, run("--detach").statusCode)
+    assertEquals(listOf(ADDRESS), terminal.data)
+    terminal.assertEmittedInOrder("'propel dev' runs here already. 'propel dev logs -f' shows it")
+    terminal.assertViewClosed()
+
+    assertEquals(0, run("--detach", "--json").statusCode)
+    val answer = terminal.data.single()
+    assertEquals(emptyList<String>(), terminal.writes)
+    val (ui, screen) = newUi(isTty = false)
+    DevCommand(ui, newPrompts(screen), environmentOf()) {}.result("status", "--json")
+    assertEquals(screen.data.single(), answer)
+    assertEquals(emptyList<List<String>>(), started)
+  }
+
+  @Test
+  fun `it waits for one that is still working, and one that has failed fails`() {
+    session(SessionRecord(working = true))
+    val answer = CompletableFuture.supplyAsync { run("--detach").statusCode }
+    Thread.sleep(200)
+    assertFalse(answer.isDone)
+    val broken = RoundProblem("build_failed", "The last build failed", listOf("A.java:3: no"))
+    session(ready.copy(problem = broken, codeFrom = System.currentTimeMillis()))
+    assertEquals(12, answer.get(10, TimeUnit.SECONDS))
+    terminal.assertEmittedInOrder("The last build failed", "A.java:3: no", "The server still runs")
+    val failed = run("--detach", "--json")
+    assertEquals(12, failed.statusCode)
+    assertEquals("build_failed", errorOf(failed).get("code").asString)
+    assertEquals(emptyList<List<String>>(), started)
+  }
+
+  @Test
+  fun `one that ends while somebody waits for it makes way for another`() {
+    session(SessionRecord(working = true))
+    val answer = CompletableFuture.supplyAsync { run("--detach").statusCode }
+    Thread.sleep(200)
+    lock?.close()
+    assertEquals(0, answer.get(10, TimeUnit.SECONDS))
+    assertEquals(1, started.size)
+  }
+
+  @Test
+  fun `where another one was faster, that one is the answer`() {
+    start = BackgroundSession.Start(null, Detach.RUNS_ALREADY)
+    asItStarts = { session(ready) }
+    assertEquals(0, run("--detach").statusCode)
+    assertEquals(listOf(ADDRESS), terminal.data)
+    assertEquals(1, started.size)
+  }
+
+  @Test
+  fun `an option that it was not started with is refused by name`() {
+    val options = mapOf("--port" to "25565", "--mode" to "auto", "--debounce" to "300ms")
+    session(ready, options)
+    val others =
+        listOf(
+            listOf("--port", "25580") to "--port 25580",
+            listOf("--port=25580") to "--port 25580",
+            listOf("--mode", "native") to "--mode native",
+            listOf("--debounce", "1s") to "--debounce 1s",
+            listOf("--no-instant") to "--no-instant",
+            listOf("--no-layers") to "--no-layers",
+            listOf("--refresh") to "--refresh",
+            listOf("--port", "25565", "--no-layers", "--fresh-world") to
+                "--no-layers, --fresh-world",
+        )
+    for ((typed, named) in others) {
+      assertEquals(13, run("--detach", *typed.toTypedArray()).statusCode, named)
+      terminal.assertEmittedInOrder("but not with $named", "End it first with 'propel dev stop'")
+    }
+    assertEquals(13, run("--detach", "--fresh-world").statusCode)
+    terminal.assertEmittedInOrder("not with --fresh-world", "'propel dev reload --fresh-world'")
+    val failed = run("--detach", "--no-instant", "--json")
+    assertEquals("in_use", errorOf(failed).get("code").asString)
+
+    // The same again is no other one.
+    assertEquals(0, run("--detach", "--port", "25565", "--debounce=300ms", "--eula").statusCode)
+    session(ready.copy(working = true), options + ("--fresh-world" to ""))
+    asItStarts = { error("none is to be started") }
+    val answer = CompletableFuture.supplyAsync { run("--detach", "--fresh-world").statusCode }
+    Thread.sleep(200)
+    assertFalse(answer.isDone, "it is just being started with that")
+    session(ready, options)
+    assertEquals(0, answer.get(10, TimeUnit.SECONDS))
+  }
+
+  @Test
+  fun `one that does not answer is no session that is ready`() {
+    lock = SessionLock.take(canonicalTempDir)
+    assertEquals(14, run("--detach").statusCode)
+    terminal.assertEmittedInOrder("does not answer")
+    assertEquals(emptyList<List<String>>(), started)
+  }
+
+  @Test
+  fun `the session in the background ends without a word where one runs`() {
+    session(ready)
+    assertEquals(Detach.RUNS_ALREADY, run("--detached").statusCode)
+    assertEquals(emptyList<String>(), terminal.writes)
+    assertEquals(emptyList<DevOptions>(), sessions)
+  }
+
+  @Test
+  fun `the session in the background doesn't say its name again`() {
+    assertEquals(0, run("--detached").statusCode)
+    assertTrue(sessions.single().inBackground)
+    assertEquals(emptyList<List<String>>(), started)
+    assertFalse("Propel Dev" in terminal.raw, terminal.raw)
+    assertFalse("--detached" in run("--help").output, "nobody is to type it")
+  }
+
+  private val ready = SessionRecord(server = "ins_1", address = ADDRESS)
+
+  private companion object {
+    const val ADDRESS = "127.0.0.1:25565"
+    const val RECIPE = "[server]\ntype = \"paper@26.3\"\neula = true\n"
+  }
+}

@@ -12,7 +12,6 @@ import dev.propelmc.cli.propel.PropelApiException
 import dev.propelmc.cli.propel.PropelClient
 import dev.propelmc.cli.propel.PropelEnvironment
 import dev.propelmc.cli.session.NoServerException
-import dev.propelmc.cli.session.RoundProblem
 import dev.propelmc.cli.session.RunningServer
 import dev.propelmc.cli.session.SessionRecord
 import dev.propelmc.cli.ui.TerminalUI
@@ -65,10 +64,7 @@ internal class ExecCommand(
         try {
           server.exec(request())
         } catch (e: NoServerException) {
-          val (code, message, lines) = e.problem
-          val shown = if (code == RoundProblem.BUILD_FAILED) CommandFailed.lastOf(lines) else lines
-          val details = JsonObject().apply { add("lines", jsonOf(lines)) }
-          throw CommandFailed(code, message, listOf(e.hint), shown, details).because(e)
+          throw commandFailed(e)
         } catch (e: IOException) {
           e.rethrowInterrupt()
           noteOldCode(server.ranOn)
@@ -85,8 +81,7 @@ internal class ExecCommand(
   private fun noteOldCode(ranOn: SessionRecord?) {
     val problem = ranOn?.problem ?: return
     if (inJson) return
-    val age = RunningServer.ageOf(ranOn.codeFrom)
-    ui.block { warning("${problem.message}, so this is from the code of $age") }
+    ui.block { warning("${problem.message}, so this is from the code of ${ranOn.ageOfCode()}") }
   }
 
   /** The same for a program, which hears either way. Nobody else ever gets old code. */

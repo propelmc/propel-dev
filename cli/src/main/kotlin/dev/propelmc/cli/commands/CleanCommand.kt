@@ -7,9 +7,10 @@ import dev.propelmc.cli.gradle.GradleBridge
 import dev.propelmc.cli.propel.PropelApiException
 import dev.propelmc.cli.propel.PropelEnvironment
 import dev.propelmc.cli.session.DevState
-import dev.propelmc.cli.session.Key
 import dev.propelmc.cli.session.SessionLock
+import dev.propelmc.cli.session.SessionLog
 import dev.propelmc.cli.session.SessionRecord
+import dev.propelmc.cli.session.SessionRequest
 import dev.propelmc.cli.ui.InteractivePrompts
 import dev.propelmc.cli.ui.PromptCancelledException
 import dev.propelmc.cli.ui.TerminalUI
@@ -54,7 +55,10 @@ internal class CleanCommand(
       throw CommandFailed(
           PropelApiException.IN_USE,
           "A 'propel dev' is running in this project",
-          listOf("Stop it first, or press ${Key.RESET_WORLD.howTo} there to start the world over"),
+          listOf(
+              "End it first with 'propel dev stop'. " +
+                  "'propel dev reload --fresh-world' starts its world over"
+          ),
       )
     }
     lock.use { work() }
@@ -64,8 +68,8 @@ internal class CleanCommand(
     withoutSession {} // Before the user is asked about what cannot be done.
     // The lock stays: whoever waits for it would have another file than whoever comes after. The
     // record is none of the user's, and a session that was killed may have left it. Neither are
-    // those that each build makes again.
-    val unnamed = if (all) SESSION_FILES else SESSION_FILES + GradleBridge.FILES
+    // those that each build or session makes again.
+    val unnamed = if (all) SESSION_FILES else SESSION_FILES + GradleBridge.FILES + SessionLog.FILES
     val present = stateDir.listFiles().orEmpty().filter { it.name !in unnamed }
     val (doomed, kept) =
         present
@@ -150,7 +154,7 @@ internal class CleanCommand(
     /** A project's local, uncommitted state. */
     const val STATE_DIR = ".propel"
 
-    private val SESSION_FILES = setOf(SessionLock.FILE, SessionRecord.FILE)
+    private val SESSION_FILES = setOf(SessionLock.FILE, SessionRecord.FILE) + SessionRequest.FILES
 
     /** A mode's dev world and the digest of its seed. The native mode has a directory for its. */
     private val WORLD_STATE = setOf(DevWorldStore.DIRECTORY, SeedWorldTracker.DIGEST_FILE)
