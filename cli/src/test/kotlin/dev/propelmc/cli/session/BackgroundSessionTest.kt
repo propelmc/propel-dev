@@ -1,5 +1,6 @@
 package dev.propelmc.cli.session
 
+import dev.propelmc.cli.testing.BusySession
 import dev.propelmc.cli.testing.SessionOfItsOwn
 import dev.propelmc.cli.testing.SessionOfItsOwn.Thing
 import dev.propelmc.cli.testing.StartOfASession
@@ -81,6 +82,12 @@ internal class BackgroundSessionTest {
     val session = RunningSession(project).ready()
     assertTrue(process(session).isAlive)
     assertEquals(session.pid, SessionRecord.read(project)?.pid)
+  }
+
+  @Test
+  fun `when the time is over it says what the session is at`() {
+    val busy = BackgroundSession(project, commandOf(BusySession, "$project"), said::add)
+    assertEquals(BusySession.DOING, busy.start(TimeLimit(1)).session?.doing)
   }
 
   @Test

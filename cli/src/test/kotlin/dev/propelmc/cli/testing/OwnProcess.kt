@@ -13,6 +13,7 @@ import dev.propelmc.cli.server.DevCache
 import dev.propelmc.cli.session.AlreadyRuns
 import dev.propelmc.cli.session.BackgroundSession
 import dev.propelmc.cli.session.SessionLimits
+import dev.propelmc.cli.session.SessionRecord
 import dev.propelmc.cli.session.SessionServices
 import dev.propelmc.cli.ui.AnsiTerminal
 import dev.propelmc.cli.ui.InteractivePrompts
@@ -112,6 +113,18 @@ internal object SessionOfItsOwn {
   }
 
   private const val LATE_MS = 500L
+}
+
+/** Says that it is [DOING] something in the project `args[0]`, and nothing else ever. */
+internal object BusySession {
+  const val DOING = "Preparing the snapshot"
+
+  @JvmStatic
+  fun main(args: Array<String>) {
+    SessionRecord.Keeper(File(args[0]), TerminalUI(AnsiTerminal()), port = 0)
+        .write(SessionRecord(working = true, doing = DOING))
+    Thread.sleep(Long.MAX_VALUE)
+  }
 }
 
 /**
