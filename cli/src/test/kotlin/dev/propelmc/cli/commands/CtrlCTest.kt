@@ -5,6 +5,7 @@ import dev.propelmc.cli.config.RequestedMode
 import dev.propelmc.cli.server.DevCache
 import dev.propelmc.cli.session.SessionLimits
 import dev.propelmc.cli.session.SessionServices
+import dev.propelmc.cli.testing.FakeCompanion
 import dev.propelmc.cli.testing.SessionTestBase
 import dev.propelmc.cli.ui.EXIT_CANCELLED
 import dev.propelmc.cli.ui.InteractivePrompts
@@ -39,7 +40,11 @@ internal class CtrlCTest : SessionTestBase() {
     worker?.join(patienceMs)
   }
 
-  private fun endedByCtrlC(limits: SessionLimits = this.limits): Int? {
+  /** Presses it in a session that watches, after what [happens] there. */
+  private fun endedByCtrlC(
+      limits: SessionLimits = this.limits,
+      happens: () -> Unit = {},
+  ): Int? {
     val recipe = PropelTomlReader.readProject(project)
     val options = DevOptions(project, recipe, RequestedMode.AUTO, false, true, null, 0)
     val services =
@@ -48,6 +53,7 @@ internal class CtrlCTest : SessionTestBase() {
     round(WATCHING) {
       worker = Thread { runSession(options, ui, prompts, services, ends::add) }.apply { start() }
     }
+    happens()
     Signal.raise(interrupt)
     return ends.poll(patienceMs, TimeUnit.MILLISECONDS)
   }
@@ -60,9 +66,50 @@ internal class CtrlCTest : SessionTestBase() {
   }
 
   @Test
-  fun `but one that cannot save the world in time is`() {
+  fun `but one that does not end in time is`() {
     val inNoTime = SessionLimits(shutdownMs = 0, lastKillMs = 100)
 
     assertEquals(EXIT_CANCELLED, endedByCtrlC(inNoTime))
+  }
+
+  @Test
+  fun `and one whose world cannot be put away`() {
+    host.behavior = FakeCompanion.Behavior(pullProblem = "no room")
+
+    assertEquals(EXIT_CANCELLED, endedByCtrlC())
+    assertSaid("The world could not be saved: no room")
+  }
+
+  @Test
+  fun `and one whose server does not answer any more`() {
+    host.behavior = FakeCompanion.Behavior(ignores = "pullDelta")
+
+    assertEquals(EXIT_CANCELLED, endedByCtrlC(SessionLimits(finalSaveMs = 100)))
+    assertSaid("The server did not save its world")
+  }
+
+  @Test
+  fun `and one whose server is gone by then`() {
+    host.behavior = FakeCompanion.Behavior(diesOn = "pullDelta")
+
+    assertEquals(EXIT_CANCELLED, endedByCtrlC())
+    assertSaid("The server did not save its world")
+  }
+
+  @Test
+  fun `and one whose server has crashed, until there is another`() {
+    val crash = { round(WAITING) { host.live!!.end() } }
+
+    assertEquals(EXIT_CANCELLED, endedByCtrlC(happens = crash))
+    assertSaid("What changed in the world since the last reload is lost")
+    val crashAndAnother = {
+      crash()
+      round(WATCHING) { save(body = 2) }
+      host.behavior = FakeCompanion.Behavior(diesOn = "load")
+      round(WAITING) {
+        save(body = 2, "added")
+      } // Its world was saved for the one that is gone now.
+    }
+    assertEquals(0, endedByCtrlC(happens = crashAndAnother))
   }
 }

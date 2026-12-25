@@ -104,6 +104,9 @@ internal class ReloadLoop(
    */
   private var base: Base? = null
 
+  /** The last server has crashed, and none has taken its place. */
+  private var hasCrashed = false
+
   private val lane = InstantLane(ui, options.instant)
   private val baseline = BaselineTracker()
   private var isFirstRound = true
@@ -276,24 +279,30 @@ internal class ReloadLoop(
   fun reportCrash(): PhaseEnd {
     problems.say(PropelApiException.GUEST_CRASHED, "The server stopped unexpectedly")
     drop(server)
+    hasCrashed = true
     ui.status("What changed in the world since the last reload is lost")
     ui.status("The next save starts a new server, and so does ${Key.SWAP.howTo}")
     return PhaseEnd.Waiting
   }
 
-  /** Saves the world and ends the server. */
-  fun close() {
+  /**
+   * Saves the world and ends the server. False when the world could not be saved, also as the
+   * server has crashed.
+   */
+  fun close(): Boolean {
     host.warmer.cancel()
     val current = server
     server = null
     if (current == null) {
       host.killAll()
-      return
+      return !hasCrashed
     }
+    var saved = StateKeeper.Saved.LOST
     ui.block {
       var isStopped = false
       try {
-        if (!states.save(current, limits.finalSaveMs)) {
+        saved = states.save(current, limits.finalSaveMs)
+        if (saved == StateKeeper.Saved.NOT_YET) {
           warning("What changed in the world since the last reload is lost")
         }
       } finally {
@@ -301,6 +310,7 @@ internal class ReloadLoop(
       }
       if (isStopped) success("Server stopped")
     }
+    return saved == StateKeeper.Saved.YES
   }
 
   /**
@@ -466,6 +476,7 @@ internal class ReloadLoop(
   /** Makes [fresh] the server, and brings it what it takes to play there. */
   private fun serve(fresh: DevServer, made: Base, delivery: Delivery): PhaseEnd {
     server = fresh
+    hasCrashed = false
     fresh.base = made.snapshot
     base = made
     val plan = delivery.plan

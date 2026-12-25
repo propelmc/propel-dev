@@ -82,6 +82,9 @@ internal class PropelDevSession(
   private var stopping = false
   @Volatile private var host: ServerHost? = null
 
+  /** Whether all that happened in the world is here, or nothing did. */
+  @Volatile private var isWorldSaved = true
+
   /** Null until the project is this session's. Written to by whoever holds the lock of [events]. */
   private var record: SessionRecord.Keeper? = null
 
@@ -118,9 +121,16 @@ internal class PropelDevSession(
   /**
    * Ends the session from another thread, and waits until the world is saved and the server gone.
    * When that takes too long, the server goes without a word: nobody is left to use it, and it
-   * would hold its memory until the next session. False then. Calling it again changes nothing.
+   * would hold its memory until the next session. False then, and when the world could not be
+   * saved.
+   *
+   * Calling it again changes nothing, and has the same answer without another wait.
    */
-  fun stop(): Boolean {
+  fun stop(): Boolean = isStoppedWell
+
+  private val isStoppedWell by lazy(::end)
+
+  private fun end(): Boolean {
     synchronized(lock) {
       stopping = true
       worker?.interrupt()
@@ -128,7 +138,7 @@ internal class PropelDevSession(
     }
     // Only then, or the session would take the build for a failed one.
     services.gradle.cancel()
-    if (finished.await(services.limits.shutdownMs, TimeUnit.MILLISECONDS)) return true
+    if (finished.await(services.limits.shutdownMs, TimeUnit.MILLISECONDS)) return isWorldSaved
     val kill = Thread({ host?.killAll() }, "session-last-kill").apply { isDaemon = true }
     kill.start()
     kill.join(services.limits.lastKillMs)
@@ -173,7 +183,11 @@ internal class PropelDevSession(
     val loop = ReloadLoop(options, ui, recipe, build, host, services.limits)
     readKeys()
     // Before anything else goes, the world is saved and the server ended.
-    AutoCloseable(loop::close).closedAtTheEnd()
+    AutoCloseable {
+          isWorldSaved = false
+          isWorldSaved = loop.close()
+        }
+        .closedAtTheEnd()
     round(loop) { loop.start().also { hint(loop.dependencies) } }
     while (true) turn(loop)
   }

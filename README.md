@@ -29,8 +29,8 @@ be joined again.
 | `r` + Enter | start the dev world and all data over          |
 | Ctrl-C      | save the world, stop the server and end with 0 |
 
-A session that runs in the background is ended by `kill` (SIGTERM). That saves the world and stops the
-server in the same way, and the exit code is 143.
+If the world cannot be saved, Ctrl-C ends with 130. A session that runs in the background is ended by
+`kill` (SIGTERM). That saves the world and stops the server in the same way, and the exit code is 143.
 
 | Option            |                                                                          |
 |-------------------|--------------------------------------------------------------------------|

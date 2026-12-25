@@ -41,6 +41,16 @@ internal class StateKeeper(
    */
   var dependencies: List<String>? = null
 
+  /** What has come of the state of a server that is to go. */
+  enum class Saved {
+    /** All of it is here, or there was none. */
+    YES,
+    /** It is still on the server, as it could not be put away here. */
+    NOT_YET,
+    /** The server did not give it, and may never do so again. */
+    LOST,
+  }
+
   /** Has the next server begin without [what], and without what it was already to begin without. */
   fun startOverWithout(what: StartOver) {
     startOver = maxOf(startOver, what)
@@ -66,7 +76,7 @@ internal class StateKeeper(
     val isReady = !next.hasCompanion || !newWorld && next.state.isSameWorldAs(prepared)
     // Before the plugin is stopped or a world thrown away for a seed that is not there.
     if (!isReady) next.state.requireSeed()
-    if (current != null && !newWorld && !save(current, limits.saveMs, next)) {
+    if (current != null && !newWorld && save(current, limits.saveMs, next) == Saved.NOT_YET) {
       sayItStays(current)
       return false
     }
@@ -107,14 +117,14 @@ internal class StateKeeper(
 
   /**
    * Fetches the world, the players and the plugins' data from [current], within [timeoutMs], for a
-   * server for [next] if one follows. False when they arrived but could not be put away: then
-   * nothing may take that server's place.
+   * server for [next] if one follows. Where they are [not here yet][Saved.NOT_YET], nothing may
+   * take that server's place.
    *
    * A server that does not answer at all is different. It may never do so again, as with a plugin
    * that blocks the main thread, and the fix for that is what the developer is trying to load.
    */
-  fun save(current: DevServer, timeoutMs: Long, next: Plan? = null): Boolean {
-    val state = current.state ?: return true
+  fun save(current: DevServer, timeoutMs: Long, next: Plan? = null): Saved {
+    val state = current.state ?: return Saved.YES
     val began = System.currentTimeMillis()
     val result =
         ui.spin("Saving the world...") {
@@ -139,6 +149,7 @@ internal class StateKeeper(
           ui.warning("Left out, as no other system could read it: ${result.value.skipped.first()}")
         }
         current.plan?.let { notices.lost(result.value.lost, was = it, next = next ?: it) }
+        return Saved.YES
       }
       is TransferResult.Failed -> {
         problems.say(
@@ -146,15 +157,14 @@ internal class StateKeeper(
             "The world could not be saved: ${result.message}",
         )
         current.link.sendStatus(CompanionWire.STATE_ERROR, message = "The world could not be saved")
-        return false
+        return Saved.NOT_YET
       }
       TransferResult.TimedOut,
-      TransferResult.ServerExited ->
-          ui.warning(
-              "The server did not save its world. What changed since the last reload is lost"
-          )
+      TransferResult.ServerExited -> {
+        ui.warning("The server did not save its world. What changed since the last reload is lost")
+        return Saved.LOST
+      }
     }
-    return true
   }
 
   private fun pull(sync: StateSync, scope: SyncScope): TransferResult<StateSync.Pulled> =
