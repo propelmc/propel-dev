@@ -62,3 +62,5 @@ try {
 } finally {
   Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
 }
+# Without this it would end with the last exit code from above, which is the 13 of --detach.
+exit 0
