@@ -34,6 +34,7 @@ internal class StartLog(
   /** No more lines will come. */
   @Synchronized fun close() = showAll()
 
+  /** [end] is always the end of a line, so the last one is there without any that follows it. */
   private fun showOnceComplete() {
     val isComplete = waiting?.lastOrNull()?.let { it.next >= end } ?: false
     if (isPluginRunning != null && isComplete) showAll()
