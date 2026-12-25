@@ -76,7 +76,8 @@ logic in `buildSrc/`.
     `ServerPorts` is where the server is on this machine: Propel picks the numbers that it forwards to,
     so `--port` and each of the recipe's `network.ports` have a `PortRelay` that outlives the servers.
     `SessionRecord` (`.propel/session.json`) tells `propel dev exec`, another process, which server
-    has the plugin and whether a round is under way; `RunningServer` is that side of it.
+    has the plugin, whether a round is under way and why the last one failed (`Problems`), and
+    `LookRequests` has the session look for changes first; `RunningServer` is that side of both.
   - `server/`: `BaseSnapshots` comes to the snapshot every server of a session starts from:
     `LayeredSnapshotPreparer` makes it in layers, `BaseSnapshotPreparer` as a whole.
     `LayerZero` is the one place that asks for layer 0, looks for it and remembers it, and
@@ -91,11 +92,11 @@ logic in `buildSrc/`.
   - `world/`: the dev world on the developer's disk, and the seed it started from. `StoreLayout`
     knows what is where in it.
   - `watch/`: `WatchRoots` is what a session watches, of the project, its siblings and the server, and
-    `FileWatcher` polls it. A sibling is only known once it was built, so what is older than the
+    `FileWatcher` polls it, or looks at once for whoever cannot wait (`lookNow`). A sibling is only known once it was built, so what is older than the
     beginning of that build is no change.
   - `ui/`, `commands/`: terminal output, the Clikt commands. `DevCommand` is the root (`propel dev`),
     with `new`, `init`, `clean`, `exec` and `warm` below it. `ExecCommand` **mirrors `propel box
-    exec`**: its JSON and exit codes are the same. `failureOf` is how an error of Propel's reaches the
+    exec`**: its JSON and exit codes are the same, but for `--allow-old`. `failureOf` is how an error of Propel's reaches the
     user, by its class and error code alone, never its words.
 - **`gradle-plugin`** — `id("dev.propelmc")` in a user's build. The `propel { }` block generates
   `plugin.yml`; `propelMetadata` and `propelMetadataFast` write `metadata.json`.
@@ -336,6 +337,11 @@ here has to keep that: a newer Paper, for one, goes unnoticed until the snapshot
   project without a recipe (`EulaRecord`) is good for its sessions alone.
 - **A patch is applied only when both sides agree on what is running.** When in doubt, escalate
   with a named reason: a needless swap is cheap, stale code is not.
+- **`propel dev exec` runs on what was last saved, or fails and says why.** No pause makes that
+  certain. It asks the session to look at the files, and whatever that finds is in the record as work
+  to do before the answer goes out. After each round it asks again. So whoever puts something into the
+  session's `events` writes the record under the same lock, and a round that ends without the newest
+  code on a server says so through `Problems`, not to the terminal alone.
 - **One load per server**, of the plugin and of each that waits for it. There is no unload, and there
   must not be one.
 - **What the JVM holds in the snapshot is the same in every server restored from it.** Think of this

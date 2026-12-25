@@ -3,6 +3,9 @@ package dev.propelmc.cli.watch
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.FileTime
+import java.time.Instant
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.AfterEach
@@ -220,6 +223,46 @@ class FileWatcherTest {
     assertEquals(paths("src/First.kt"), nextReport())
     assertEquals(paths("src/SavedMeanwhile.kt"), nextReport())
   }
+
+  @Test
+  fun `a look now reports what was saved before it, and waits for no more`() {
+    watch(debounceMs = 60_000)
+    val watcher = checkNotNull(watcher)
+    watcher.lookNow()
+    assertTrue(reports.isEmpty(), "nothing has changed")
+
+    write("src/A.kt", "a")
+    watcher.lookNow()
+    assertEquals(paths("src/A.kt"), nextReport())
+
+    write("src/B.kt", "b")
+    Thread.sleep(300) // Its own looks have seen that one, and wait for more.
+    assertTrue(reports.isEmpty())
+    write("src/C.kt", "c")
+    watcher.lookNow()
+    assertEquals(paths("src/B.kt", "src/C.kt"), nextReport())
+    watcher.lookNow()
+    assertTrue(reports.isEmpty(), "each change is reported once")
+  }
+
+  @Test
+  fun `two saves within a millisecond are two`() {
+    val file = write("src/A.kt", "one").toPath()
+    val time = Instant.ofEpochSecond(1_800_000_000, 1_000_000)
+    Files.setLastModifiedTime(file, FileTime.from(time))
+    assumeTrue(FileTime.from(time.plusNanos(100)) == withTime(file, time.plusNanos(100)))
+    Files.setLastModifiedTime(file, FileTime.from(time))
+    watch()
+
+    Files.writeString(file, "two")
+    withTime(file, time.plusNanos(100))
+
+    assertEquals(paths("src/A.kt"), nextReport())
+  }
+
+  /** The time that [file] has then, which not every file system keeps as it was given. */
+  private fun withTime(file: Path, time: Instant): FileTime =
+      Files.getLastModifiedTime(Files.setLastModifiedTime(file, FileTime.from(time)))
 
   @Test
   fun `nothing is reported once it stopped`() {

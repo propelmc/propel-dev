@@ -10,6 +10,7 @@ import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 import java.util.EnumSet
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -25,7 +26,7 @@ data class WatchRoot(val file: File, val knownUntil: Long = 0)
  * Polls [roots] and calls [onChange] with the changed paths once nothing has changed for
  * [debounceMs]. Polling, because file events differ across platforms and editors, and a plugin
  * project is small. In a build of many projects it looks less often, so that it never takes more
- * than a tenth of one CPU.
+ * than a tenth of one CPU. Whoever cannot wait for that has it [lookNow].
  *
  * [roots] is asked on every poll, so a session can follow a `propel.toml` that names other files,
  * and a build that turns out to be of more than one project.
@@ -57,10 +58,15 @@ open class FileWatcher(
   private val stopped = CountDownLatch(1)
   private var thread: Thread? = null
 
+  /** What the last look found, and what has changed since the last report. */
+  private var last = Snapshot(emptyMap())
+  private val changed = linkedSetOf<String>()
+  private var quietSince = 0L
+
   open fun start() {
-    val baseline = snapshot()
+    last = snapshot()
     thread =
-        Thread({ poll(baseline) }, "file-watcher").apply {
+        Thread(::poll, "file-watcher").apply {
           isDaemon = true
           start()
         }
@@ -71,29 +77,37 @@ open class FileWatcher(
     thread?.join(STOP_JOIN_TIMEOUT_MS)
   }
 
-  private fun poll(baseline: Snapshot) {
-    var last = baseline
-    var quietSince = 0L
+  private fun poll() {
     var pause = POLL_INTERVAL_MS
-    val changed = linkedSetOf<String>()
     while (!stopped.await(pause, TimeUnit.MILLISECONDS)) {
       val began = System.nanoTime()
-      val current = snapshot()
+      look(debounceMs)
       val took = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began)
       pause = maxOf(POLL_INTERVAL_MS, took * PAUSE_PER_LOOK)
-      val fresh = diff(last, current)
-      last = current
-      if (fresh.isNotEmpty()) {
-        changed += fresh
-        quietSince = System.currentTimeMillis()
-      }
-      if (changed.isNotEmpty() && System.currentTimeMillis() - quietSince >= debounceMs) {
-        val report = changed.toList()
-        changed.clear()
-        // What is saved meanwhile differs from `last`, so the next poll picks it up.
-        onChange(report)
-      }
     }
+  }
+
+  /**
+   * Looks at everything once more, from any thread. Whatever was saved before this was called has
+   * been reported when it returns, without a wait for more.
+   */
+  fun lookNow() = look(quietMs = 0)
+
+  /** One look at a time, as each goes by what the one before it has seen. */
+  @Synchronized
+  private fun look(quietMs: Long) {
+    val current = snapshot()
+    val fresh = diff(last, current)
+    last = current
+    if (fresh.isNotEmpty()) {
+      changed += fresh
+      quietSince = System.currentTimeMillis()
+    }
+    if (changed.isEmpty() || System.currentTimeMillis() - quietSince < quietMs) return
+    val report = changed.toList()
+    changed.clear()
+    // What is saved meanwhile differs from `last`, so the next look picks it up.
+    onChange(report)
   }
 
   /** The paths changed, added or deleted between two snapshots. */
@@ -103,14 +117,19 @@ open class FileWatcher(
     val watched = before.byRoot.keys.mapTo(mutableSetOf()) { it.file }
     for ((root, found) in after.byRoot) {
       if (root.file in watched) continue
-      changed -= found.files.filterValues { it.modified < root.knownUntil }.keys - before.files.keys
+      changed -=
+          found.files.filterValues { it.modified.toMillis() < root.knownUntil }.keys -
+              before.files.keys
       changed += found.touched
     }
     return changed
   }
 
-  /** Time and size: a save within the clock's resolution usually changes the size. */
-  private data class Stamp(val modified: Long, val size: Long)
+  /**
+   * Time and size. The time is as fine as the system has it, as two saves can be less than a
+   * millisecond apart, with a look between them.
+   */
+  private data class Stamp(val modified: FileTime, val size: Long)
 
   /** What is in a root: its [files], and the directories that are newer than it is known for. */
   private class Found(val files: Map<String, Stamp>, val touched: List<String>)
@@ -151,7 +170,7 @@ open class FileWatcher(
     override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
       // A file named as a root is watched whatever it is called.
       if (attrs.isRegularFile && (!isIgnored(file) || file == start)) {
-        val stamp = Stamp(attrs.lastModifiedTime().toMillis(), attrs.size())
+        val stamp = Stamp(attrs.lastModifiedTime(), attrs.size())
         files[normalizePath(file.toString())] = stamp
       }
       return FileVisitResult.CONTINUE

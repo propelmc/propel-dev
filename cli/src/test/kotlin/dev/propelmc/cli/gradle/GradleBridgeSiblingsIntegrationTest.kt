@@ -92,7 +92,7 @@ class GradleBridgeSiblingsIntegrationTest {
     writePlugin()
     val broken = write("api/src/main/java/api/Broken.java", "package api; class Broken {")
     bridge(root).use { bridge ->
-      assertEquals(MetadataResult.TaskFailed, bridge.metadataFast())
+      assertTrue(bridge.metadataFast() is MetadataResult.TaskFailed)
       assertTrue(broken.toPath().startsWith(bridge.dirs().first().toPath()), "${bridge.siblings}")
     }
   }
@@ -132,7 +132,7 @@ class GradleBridgeSiblingsIntegrationTest {
     writePlugin("plugin")
     write("api/build.gradle.kts", "plugins { java")
     bridge(File(root, "plugin")).use { bridge ->
-      assertEquals(MetadataResult.TaskFailed, bridge.metadataFast())
+      assertTrue(bridge.metadataFast() is MetadataResult.TaskFailed)
       val others = listOf(".", "api", "boats", "unused").map { File(root, it).normalize() }
       assertEquals(others, bridge.dirs())
       assertEquals(others, bridge.scriptsOnly())
@@ -150,7 +150,7 @@ class GradleBridgeSiblingsIntegrationTest {
     writePlugin("plugin")
     write("settings.gradle.kts", "include(")
     bridge(File(root, "plugin")).use { bridge ->
-      assertEquals(MetadataResult.TaskFailed, bridge.metadataFast())
+      assertTrue(bridge.metadataFast() is MetadataResult.TaskFailed)
       assertEquals(listOf(root), bridge.scriptsOnly())
     }
   }

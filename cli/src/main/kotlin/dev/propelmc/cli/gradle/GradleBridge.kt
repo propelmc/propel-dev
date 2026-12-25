@@ -89,9 +89,9 @@ sealed class MetadataResult {
 
   /**
    * `propelMetadata` exists but its task chain failed (e.g., a compile error in user source).
-   * Per-error detail has already been surfaced via the build output.
+   * [reason] is what the user has been shown of it, line by line.
    */
-  object TaskFailed : MetadataResult()
+  data class TaskFailed(val reason: List<String> = emptyList()) : MetadataResult()
 
   val metadataOrNull: ProjectMetadata?
     get() = (this as? Success)?.metadata
@@ -401,7 +401,7 @@ internal constructor(
   private fun runMetadataTask(taskName: String): MetadataResult {
     if (jdk == BuildJdk.Choice.Missing) {
       ui.buildError("Java", null, BuildJdk.MISSING)
-      return MetadataResult.TaskFailed
+      return MetadataResult.TaskFailed(listOf(BuildJdk.MISSING))
     }
     val stdout = ByteArrayOutputStream()
     val stderr = ByteArrayOutputStream()
@@ -410,14 +410,15 @@ internal constructor(
 
       val metadataFile = File(projectDir, METADATA_FILE)
       if (!metadataFile.exists()) {
-        ui.status("Metadata file not produced at $METADATA_FILE")
-        return MetadataResult.TaskFailed
+        val problem = "Metadata file not produced at $METADATA_FILE"
+        ui.status(problem)
+        return MetadataResult.TaskFailed(listOf(problem))
       }
 
       parseMetadataFile(metadataFile)?.let { MetadataResult.Success(it) }
-          ?: MetadataResult.TaskFailed
+          ?: MetadataResult.TaskFailed()
     } catch (_: BuildCancelledException) {
-      MetadataResult.TaskFailed
+      MetadataResult.TaskFailed()
     } catch (e: GradleConnectionException) {
       val rootMsg = rootCauseMessage(e)
       // "no propelMetadata task" means the gradle plugin isn't applied (caller hint: dev init);
@@ -429,8 +430,7 @@ internal constructor(
       // Render compile errors so the user sees "MyPlugin.java:9: error: ';' expected"; the caller
       // frames the headline ("Build failed" with duration).
       val output = stderr.toString() + stdout.toString()
-      showBuildErrors(output)
-      MetadataResult.TaskFailed
+      MetadataResult.TaskFailed(showBuildErrors(output))
     }
   }
 
@@ -467,7 +467,8 @@ internal constructor(
   private fun Map<String, Any>.strList(key: String): List<String> =
       (this[key] as? List<*>)?.filterIsInstance<String>() ?: emptyList()
 
-  private fun showBuildErrors(output: String) {
+  /** Answers what it has shown, without what it looks like. */
+  private fun showBuildErrors(output: String): List<String> {
     val errors = compileErrors(output)
     if (errors.isEmpty()) {
       val tail =
@@ -475,16 +476,19 @@ internal constructor(
               .lines()
               .filter { it.isNotBlank() && !it.startsWith(">") && !it.startsWith("*") }
               .takeLast(MAX_FALLBACK_LINES)
-              .joinToString("\n")
-      if (tail.isNotBlank()) ui.buildError("Build output", null, tail)
-      return
+      if (tail.isNotEmpty()) ui.buildError("Build output", null, tail.joinToString("\n"))
+      return tail
     }
-    for (error in errors.take(MAX_DISPLAYED_ERRORS)) {
-      ui.buildError(displayPath(error.file), error.line, error.message)
-    }
-    if (errors.size > MAX_DISPLAYED_ERRORS) {
-      ui.status("... and ${errors.size - MAX_DISPLAYED_ERRORS} more errors")
-    }
+    val shown =
+        errors.take(MAX_DISPLAYED_ERRORS).map { error ->
+          val file = displayPath(error.file)
+          ui.buildError(file, error.line, error.message)
+          "$file:${error.line}: ${error.message}"
+        }
+    if (errors.size <= MAX_DISPLAYED_ERRORS) return shown
+    val more = "... and ${errors.size - MAX_DISPLAYED_ERRORS} more errors"
+    ui.status(more)
+    return shown + more
   }
 
   /** A file of this project by its path in it, any other as the compiler named it. */

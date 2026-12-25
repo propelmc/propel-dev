@@ -101,6 +101,7 @@ internal class PropelApiException(
     const val GUEST_CRASHED = "guest_crashed"
     const val INVALID_ARGUMENT = "invalid_argument"
     const val KVM_ENTRY_FAILED = "infra_kvm_entry_failed"
+    const val BOOT_FAILED = "boot_failed"
 
     /** The snapshot was taken on a host that differs from this one, or by another Propel. */
     private const val SNAPSHOT_STALE = "snapshot_stale"
@@ -109,7 +110,7 @@ internal class PropelApiException(
     /** What `details.resource` begins with when a disk is short; its directory follows. */
     private const val DUMP_SPACE = "space for a memory dump in "
 
-    private const val RECIPE_INVALID = "recipe_invalid"
+    const val RECIPE_INVALID = "recipe_invalid"
     private const val DOWNLOAD_FAILED = "download_failed"
 
     /** For an error answer that isn't in Propel's shape. */

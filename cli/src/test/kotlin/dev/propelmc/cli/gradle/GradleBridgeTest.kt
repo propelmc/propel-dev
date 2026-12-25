@@ -105,8 +105,8 @@ class GradleBridgeTest {
     val terminal = RecordingTerminal()
     GradleBridge(tempDir, TerminalUI(terminal)) { BuildJdk.Choice.Missing }
         .use { bridge ->
-          assertEquals(MetadataResult.TaskFailed, bridge.metadata())
-          assertEquals(MetadataResult.TaskFailed, bridge.metadataFast())
+          assertEquals(MetadataResult.TaskFailed(listOf(BuildJdk.MISSING)), bridge.metadata())
+          assertEquals(MetadataResult.TaskFailed(listOf(BuildJdk.MISSING)), bridge.metadataFast())
         }
     assertTrue(terminal.writes.any { BuildJdk.MISSING in it }, "${terminal.writes}")
   }
@@ -317,7 +317,7 @@ class GradleBridgeTest {
 
   @Test
   fun `MetadataResult TaskFailed exposes null via metadataOrNull`() {
-    assertNull(MetadataResult.TaskFailed.metadataOrNull)
+    assertNull(MetadataResult.TaskFailed().metadataOrNull)
   }
 
   // ── The last build ────────────────────────────────────────────────

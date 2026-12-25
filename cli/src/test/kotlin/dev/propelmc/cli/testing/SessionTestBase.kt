@@ -178,6 +178,7 @@ internal abstract class SessionTestBase {
       refreshBase: Boolean = false,
       /** Off, as most tests are about what comes of both layers, whatever is made of them first. */
       smartCold: Boolean = false,
+      debounceMs: Long = 0,
       propel: () -> PropelClient = host::client,
   ): Running {
     val options =
@@ -188,7 +189,7 @@ internal abstract class SessionTestBase {
             freshWorld = freshWorld,
             instant = instant,
             port = port,
-            debounceMs = 0,
+            debounceMs = debounceMs,
             parallelStart = parallelStart,
             layered = layered,
             refreshBase = refreshBase,

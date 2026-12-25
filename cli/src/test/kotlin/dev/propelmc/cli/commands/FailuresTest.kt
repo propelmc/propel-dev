@@ -1,10 +1,16 @@
 package dev.propelmc.cli.commands
 
 import com.google.gson.JsonObject
+import dev.propelmc.cli.config.PropelTomlException
+import dev.propelmc.cli.config.UnsupportedRecipeException
+import dev.propelmc.cli.propel.InvalidPropelHostException
 import dev.propelmc.cli.propel.PropelApiException
 import dev.propelmc.cli.propel.PropelProtocolException
 import dev.propelmc.cli.propel.PropelTooOldException
 import dev.propelmc.cli.propel.PropelUnreachableException
+import dev.propelmc.cli.server.LocalInputException
+import dev.propelmc.cli.session.ServerStartException
+import dev.propelmc.cli.world.WorldException
 import java.io.IOException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -164,5 +170,24 @@ class FailuresTest {
             .last(),
     )
     assertEquals(listOf("disk full"), failure(IOException("disk full"), verbose = true))
+  }
+
+  @Test
+  fun `each error has a code, with which exec ends as Propel Box would`() {
+    val codes =
+        mapOf(
+            api("in_use") to "in_use",
+            PropelUnreachableException("x") to "daemon_unreachable",
+            PropelProtocolException("x") to "version_mismatch",
+            PropelTooOldException(listOf("x")) to "version_mismatch",
+            InvalidPropelHostException("x") to "invalid_argument",
+            ServerStartException("x") to "boot_failed",
+            PropelTomlException("propel.toml", listOf("x")) to "recipe_invalid",
+            UnsupportedRecipeException("x") to "recipe_invalid",
+            LocalInputException("x") to "recipe_invalid",
+            WorldException("x") to "recipe_invalid",
+            IOException("x") to "internal",
+        )
+    assertEquals(codes.values.toList(), codes.keys.map(::errorCodeOf))
   }
 }

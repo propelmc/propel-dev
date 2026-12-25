@@ -191,18 +191,40 @@ It prints what the server logs in answer, also messages that a plugin sends as c
 `--expect` it waits for a line that matches the regular expression and prints that one alone. Use it for
 anything that answers late: without it, the command ends as soon as the log is quiet.
 
-While the session builds or reloads, the command waits for that, so it meets the plugin as you last saved
-it. A command that a reload interrupts is sent to the new server as well.
+It meets the plugin as you last saved it, also right after the save: the session looks at the files first,
+and the command waits for the build and the reload that follow. A command that a reload interrupts is sent
+to the new server as well.
 
-| Option           |                                                          |
-|------------------|----------------------------------------------------------|
-| `--expect REGEX` | wait for a line that matches, and fail without one       |
-| `--timeout DUR`  | how long that may take (`30s`), not counting the session |
-| `--json`         | `{line, expect, matched, lines}`, errors on stderr       |
+If the last save does not get to a server, the command does not run and fails with the reason:
 
-It exits with `0`, or as `propel box` does: `10` when the expected line did not come, `11` when the server
-crashed, `12` when the plugin is on no server because the last reload failed, `13` when Propel's runtime
-does not answer, and `14` for a wrong argument or when no session runs here.
+```
+✗ The last build failed
+  src/main/java/com/example/shop/Shop.java:12: ';' expected
+  The server still runs the code from 3m12s ago. For that, add --allow-old
+```
+
+`--allow-old` sends it to that server all the same, and says on stderr that it did. That is for commands
+that have nothing to do with your code, such as `time set day` while a class is half written. Without a
+server, as after a crash, it fails too.
+
+| Option           |                                                                    |
+|------------------|--------------------------------------------------------------------|
+| `--expect REGEX` | wait for a line that matches, and fail without one                 |
+| `--timeout DUR`  | how long that may take (`30s`), not counting the session           |
+| `--allow-old`    | if the last save did not build, use the server with the older code |
+| `--json`         | `{line, expect, matched, lines}`, errors on stderr                 |
+
+| Exit code |                                                                                    |
+|-----------|------------------------------------------------------------------------------------|
+| `0`       | the command ran, on what was last saved or with `--allow-old`                      |
+| `10`      | the expected line did not come                                                     |
+| `11`      | the server crashed, or could not be made or started                                |
+| `12`      | the last save did not build, or the plugin did not load                            |
+| `13`      | Propel's runtime does not answer, or has no room for the server                    |
+| `14`      | a wrong argument, a `propel.toml` that is refused, or no session here that answers |
+
+What is not watched is not waited for either: after a change in `buildSrc`, in an included build or in
+sources outside `src`, press `s` + Enter first.
 
 ### The first start
 

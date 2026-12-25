@@ -12,6 +12,8 @@ import dev.propelmc.cli.propel.PropelProtocolException
 import dev.propelmc.cli.propel.PropelTooOldException
 import dev.propelmc.cli.propel.PropelUnreachableException
 import dev.propelmc.cli.propel.SpawnRequest
+import dev.propelmc.cli.session.LookRequests
+import dev.propelmc.cli.session.RoundProblem
 import dev.propelmc.cli.session.SessionLock
 import dev.propelmc.cli.session.SessionRecord
 import dev.propelmc.cli.testing.FakePropelHost
@@ -32,9 +34,11 @@ class ExecCommandTest : RenderTestBase() {
   private lateinit var terminal: RecordingTerminal
 
   private var lock: SessionLock? = null
+  private val requests = LookRequests {}.apply { start() }
 
   @AfterEach
   fun endPropel() {
+    requests.close()
     lock?.close()
     host.close()
   }
@@ -61,7 +65,11 @@ class ExecCommandTest : RenderTestBase() {
 
   private fun sessionWith(record: SessionRecord) {
     lock = checkNotNull(SessionLock.take(canonicalTempDir))
-    SessionRecord.Keeper(canonicalTempDir, newUi().first).write(record)
+    write(record)
+  }
+
+  private fun write(record: SessionRecord) {
+    SessionRecord.Keeper(canonicalTempDir, newUi().first, requests.port).write(record)
   }
 
   private fun snapshot(client: PropelClient) =
@@ -135,9 +143,44 @@ class ExecCommandTest : RenderTestBase() {
 
   @Test
   fun `a server that crashed is 11`() {
-    sessionWith(SessionRecord(crashed = true))
+    sessionWith(SessionRecord(problem = RoundProblem("guest_crashed", "The server stopped")))
     assertEquals(11, run("list").statusCode)
-    terminal.assertEmittedInOrder("The server stopped unexpectedly")
+    terminal.assertEmittedInOrder("The server stopped", "The next save starts another server")
+  }
+
+  @Test
+  fun `a build that failed is 12, with the reason and the code that still runs`() {
+    serverThatSays("old")
+    val failed = RoundProblem("build_failed", "The last build failed", listOf("A.java:3: no"))
+    val since = System.currentTimeMillis() - 192_000
+    val id = checkNotNull(SessionRecord.read(canonicalTempDir)?.server)
+    write(SessionRecord(server = id, codeFrom = since, problem = failed))
+
+    assertEquals(12, run("list").statusCode)
+    terminal.assertEmittedInOrder("The last build failed", "A.java:3: no", "The server still runs")
+    terminal.assertViewClosed()
+    val error = json(run("list", "--json").stderr).getAsJsonObject("error")
+    assertEquals("build_failed", error.get("code").asString)
+    assertEquals("The last build failed", error.get("message").asString)
+    // It takes the test a few seconds at the most to get here.
+    val hint = Regex("The server still runs the code from 3m\\d\\ds ago. For that, add --allow-old")
+    assertTrue(hint.matches(error.get("hint").asString), "$error")
+    val lines = error.getAsJsonObject("details").getAsJsonArray("lines")
+    assertEquals(listOf("A.java:3: no"), lines.map { it.asString })
+
+    val old = run("list", "--allow-old")
+    assertEquals(0, old.statusCode)
+    assertEquals("old", printed())
+    val note = Regex("The last build failed, so this is from the code of 3m\\d\\ds ago")
+    assertTrue(note.matches(old.stderr.trim()), old.stderr)
+  }
+
+  @Test
+  fun `with nothing old about it, --allow-old says nothing`() {
+    serverThatSays("new")
+    val result = run("list", "--allow-old")
+    assertEquals("new", printed())
+    assertEquals("", result.stderr)
   }
 
   @Test
@@ -222,8 +265,20 @@ class ExecCommandTest : RenderTestBase() {
         mapOf(
             "expect_not_matched" to 10,
             "timeout" to 10,
+            "boot_failed" to 11,
+            "restore_failed" to 11,
             "guest_crashed" to 11,
+            "step_failed" to 11,
+            "snapshot_stale" to 11,
+            "unsupported_snapshot" to 11,
+            "flush_failed" to 11,
+            "download_failed" to 11,
+            "remote_fetch_failed" to 11,
+            "remote_store_failed" to 11,
+            "server_busy" to 11,
+            "build_failed" to 12,
             "plugin_failed" to 12,
+            "plugin_load_failed" to 12,
             "daemon_unreachable" to 13,
             "unauthorized" to 13,
             "version_mismatch" to 13,
@@ -233,7 +288,10 @@ class ExecCommandTest : RenderTestBase() {
             "infra_kvm_entry_failed" to 13,
             "in_use" to 13,
             "invalid_argument" to 14,
+            "recipe_invalid" to 14,
             "not_found" to 14,
+            "name_conflict" to 14,
+            "durable_ineligible" to 14,
             "internal" to 1,
         )
     assertEquals(expected, expected.mapValues { (code, _) -> ExecCommand.exitCodeOf(code) })

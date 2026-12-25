@@ -66,7 +66,7 @@ class FakeGradleBridge(
   override fun metadataFast(): MetadataResult {
     calls += "metadataFast"
     duringBuild()
-    if (!compiles) return MetadataResult.TaskFailed
+    if (!compiles) return MetadataResult.TaskFailed(listOf(COMPILE_ERROR))
     return nextMetadataFastResult ?: deriveResult(nextMetadataFast)
   }
 
@@ -80,5 +80,10 @@ class FakeGradleBridge(
   override fun doClose() {
     calls += "close"
     // no-op — never opened a real connection
+  }
+
+  companion object {
+    /** What is wrong with the sources when they do not [compiles]. */
+    const val COMPILE_ERROR = "src/main/java/Shop.java:1: ';' expected"
   }
 }

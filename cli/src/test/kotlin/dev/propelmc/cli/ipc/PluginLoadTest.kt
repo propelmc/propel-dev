@@ -30,8 +30,8 @@ class PluginLoadTest {
   @Test
   fun `each way to fail points somewhere else`() {
     assertTrue(failed("Plugin.yml has no main").contains("propel { }"))
-    assertTrue(failed("paper-plugin.yml plugins load at boot").contains("server log"))
-    assertTrue(failed("NoClassDefFoundError").contains("server log"))
+    assertTrue(failed("paper-plugin.yml plugins load at boot").contains("server's log"))
+    assertTrue(failed("NoClassDefFoundError").contains("server's log"))
     assertTrue(loadFailureHint(LoadWaitResult.TimedOut)!!.contains("never reported back"))
     assertTrue(loadFailureHint(LoadWaitResult.ServerExited)!!.contains("crashed"))
   }
