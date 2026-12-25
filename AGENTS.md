@@ -329,6 +329,10 @@ swap in dynamic mode. The server reads those files once, as it starts, and write
 from then on; files put there later would be ignored and overwritten. For the same reason
 `getWorlds()[0]` is the snapshot's empty world there, not the dev world.
 
+**What is saved has to be on the disk when the save returns**: the CLI fetches the files right after it.
+Only `WorldSaver` saves worlds. Paper has had a way to do that with one world since 1.21.4 (`save(true)`; the
+plain `save()` does not wait). Before, `save-all flush` does it with all of them, also with `save-off`.
+
 ### The early server
 
 When a session begins, `build/propel/metadata.json` still has what the last build said. If it says the
@@ -474,6 +478,9 @@ written by hand are fine for edge cases only.
   alone the companion's *tests* depend on `:cli`, and for `AgentAccessTest` on `:agent`.
 - A test that needs a port takes `freePort()`: on macOS, binding port 0 on every address can yield
   one that another program holds on the loopback.
+- `OtherPapersTest` looks up all that the companion calls in the APIs of older and newer Papers than the one
+  it is compiled against. What one of them lacks fails only as it is called. So whoever calls it does without,
+  and is in the test's list. A Paper of another shape goes into the list in `companion-plugin/build.gradle.kts`.
 - MockBukkit stands in for Paper in the companion's tests. It does not show how a real server saves,
   unloads or remaps, so a change there also needs `:cli:liveTest`, on a Paper of each world layout
   (26.3 and 1.21.11). `LiveSessionTest` goes through the steps with a snapshot that is built as a whole,

@@ -1,10 +1,13 @@
 package dev.propelmc.companion.testing
 
 import java.io.File
+import java.util.function.Consumer
+import net.kyori.adventure.text.Component
 import org.bukkit.Material
 import org.bukkit.World
 import org.bukkit.WorldCreator
 import org.bukkit.command.CommandSender
+import org.mockbukkit.mockbukkit.command.ConsoleCommandSenderMock
 import org.mockbukkit.mockbukkit.util.UnsafeValuesMock
 import org.mockbukkit.mockbukkit.world.WorldMock
 
@@ -24,6 +27,12 @@ internal class WorldsServerMock(val root: File, private val modern: Boolean = fa
   /** The server's own commands that were run, in order. MockBukkit has none of them. */
   val commands = mutableListOf<String>()
 
+  /** A server without them says so by its answer. */
+  var hasOwnCommands = true
+
+  /** Whether this is a server of 1.21.4 or later, which can save one world with its chunks. */
+  var savesOneWorld = true
+
   /** Whether this is a server of 1.21.9 or later, which can have another world to respawn in. */
   var hasRespawnWorld = true
 
@@ -34,9 +43,15 @@ internal class WorldsServerMock(val root: File, private val modern: Boolean = fa
 
   override fun dispatchCommand(sender: CommandSender, commandLine: String): Boolean {
     if (!commandLine.startsWith("minecraft:")) return super.dispatchCommand(sender, commandLine)
+    check(sender !== consoleSender) { "every operator would read of it in the chat" }
+    if (!hasOwnCommands) return false
     commands += commandLine
+    if (commandLine == "minecraft:save-all flush" && !savesOneWorld) saved += worlds.map { it.name }
     return true
   }
+
+  override fun createCommandSender(feedback: Consumer<in Component>): CommandSender =
+      object : ConsoleCommandSenderMock() {}
 
   /** Runs as somebody asks for a material from before 1.13, on their thread. */
   @Volatile var onLegacyMaterial: () -> Unit = {}
@@ -99,6 +114,7 @@ internal class WorldsServerMock(val root: File, private val modern: Boolean = fa
     override fun getWorldFolder(): File = folder
 
     override fun save(flush: Boolean) {
+      if (!savesOneWorld) throw NoSuchMethodError("save")
       check(flush) { "an unflushed save returns before the files are written" }
       saved += name
     }
