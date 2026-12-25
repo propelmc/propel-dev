@@ -163,6 +163,7 @@ internal class StartLogTest {
     early.add(LogLine(next = 1, text = lines[0]))
     assertEquals(emptyList<String>(), told)
     early.add(LogLine(next = 2, text = lines[1]))
+    assertEquals(lines.subList(1, 2), told, "nothing else has to come")
     early.add(LogLine(next = 3, text = lines[2]))
     assertEquals(lines.drop(1), told)
   }

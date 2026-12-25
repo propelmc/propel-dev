@@ -177,7 +177,8 @@ internal object Fingerprints {
   private val COMPILER_ANNOTATION_PREFIXES =
       listOf(
           "Lkotlin/Metadata;",
-          "Lkotlin/jvm/internal/",
+          // Also `@JvmStatic` and `@JvmOverloads`, which are for the compiler.
+          "Lkotlin/jvm/",
           "Lorg/jetbrains/annotations/",
           "Ljavax/annotation/",
           "Lorg/checkerframework/",

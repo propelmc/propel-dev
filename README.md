@@ -50,7 +50,8 @@ tested with; `--paper 1.21.11` is another one.
 `propel dev` builds the plugin, starts a server with it and watches the project. A change inside
 method bodies is patched into the running server. Any other change gets a fresh server, with the world,
 the players and the plugin's data as they were, and the data of the plugins that start with it; whoever is
-online is handed over and stays connected.
+online is handed over and stays connected. A change to what only runs as the plugin starts gets a fresh server,
+too, as the running one would never get to it: `onEnable()`, say, and the methods that nothing else calls.
 Only a server of another kind, as after a change to the memory or the version in `propel.toml`, has to
 be joined again.
 

@@ -620,35 +620,7 @@ class ChangeClassifierTest {
     assertEquals(setOf(EscalationKind.LIFECYCLE_BODY), kinds(result))
   }
 
-  // ── Run-once constructors ───────────────────────────────────────────
-
-  @Test
-  fun `a constructor body change on a singleton object is UNSAFE`() {
-    // The Kotlin `object` shape: a static final field of the class's own type, assigned once in
-    // <clinit>, so <init> can never run again.
-    fun singleton(body: (org.objectweb.asm.MethodVisitor) -> Unit) =
-        BytecodeFixtures.generateClass(
-            name = "com/example/Registry",
-            fields =
-                listOf(
-                    Triple(
-                        Opcodes.ACC_STATIC or Opcodes.ACC_FINAL,
-                        "INSTANCE",
-                        "Lcom/example/Registry;",
-                    )
-                ),
-            methods = listOf(MethodSpec("<init>", "()V", body = body)),
-        )
-
-    val result =
-        classify(
-            mapOf("com.example.Registry" to singleton(BytecodeFixtures.bodyReturning(1))),
-            mapOf("com.example.Registry" to singleton(BytecodeFixtures.bodyReturning(2))),
-        )
-
-    assertEquals(RedefineRequirement.UNSAFE, result.requirement)
-    assertEquals(setOf(EscalationKind.LIFECYCLE_BODY), kinds(result))
-  }
+  // ── Constructors ────────────────────────────────────────────────────
 
   @Test
   fun `a constructor body change on an ordinary class is BODY_ONLY`() {

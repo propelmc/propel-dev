@@ -1,6 +1,5 @@
 package dev.propelmc.cli.instant
 
-import org.objectweb.asm.Opcodes
 import org.objectweb.asm.tree.ClassNode
 import org.objectweb.asm.tree.MethodNode
 
@@ -26,9 +25,9 @@ import org.objectweb.asm.tree.MethodNode
  *
  * The lifecycle gate lives here too: changes the JVM would happily redefine but that can never take
  * effect — new/changed annotated methods (registration-driven frameworks scan once), bodies of
- * `onEnable`/`onLoad` on the plugin main class, of run-once constructors, and of `<clinit>`
- * (already ran, never rerun), field changes (existing instances keep default-initialized state) —
- * are UNSAFE with a user-facing description of exactly why.
+ * `onEnable`/`onLoad`, of `<clinit>` and of whatever only they lead to by the [CallGraph] (already
+ * ran, never rerun), field changes (existing instances keep default-initialized state) — are UNSAFE
+ * with a user-facing description of exactly why.
  */
 internal class ChangeClassifier {
 
@@ -47,7 +46,14 @@ internal class ChangeClassifier {
     compareLayout(baseline, candidate, verdict)
     if (!verdict.settled) compareResources(baseline, candidate, verdict)
     if (!verdict.settled) compareRemovedClasses(baseline, candidate, verdict)
-    if (!verdict.settled) compareClasses(baseline, candidate, mainClass, verdict, patches)
+    // By the new code: it is what the running server has once it is patched.
+    val calls by lazy {
+      CallGraph(
+          candidate.classes.values.mapNotNull(Fingerprints::parse),
+          mainClass.replace('.', '/'),
+      )
+    }
+    if (!verdict.settled) compareClasses(baseline, candidate, { calls }, verdict, patches)
 
     // An UNSAFE change-set is never partially applied — drop the payload so no caller can.
     val unsafe = verdict.level == RedefineRequirement.UNSAFE
@@ -112,7 +118,7 @@ internal class ChangeClassifier {
   private fun compareClasses(
       baseline: BuildCandidate,
       candidate: BuildCandidate,
-      mainClass: String,
+      calls: () -> CallGraph,
       verdict: Verdict,
       patches: MutableList<ClassPatch>,
   ) {
@@ -126,7 +132,7 @@ internal class ChangeClassifier {
             "new class ${simple(fqcn)} — a redefine can't introduce it",
         )
       } else if (!oldBytes.contentEquals(newBytes)) {
-        val classVerdict = analyzeClass(fqcn, oldBytes, newBytes, mainClass)
+        val classVerdict = analyzeClass(fqcn, oldBytes, newBytes, calls)
         verdict.merge(classVerdict)
         if (classVerdict.level == RedefineRequirement.BODY_ONLY) {
           patches += ClassPatch(fqcn, baseline.classCrc(fqcn), newBytes)
@@ -141,7 +147,7 @@ internal class ChangeClassifier {
       fqcn: String,
       oldBytes: ByteArray,
       newBytes: ByteArray,
-      mainClass: String,
+      calls: () -> CallGraph,
   ): Verdict {
     val verdict = Verdict()
     val name = simple(fqcn)
@@ -158,7 +164,7 @@ internal class ChangeClassifier {
     // Method comparison is the expensive step (a Textifier dump per method per side); an already
     // UNSAFE class is escalating regardless of what it would find.
     if (verdict.settled) return verdict
-    compareMethods(oldNode, newNode, fqcn, name, mainClass, verdict)
+    compareMethods(oldNode, newNode, name, calls, verdict)
     compareNest(oldNode, newNode, name, verdict)
 
     when (verdict.level) {
@@ -302,9 +308,8 @@ internal class ChangeClassifier {
   private fun compareMethods(
       oldNode: ClassNode,
       newNode: ClassNode,
-      fqcn: String,
       name: String,
-      mainClass: String,
+      calls: () -> CallGraph,
       verdict: Verdict,
   ) {
     val oldMethods = oldNode.methods.associateBy { it.name + it.desc }
@@ -314,9 +319,9 @@ internal class ChangeClassifier {
       val old = oldMethods[key]
       val new = newMethods[key]
       when {
-        old == null -> addedMethodVerdict(new!!, fqcn, name, newNode, mainClass, verdict)
+        old == null -> addedMethodVerdict(new!!, name, newNode, calls, verdict)
         new == null -> removedMethodVerdict(old, name, verdict)
-        else -> retainedMethodVerdict(old, new, fqcn, name, oldNode, mainClass, verdict)
+        else -> retainedMethodVerdict(old, new, name, newNode, calls, verdict)
       }
     }
   }
@@ -330,19 +335,18 @@ internal class ChangeClassifier {
    */
   private fun addedMethodVerdict(
       method: MethodNode,
-      fqcn: String,
       name: String,
       node: ClassNode,
-      mainClass: String,
+      calls: () -> CallGraph,
       verdict: Verdict,
   ) {
     when {
-      method.name == CLINIT ->
+      method.name == CallGraph.CLINIT ->
           verdict.escalate(
               EscalationKind.CLINIT_BODY,
               "static initializer added on $name — it only ever runs once",
           )
-      isRunOnce(method, fqcn, node, mainClass) ->
+      calls().isStart(node.name, method) ->
           verdict.escalate(
               EscalationKind.LIFECYCLE_BODY,
               "${method.name} added on $name — it already ran and won't rerun",
@@ -378,10 +382,9 @@ internal class ChangeClassifier {
   private fun retainedMethodVerdict(
       old: MethodNode,
       new: MethodNode,
-      fqcn: String,
       name: String,
-      oldNode: ClassNode,
-      mainClass: String,
+      node: ClassNode,
+      calls: () -> CallGraph,
       verdict: Verdict,
   ) {
     if (Fingerprints.methodDeclaration(old) != Fingerprints.methodDeclaration(new)) {
@@ -392,53 +395,43 @@ internal class ChangeClassifier {
       return
     }
     if (Fingerprints.body(old) == Fingerprints.body(new)) return
-    if (old.name == CLINIT) {
+    if (old.name == CallGraph.CLINIT) {
       verdict.escalate(
           EscalationKind.CLINIT_BODY,
           "static initializer changed on $name — it only ever runs once",
       )
       return
     }
-    if (isRunOnce(old, fqcn, oldNode, mainClass)) {
-      verdict.escalate(
-          EscalationKind.LIFECYCLE_BODY,
-          "${old.name} changed on $name — it already ran and won't rerun",
-      )
-      return
-    }
-    verdict.raise(RedefineRequirement.BODY_ONLY)
+    val start = calls().onlyFrom(node.name, new)
+    if (start == null) return verdict.raise(RedefineRequirement.BODY_ONLY)
+    val why =
+        if (calls().isStart(node.name, new)) "it already ran and won't rerun"
+        else "it only runs from $start, which won't rerun"
+    verdict.escalate(
+        EscalationKind.LIFECYCLE_BODY,
+        "${wordsFor(new.name)} changed on $name — $why",
+    )
   }
 
-  // ── Run-once predicates ─────────────────────────────────────────────
-
-  /**
-   * Whether [method] can only ever have run once, so redefining its body is a silent no-op: the
-   * plugin main's `onLoad`, `onEnable` and constructor (Bukkit builds one instance per load), and
-   * the constructor of a singleton object (Kotlin's `object` builds `INSTANCE` in `<clinit>`).
-   */
-  private fun isRunOnce(
-      method: MethodNode,
-      fqcn: String,
-      node: ClassNode,
-      mainClass: String,
-  ): Boolean {
-    val onMain = isPluginMain(fqcn, node, mainClass)
-    if (method.name in LIFECYCLE_METHODS && method.desc == "()V" && onMain) return true
-    return method.name == INIT && (onMain || isSingletonObject(node))
-  }
-
-  private fun isPluginMain(fqcn: String, node: ClassNode, mainClass: String): Boolean =
-      fqcn == mainClass || node.superName == JAVA_PLUGIN
-
-  /** A `static final` field of the class's own type — the Kotlin `object` / singleton shape. */
-  private fun isSingletonObject(node: ClassNode): Boolean {
-    val selfDesc = "L${node.name};"
-    return node.fields.any {
-      it.desc == selfDesc &&
-          (it.access and Opcodes.ACC_STATIC) != 0 &&
-          (it.access and Opcodes.ACC_FINAL) != 0
+  /** What the user calls the method [name], as compilers have names of their own for some. */
+  private fun wordsFor(name: String): String {
+    val javac = name.removePrefix("lambda$")
+    return when {
+      name == CallGraph.INIT -> "the constructor or a field's first value"
+      javac != name -> "a lambda of ${placeOf(javac.substringBeforeLast('$'))}"
+      KOTLIN_LAMBDA in name -> "a lambda of ${placeOf(name.substringBefore(KOTLIN_LAMBDA))}"
+      else -> name.removeSuffix("\$default") // Kotlin's, for a parameter's default value.
     }
   }
+
+  /** The method that a lambda is in, by what the compiler names the lambda after. */
+  private fun placeOf(name: String): String =
+      when (name) {
+        "new",
+        "_init_" -> "the constructor"
+        "static" -> "a static initializer"
+        else -> name.removeSuffix("_delegate") // Kotlin's, for `by lazy`.
+      }
 
   private fun simple(fqcn: String): String = fqcn.substringAfterLast('.')
 
@@ -484,10 +477,6 @@ internal class ChangeClassifier {
   }
 
   private companion object {
-    const val CLINIT = "<clinit>"
-    const val INIT = "<init>"
-    const val JAVA_PLUGIN = "org/bukkit/plugin/java/JavaPlugin"
-
-    val LIFECYCLE_METHODS = setOf("onEnable", "onLoad")
+    const val KOTLIN_LAMBDA = "\$lambda$"
   }
 }

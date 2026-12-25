@@ -23,6 +23,7 @@ dependencies {
   implementation(libs.slf4j.nop)
   implementation(libs.jline.terminal)
   implementation(libs.asm)
+  implementation(libs.asm.analysis)
   implementation(libs.asm.util)
   implementation(libs.snakeyaml)
   runtimeOnly(libs.jline.terminal.jni)
