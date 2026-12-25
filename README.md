@@ -46,6 +46,9 @@ dev world is loaded under its own name there, after an empty default world: a pl
 `getWorlds()[0]` for the one that players are in needs `--mode native`. Folia and Fabric only run
 natively, and there the world starts over with every change.
 
+The server has to be Paper 1.19.4 or newer. Propel Dev was tried on 1.19.4, 1.20.4, 1.21.1, 1.21.11 and
+26.3. Before 1.21.4, Paper can only save all worlds at once, which it says in the log at each reload.
+
 The plugins that yours builds on (its `depend` and `softdepend`), and those that build on yours, start
 with it in every fresh server, and what they keep in `plugins/<name>` comes along. Their own start is
 part of every reload that is not a patch. When one of them is stuck with bad data, `d` + Enter gives it

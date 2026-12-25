@@ -45,6 +45,7 @@ class WorldSyncHandler(
 
   private val state = File(serverRoot, PropelDevCompanionPlugin.STATE_DIR)
   private val operators = Operators(server)
+  private val saver = WorldSaver(server)
   private val layout: WorldLayout
     get() = WorldLayout.of(server, serverRoot)
 
@@ -350,8 +351,7 @@ class WorldSyncHandler(
     stopPlugins(request.pluginName)
     server.savePlayers()
     val visited = others.visited()
-    // Paper's plain save() returns before the region files are written.
-    (listOfNotNull(server.getWorld(request.worldName)) + visited.values).forEach { it.save(true) }
+    saver.save(listOfNotNull(server.getWorld(request.worldName)) + visited.values)
     return buildMap {
       if (directory?.isDirectory == true) put(SyncPaths.WORLD, directory)
       visited.forEach { (root, dimension) -> put(root, dimension.worldFolder) }
@@ -364,10 +364,7 @@ class WorldSyncHandler(
   private fun saveLevel(request: HostPullDeltaRequest): Map<String, File> {
     stopPlugins(request.pluginName)
     server.savePlayers()
-    // The scoreboard, the maps and what commands store belong to no world, and only this saves
-    // them. By its full name, as a plugin may have a command of that name too.
-    server.dispatchCommand(server.consoleSender, "minecraft:save-all flush")
-    server.worlds.forEach { it.save(true) }
+    saver.saveLevel()
     return buildMap {
       put(SyncPaths.WORLD, layout.level)
       // Up to 1.21 the nether and the end are beside the level. In it, under the names they have

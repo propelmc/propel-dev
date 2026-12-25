@@ -28,11 +28,11 @@ import org.bukkit.plugin.java.JavaPlugin
  *
  * 1. **ConfiguredPluginClassLoader integration guard** — dev-mode loading relies on Paper's
  *    `JavaPlugin` no-arg ctor calling back into a `ConfiguredPluginClassLoader` (implemented by
- *    [DevPluginClassLoader]) to initialize the plugin. This interface exists only on Paper 1.19.3+.
- *    The guard confirms the interface, the `PluginMeta` type, the 7-arg `JavaPlugin.init` the
- *    loader invokes, and that [DevPluginClassLoader] concretely implements every interface method
- *    (so a future Paper adding a method surfaces as a clear probe failure, not an
- *    AbstractMethodError at load time).
+ *    [DevPluginClassLoader]) to initialize the plugin. Paper has all of that from 1.19.4 on. The
+ *    guard confirms the interface, the `PluginMeta` type, the 7-arg `JavaPlugin.init` the loader
+ *    invokes, and that [DevPluginClassLoader] concretely implements every interface method (so a
+ *    future Paper adding a method surfaces as a clear probe failure, not an AbstractMethodError at
+ *    load time).
  *
  * 2. **The plugin lookup maps** — `Map<String, Plugin>` consulted by `getPlugin(name)`, so that
  *    other plugins find the host-loaded one.
@@ -95,7 +95,7 @@ private constructor(
     private const val REGISTRAR_EVENT_ARITY = 4
 
     private const val VERSION_FLOOR_MESSAGE =
-        "This Paper version predates the plugin-loader API (needs Paper 1.19.3+). Use " +
+        "This Paper version predates the plugin-loader API (needs Paper 1.19.4+). Use " +
             "`propel dev --mode native`."
 
     /**

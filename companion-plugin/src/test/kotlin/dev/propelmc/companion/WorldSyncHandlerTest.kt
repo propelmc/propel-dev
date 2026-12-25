@@ -187,6 +187,21 @@ internal class WorldSyncHandlerTest : WorldSyncTestBase() {
   }
 
   @Test
+  fun `a Paper that cannot save one world saves them all, and the dev world is sent`() {
+    server.savesOneWorld = false
+    push("world/level.dat" to "level", "world/region/a.mca" to "a")
+    loadDevWorld()
+    write("dev/region/a.mca", "A")
+
+    val header =
+        pull("world/level.dat" to "level", "world/region/a.mca" to "a", "ops.json" to "[]\n")
+
+    assertEquals(HostTransferStatus.OK, header.status, header.message)
+    assertEquals(mapOf("world/region/a.mca" to "A"), ipc.files)
+    assertTrue("dev" in server.saved, "${server.saved}")
+  }
+
+  @Test
   fun `a manifest that matches everything leaves nothing to send`() {
     push("world/level.dat" to "level", "ops.json" to "[]")
     loadDevWorld()
