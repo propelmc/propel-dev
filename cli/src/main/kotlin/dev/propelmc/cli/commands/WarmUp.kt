@@ -33,7 +33,7 @@ internal class WarmUp(
     private val environment: PropelEnvironment,
     private val embedded: () -> EmbeddedJars = EmbeddedJars::load,
     private val cache: () -> DevCache = DevCache::ofThisUser,
-    private val tuning: () -> SnapshotTuning = SnapshotTuning::ofThisMachine,
+    private val tuning: () -> SnapshotTuning = SnapshotTuning::ofThisUser,
 ) {
   /**
    * For [recipe]. [hasLock]: whether the project's `propel.lock` says what it pins of that.
@@ -57,7 +57,7 @@ internal class WarmUp(
       }
     } catch (e: CommandFailed) {
       ui.block {
-        warning("The base server was not warmed: ${e.message}")
+        warning("No snapshot was made: ${e.message}")
         (e.lines + e.hints).forEach(::status)
         // With what is wrong in the recipe, it would come to the same.
         if (e.code != PropelApiException.RECIPE_INVALID) {
@@ -88,8 +88,8 @@ internal class WarmUp(
     val began = System.currentTimeMillis()
     val result = warm(warmer, order)
     ui.block {
-      if (result.alreadyWarm) success("Base server already warm")
-      else success("Base server ready", formatDurationMs(System.currentTimeMillis() - began))
+      if (result.alreadyWarm) success("The snapshot is there already")
+      else success("Snapshot ready", formatDurationMs(System.currentTimeMillis() - began))
     }
   }
 
@@ -111,7 +111,7 @@ internal class WarmUp(
       CommandFailed(PropelApiException.RECIPE_INVALID, e.message.orEmpty())
 
   private fun warm(warmer: LayerZeroWarmer, order: SnapshotOrder): WarmResult =
-      ui.spin("Warming the base server...") {
+      ui.spin("Making the snapshot...") {
         propel(ui::spinSubstatus).use { client ->
           warmer.warm(client, order) { progress ->
             progress.msg?.let { ui.spinSubstatus("${progress.phase}: $it") }

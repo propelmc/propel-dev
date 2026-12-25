@@ -30,7 +30,7 @@ class LayerZeroWarmerTest {
   @TempDir lateinit var cacheDir: Path
   private val host = FakePropelHost()
   private val client = host.client()
-  private val tuning = SnapshotTuning(vcpus = 2)
+  private val tuning = SnapshotTuning()
 
   @AfterEach
   fun tearDown() {

@@ -44,7 +44,7 @@ class FailuresTest {
   @Test
   fun `a runtime that is too old is told to update`() {
     assertEquals(
-        listOf("Your Propel runtime is too old for this version of Propel Dev", UPDATE),
+        listOf("This Propel runtime is too old for Propel Dev", UPDATE),
         failure(PropelTooOldException(listOf("blobs"))),
     )
   }
@@ -55,24 +55,35 @@ class FailuresTest {
   }
 
   @Test
-  fun `one that does not answer is for propel doctor`() {
+  fun `one that does not answer is for propel doctor, and one that is not there is to be installed`() {
+    assertEquals(listOf("no answer", DOCTOR), failure(PropelUnreachableException("no answer")))
     assertEquals(
-        listOf("Propel's runtime is not installed", DOCTOR),
-        failure(PropelUnreachableException("Propel's runtime is not installed")),
+        listOf("not there", "Install it with 'propel install dev'"),
+        failure(PropelUnreachableException("not there", isInstalled = false)),
     )
+  }
+
+  @Test
+  fun `a download that failed is worth another try, but not one of what is not there`() {
+    val message = "the download of https://example.org/a.jar failed"
+    fun failed(retryable: Boolean) =
+        failure(PropelApiException(null, "download_failed", message, retryable))
+    assertEquals(listOf(message, "Try again. Is the network up?"), failed(retryable = true))
+    assertEquals(listOf(message), failed(retryable = false))
   }
 
   @Test
   fun `each code about the runtime itself has the propel command that helps`() {
     val expected =
         mapOf(
-            "daemon_unreachable" to listOf("Propel's runtime does not answer", DOCTOR),
-            "unauthorized" to listOf("Propel's runtime does not answer", DOCTOR),
+            "daemon_unreachable" to listOf("The Propel runtime doesn't answer", DOCTOR),
+            "unauthorized" to listOf("The Propel runtime doesn't answer", DOCTOR),
             "infra_kvm_entry_failed" to
-                listOf("Propel's runtime could not start a server on this machine", DOCTOR),
-            "env_unsupported" to listOf("Propel's runtime cannot do this on this machine", DOCTOR),
-            "version_mismatch" to listOf("Propel's runtime and Propel Dev do not match", UPDATE),
-            "not_implemented" to listOf("Your Propel runtime cannot do this yet", UPDATE),
+                listOf("The Propel runtime could not start a server on this machine", DOCTOR),
+            "env_unsupported" to listOf("The Propel runtime can't do this on this machine", DOCTOR),
+            "version_mismatch" to
+                listOf("The Propel runtime and Propel Dev don't fit together", UPDATE),
+            "not_implemented" to listOf("This Propel runtime can't do this yet", UPDATE),
             "in_use" to listOf("Propel is still busy with it", "Try again once it is done"),
         )
     expected.forEach { (code, said) -> assertEquals(said, failure(api(code)), code) }
@@ -157,7 +168,7 @@ class FailuresTest {
           }
         }
     assertEquals(
-        listOf("Propel's runtime does not answer", DOCTOR, "Propel said: $engineWords"),
+        listOf("The Propel runtime doesn't answer", DOCTOR, "Propel said: $engineWords"),
         failure(api("daemon_unreachable"), verbose = true),
     )
   }

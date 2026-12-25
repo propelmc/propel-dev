@@ -69,7 +69,7 @@ class BaseSnapshotsTest {
   private fun snapshots(
       policy: LayerPolicy = LayerPolicy.ALWAYS,
       cache: DevCache = DevCache(cacheDir),
-  ) = BaseSnapshots(project.toPath(), testJars, cache, SnapshotTuning(vcpus = 2), policy)
+  ) = BaseSnapshots(project.toPath(), testJars, cache, SnapshotTuning(), policy)
 
   private fun builder(isBeside: Boolean = false, installMs: Long = 2_000) =
       Builder("builder", isBeside, 0, 2_000, connectMs = 500, installMs = installMs)
@@ -533,8 +533,8 @@ class BaseSnapshotsTest {
         ProjectServers(project.toPath(), DevCache(cacheDir))
             .get(client, recipe(), metadata, dynamic)
     val layers =
-        RecipeSynthesizer(server.jars, SnapshotTuning(vcpus = 2))
-            .layers(server.recipe, metadata, dynamic) as Layering.Layers
+        RecipeSynthesizer(server.jars, SnapshotTuning()).layers(server.recipe, metadata, dynamic)
+            as Layering.Layers
     val lookup = SnapshotLookup()
     val layerZero = LayerZero(project.toPath(), testJars, DevCache(cacheDir), lookup)
     val preparer = LayeredSnapshotPreparer(project.toPath(), layerZero, lookup, makesBoth = true)

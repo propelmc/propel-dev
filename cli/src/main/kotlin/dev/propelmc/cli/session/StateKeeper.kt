@@ -1,8 +1,10 @@
 package dev.propelmc.cli.session
 
+import dev.propelmc.cli.config.path
 import dev.propelmc.cli.ipc.CompanionWire
 import dev.propelmc.cli.ipc.TransferResult
 import dev.propelmc.cli.sync.StateSync
+import dev.propelmc.cli.sync.SyncPaths
 import dev.propelmc.cli.ui.TerminalUI
 import dev.propelmc.cli.util.formatDurationMs
 import dev.propelmc.cli.util.rethrowInterrupt
@@ -82,7 +84,7 @@ internal class StateKeeper(
     }
     if (!isReady) prepare(next.state)
     // Without the companion a server is given nothing, and nothing has to go.
-    if (startOver == StartOver.DEPENDENCIES && next.hasCompanion) forgetDependencies(next.state)
+    if (startOver == StartOver.DEPENDENCIES && next.hasCompanion) forgetDependencies(next)
     keepEverything()
     return true
   }
@@ -109,10 +111,21 @@ internal class StateKeeper(
     }
   }
 
-  private fun forgetDependencies(state: DevState) {
-    val forgotten = state.forgetDependencies(dependencies)
+  private fun forgetDependencies(next: Plan) {
+    val forgotten = next.state.forgetDependencies(dependencies)
     if (forgotten.isEmpty()) ui.status("No other plugin had any data to start over")
     else ui.success("Data of ${forgotten.joinToString()} starts fresh")
+    val kept =
+        next.state.keptOver(next.recipe.files, dependencies = emptyList()).keys.filter {
+          it.path != SyncPaths.OPS
+        }
+    if (kept.isEmpty()) return
+    val plugin = next.metadata.pluginName
+    ui.status(
+        "$plugin keeps its own data, so these are not copied again: " +
+            "${kept.joinToString { it.src }} (if_missing)"
+    )
+    ui.status("${Key.RESET_WORLD.howTo} starts that over as well, and the world")
   }
 
   /**

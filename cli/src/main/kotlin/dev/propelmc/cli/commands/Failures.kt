@@ -112,7 +112,8 @@ internal fun failureOf(
       when (e) {
         is PropelTooOldException -> Failure(PropelTooOldException.MESSAGE, listOf(UPDATE))
         is PropelProtocolException -> Failure(own, listOf(UPDATE))
-        is PropelUnreachableException -> Failure(own, listOf(DOCTOR))
+        is PropelUnreachableException ->
+            Failure(own, listOf(if (e.isInstalled) DOCTOR else INSTALL))
         is PropelApiException -> runtimeFailure(e, os) ?: Failure(own)
         else -> Failure(own)
       }
@@ -169,31 +170,33 @@ internal const val CANCELLED = "cancelled"
 private fun runtimeFailure(e: PropelApiException, os: String): Failure? =
     when (e.code) {
       PropelApiException.DAEMON_UNREACHABLE,
-      PropelApiException.UNAUTHORIZED -> Failure("Propel's runtime does not answer", listOf(DOCTOR))
+      PropelApiException.UNAUTHORIZED ->
+          Failure("The Propel runtime doesn't answer", listOf(DOCTOR))
       PropelApiException.KVM_ENTRY_FAILED ->
-          Failure("Propel's runtime could not start a server on this machine", listOf(DOCTOR))
+          Failure("The Propel runtime could not start a server on this machine", listOf(DOCTOR))
       PropelApiException.ENV_UNSUPPORTED ->
-          Failure("Propel's runtime cannot do this on this machine", listOf(DOCTOR))
+          Failure("The Propel runtime can't do this on this machine", listOf(DOCTOR))
       PropelApiException.VERSION_MISMATCH ->
-          Failure("Propel's runtime and Propel Dev do not match", listOf(UPDATE))
+          Failure("The Propel runtime and Propel Dev don't fit together", listOf(UPDATE))
       PropelApiException.NOT_IMPLEMENTED ->
-          Failure("Your Propel runtime cannot do this yet", listOf(UPDATE))
+          Failure("This Propel runtime can't do this yet", listOf(UPDATE))
       PropelApiException.CAPACITY_EXHAUSTED ->
-          Failure(
-              "Propel has no room for another server",
-              listOf(
-                  when {
-                    e.isOutOfSlots -> STOP_OTHERS
-                    e.isOutOfVmDisk && isMac(os) ->
-                        "Free disk space in Propel's VM, or run 'propel update', which does without that VM"
-                    e.isOutOfDisk -> "Free disk space on this machine"
-                    else -> memoryHint(os)
-                  }
-              ),
-          )
+          Failure("Propel has no room for another server", listOf(roomHint(e, os)))
       PropelApiException.IN_USE ->
           Failure("Propel is still busy with it", listOf("Try again once it is done"))
+      PropelApiException.DOWNLOAD_FAILED ->
+          // Not for a file that isn't there, which another try doesn't find either.
+          if (e.retryable) Failure(e.message.orEmpty(), listOf(NETWORK)) else null
       else -> null
+    }
+
+private fun roomHint(e: PropelApiException, os: String): String =
+    when {
+      e.isOutOfSlots -> STOP_OTHERS
+      e.isOutOfVmDisk && isMac(os) ->
+          "Free disk space in Propel's VM, or run 'propel update', which does without that VM"
+      e.isOutOfDisk -> "Free disk space on this machine"
+      else -> memoryHint(os)
     }
 
 /**
@@ -211,7 +214,9 @@ private fun memoryHint(os: String): String =
 
 private fun isMac(os: String) = os.startsWith("Mac", ignoreCase = true)
 
+private const val NETWORK = "Try again. Is the network up?"
 private const val STOP_OTHERS = "Stop other Propel servers"
 
-internal const val DOCTOR = "'propel doctor' says what is wrong"
+internal const val DOCTOR = "Run 'propel doctor' to see what is wrong"
+internal const val INSTALL = "Install it with 'propel install dev'"
 internal const val UPDATE = "Run 'propel update'"

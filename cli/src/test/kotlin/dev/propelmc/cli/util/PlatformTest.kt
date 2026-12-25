@@ -52,9 +52,9 @@ class PlatformTest {
     Locale.setDefault(Locale.GERMANY)
     try {
       assertEquals("1023 B", Platform.formatSize(1023))
-      assertEquals("1.5 KB", Platform.formatSize(1536))
-      assertEquals("2.0 MB", Platform.formatSize(2L shl 20))
-      assertEquals("3.0 GB", Platform.formatSize(3L shl 30))
+      assertEquals("1.5 KiB", Platform.formatSize(1536))
+      assertEquals("2.0 MiB", Platform.formatSize(2L shl 20))
+      assertEquals("3.0 GiB", Platform.formatSize(3L shl 30))
       assertEquals("1.2s", formatDurationMs(1_234))
     } finally {
       Locale.setDefault(default)

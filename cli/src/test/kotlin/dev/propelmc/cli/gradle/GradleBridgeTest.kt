@@ -50,9 +50,9 @@ class GradleBridgeTest {
     )
 
     bridge.onDownload(
-        event<StatusEvent>(gradle, "getProgress" to 45_000_000L, "getTotal" to 130_000_000L)
+        event<StatusEvent>(gradle, "getProgress" to (45L shl 20), "getTotal" to (130L shl 20))
     )
-    assertTrue(terminal.writes.any { "45 of 130 MB" in it }, "${terminal.writes}")
+    assertTrue(terminal.writes.any { "45 of 130 MiB" in it }, "${terminal.writes}")
     bridge.onDownload(event<FinishEvent>(gradle))
     assertTrue(terminal.writes.any { "starting Gradle 9.4.1" in it }, "${terminal.writes}")
   }

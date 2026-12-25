@@ -67,7 +67,7 @@ internal constructor(
     /** What the builds leave in `.propel`, by their names there. */
     val FILES = listOf(INIT_SCRIPT, BuildErrors.LOG_FILE).map { File(it).name }
 
-    private const val MB = 1_000_000
+    private const val MIB = 1L shl 20
 
     /** The path of the build's root project. */
     private const val ROOT = ":"
@@ -131,7 +131,7 @@ internal constructor(
       is StartEvent -> ui.status("The first build downloads Gradle $version")
       is StatusEvent ->
           if (event.total > 0) {
-            ui.spinSubstatus("${event.progress / MB} of ${event.total / MB} MB")
+            ui.spinSubstatus("${event.progress / MIB} of ${event.total / MIB} MiB")
           }
       is FinishEvent -> ui.spinSubstatus("starting Gradle $version")
     }

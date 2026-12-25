@@ -40,6 +40,8 @@ data class HostLoadReport(
     /** The plugin it builds on that is the reason, as that one did not start. */
     val failedDependency: String? = null,
     val notRunning: List<HostNotRunning> = emptyList(),
+    /** The [LoopbackPorts], once the plugin was loaded. */
+    val loopbackPorts: List<Int> = emptyList(),
 )
 
 /** Another plugin that this server has and does not run. Mirror of the CLI's `NotRunning`. */

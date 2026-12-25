@@ -39,7 +39,7 @@ internal object CompanionWire {
    * installation of plugins into a running server, version 10 when each of those starts, and whose
    * changed data is not kept, version 11 the other plugins that do not run.
    */
-  const val PROTOCOL_VERSION = 11
+  const val PROTOCOL_VERSION = 12
 
   const val STATE_SAVING = "saving"
   const val STATE_BUILDING = "building"

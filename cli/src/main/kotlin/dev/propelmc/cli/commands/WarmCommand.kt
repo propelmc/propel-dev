@@ -30,7 +30,7 @@ internal class WarmCommand(
       option("--refresh", help = "Have propel.toml name Paper's newest build first").flag()
   private val projectDir = File(System.getProperty("user.dir"))
 
-  override fun help(context: Context) = "Prepare the base server ahead of the first start"
+  override fun help(context: Context) = "Make the snapshot ahead of the first start"
 
   override fun act() {
     ui.header(Versions.propelDev())

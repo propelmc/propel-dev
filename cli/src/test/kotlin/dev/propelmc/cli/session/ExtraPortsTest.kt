@@ -2,6 +2,7 @@ package dev.propelmc.cli.session
 
 import dev.propelmc.cli.config.PropelTomlRules
 import dev.propelmc.cli.config.RecipeSynthesizer
+import dev.propelmc.cli.testing.FakeCompanion
 import dev.propelmc.cli.testing.SessionTestBase
 import dev.propelmc.cli.testing.freePort
 import dev.propelmc.cli.testing.loopbackServer
@@ -77,6 +78,26 @@ internal class ExtraPortsTest : SessionTestBase() {
     beginAndWatch(port = number)
     assertReachable(behind = host.live!!.gamePort)
     assertSaid("Port $number is where players join (--port)")
+  }
+
+  @Test
+  fun `a port that only answers inside the server is said to, each time that it comes to that`() {
+    val problem = "Port $number answers only inside the server, as a plugin listens on 127.0.0.1"
+    recipeWith(number)
+    host.behavior = FakeCompanion.Behavior(loopbackPorts = listOf(number, 1))
+    beginAndWatch()
+    assertSaid(problem)
+    assertSaid("Have it listen on 0.0.0.0")
+    assertNotSaid("Port 1 ")
+    val once = timesSaid(problem)
+    round(WATCHING) { save(1, "added") }
+    assertEquals(once, timesSaid(problem), "the second time it is no news")
+
+    host.behavior = FakeCompanion.Behavior()
+    round(WATCHING) { save(1, "another") }
+    host.behavior = FakeCompanion.Behavior(loopbackPorts = listOf(number))
+    round(WATCHING) { save(1, "third") }
+    assertTrue(timesSaid(problem) > once)
   }
 
   @Test

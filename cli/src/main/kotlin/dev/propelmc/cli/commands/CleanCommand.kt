@@ -35,11 +35,11 @@ internal class CleanCommand(
 ) : PropelCommand("clean", ui, environment) {
   private val yes by option("-y", "--yes", help = "Don't ask").flag()
   private val all by
-      option("--all", help = "Everything in .propel: operators and the accepted EULA too").flag()
+      option("--all", help = "The operators and the accepted EULA too, so all of .propel").flag()
   private val projectDir = File(System.getProperty("user.dir"))
   private val stateDir = File(projectDir, STATE_DIR)
 
-  override fun help(context: Context) = "Delete the dev world"
+  override fun help(context: Context) = "Delete the dev world and the data of the plugins in it"
 
   /** Never held while the user thinks: to others it would look as if a session ran. */
   private fun withoutSession(work: () -> Unit) {

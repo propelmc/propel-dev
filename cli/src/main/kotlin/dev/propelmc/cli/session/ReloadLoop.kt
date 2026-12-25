@@ -13,7 +13,6 @@ import dev.propelmc.cli.gradle.ProjectFiles
 import dev.propelmc.cli.gradle.ProjectMetadata
 import dev.propelmc.cli.instant.BaselineTracker
 import dev.propelmc.cli.instant.BuildCandidate
-import dev.propelmc.cli.instant.InstantBanner
 import dev.propelmc.cli.instant.InstantLane
 import dev.propelmc.cli.ipc.CompanionWire
 import dev.propelmc.cli.propel.PropelApiException
@@ -74,6 +73,7 @@ internal class ReloadLoop(
   private val runs = BuildRuns(ui, build, recipe)
   private val buildNotices = BuildNotices(ui, recipe)
   private val notices = PluginNotices(ui, host::split, host::logOf)
+  private val news = ServerNews(ui, host, notices)
   private val problems = Problems(ui)
   private val states =
       StateKeeper(
@@ -116,7 +116,6 @@ internal class ReloadLoop(
 
   /** What was saved with changes to the server, by [Changes.files], and is on no server yet. */
   private val undelivered = mutableSetOf<String>()
-  private var announced: List<Pair<String, String>> = emptyList()
 
   // ── Rounds ──────────────────────────────────────────────────────────
 
@@ -447,16 +446,16 @@ internal class ReloadLoop(
   private fun prepare(next: Plan, isBeside: Boolean): BaseSnapshot {
     val began = System.currentTimeMillis()
     val snapshot =
-        ui.spin("Preparing the base snapshot...") {
+        ui.spin("Preparing the snapshot...") {
           host.snapshot(next, isBeside) { progress ->
             progress.msg?.let { ui.spinSubstatus("${progress.phase}: $it") }
           }
         }
     ui.success(
-        if (snapshot.snapshot.cached) "Base snapshot found" else "Base snapshot built",
+        if (snapshot.snapshot.cached) "Snapshot found" else "Snapshot built",
         since(began),
     )
-    snapshot.notLayered?.let { ui.status("Built as a whole: $it") }
+    snapshot.notLayered?.let { "Built as a whole: $it".lines().forEach(ui::status) }
     if (!snapshot.snapshot.cached) notices.built(next)
     return snapshot
   }
@@ -486,7 +485,7 @@ internal class ReloadLoop(
     val total = since(delivery.began)
     fresh.link.sendStatus(CompanionWire.STATE_READY, duration = total)
     ui.totalTime(total)
-    announce(fresh, plan)
+    news.tell(fresh, made.snapshot, plan, lane.bannerState(fresh.link))
     return PhaseEnd.Watching
   }
 
@@ -502,9 +501,11 @@ internal class ReloadLoop(
     states.dependencies = toInstall.ifEmpty { companion.dependencies - plugin }
     val deployer = Deployer(options.projectDir, companion, plan, made.snapshot, limits)
     val failure = ui.spin("Loading $plugin...", deployer::deploy)
+    fresh.log.pluginRuns(failure == null)
     if (failure == null) {
       ui.success("$plugin loaded", since(began))
       notices.started(fresh.id, plan, made.snapshot, deployer.notRunning)
+      fresh.loopbackPorts = deployer.loopbackPorts
       return true
     }
     if (Thread.interrupted()) throw InterruptedException() // Then that is why.
@@ -518,33 +519,6 @@ internal class ReloadLoop(
   }
 
   // ── What to say ─────────────────────────────────────────────────────
-
-  /** Where to play and how changes get there, whenever that is news. */
-  private fun announce(fresh: DevServer, plan: Plan) {
-    val banner = lane.bannerState(fresh.link)
-    val mode = plan.selection.mode.name.lowercase()
-    val extra = host.ports.extra
-    val lines =
-        listOf("Server:" to host.ports.addressOf(fresh).toString()) +
-            extra.map { "Port ${it.number}:" to it.address.toString() } +
-            listOf(
-                "Plugin:" to "${plan.metadata.pluginName} ${plan.metadata.version}",
-                "Mode:" to
-                    mode +
-                        (if (banner == InstantBanner.Armed) " + instant" else "") +
-                        plan.selection.reason?.let { " ($it)" }.orEmpty(),
-            ) +
-            listOfNotNull(notices.startingWith(plan)?.let { "Start with it:" to it })
-    if (lines == announced) return
-    announced = lines
-    ui.nextSection()
-    for ((label, value) in lines) ui.info(label, value)
-    extra.mapNotNull { it.problem }.forEach(ui::warning)
-    if (plan.hasCompanion && banner is InstantBanner.Unavailable) {
-      ui.warning("Instant is not available: ${banner.reason}. Every change takes a full reload")
-    }
-    if (!plan.hasCompanion) ui.warning("The world starts over with every change in this mode")
-  }
 
   /** Whoever saves a file that is only copied where it is missing may wait for it to show. */
   private fun sayWhatIsKept(plan: Plan) {

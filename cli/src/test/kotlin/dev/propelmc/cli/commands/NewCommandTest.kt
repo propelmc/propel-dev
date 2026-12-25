@@ -50,17 +50,17 @@ class NewCommandTest : RenderTestBase() {
   // ── With --warm ─────────────────────────────────────────────────────
 
   @Test
-  fun `the base server can be made right away, and is the one that the project needs`() {
+  fun `the snapshot can be made right away, and is the one that the project needs`() {
     FakePropelHost().use { host ->
       val (cmd, t) = newCommand(isTty = false, host = host)
       assertEquals(0, cmd.exitCode("shop", "--eula", "--warm", "--paper", "26.3"))
-      t.assertEmittedInOrder("Shop is ready", "Base server ready", "propel")
+      t.assertEmittedInOrder("Shop is ready", "Snapshot ready", "propel")
       t.assertViewClosed()
       assertTrue(isLayerZero(host.recipes.single()))
 
       val (again, told) = newCommand(isTty = false, host = host)
       assertEquals(0, again.exitCode("other", "--eula", "--warm", "--paper", "26.3"))
-      told.assertEmittedInOrder("Base server already warm")
+      told.assertEmittedInOrder("The snapshot is there already")
       assertEquals(1, host.recipes.size)
     }
   }
@@ -72,7 +72,7 @@ class NewCommandTest : RenderTestBase() {
       assertEquals(0, cmd.exitCode("shop", "--warm"))
       t.assertEmittedInOrder(
           "Shop is ready",
-          "not warmed: The Minecraft EULA isn't accepted",
+          "No snapshot was made: The Minecraft EULA isn't accepted",
           "with eula = true in propel.toml",
       )
       assertEquals(false, recipe("shop").server.eula)
@@ -87,7 +87,7 @@ class NewCommandTest : RenderTestBase() {
       val wasRaw = mutableListOf<Boolean>()
       host.buildProblem = { _ -> null.also { wasRaw += t.isRaw } }
       assertEquals(0, cmd.exitCode("--warm"))
-      t.assertEmittedInOrder("My Plugin is ready", "Base server ready")
+      t.assertEmittedInOrder("My Plugin is ready", "Snapshot ready")
       assertEquals(1, t.rawModeEntries)
       assertEquals(listOf(false), wasRaw, "Ctrl-C ends it")
     }
@@ -97,7 +97,11 @@ class NewCommandTest : RenderTestBase() {
   fun `the project is there also when Propel is not`() {
     val (cmd, t) = newCommand()
     assertEquals(0, cmd.exitCode("shop", "--eula", "--warm"))
-    t.assertEmittedInOrder("Shop is ready", "not warmed: Propel is not set up", "propel doctor")
+    t.assertEmittedInOrder(
+        "Shop is ready",
+        "No snapshot was made: Propel is not set up",
+        "propel doctor",
+    )
     assertTrue(file("shop/propel.toml").isFile)
   }
 

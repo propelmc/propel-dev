@@ -46,9 +46,9 @@ internal class PropelDevSessionTest : SessionTestBase() {
     assertTrue(serverHas().keys.any { it.startsWith("build/classes/0/com/example/shop/Shop") })
     for (text in
         listOf(
-            "Base snapshot built",
+            "Snapshot built",
             "Shop loaded",
-            "127.0.0.1:${server.gamePort.localPort}",
+            "Join:  127.0.0.1:${server.gamePort.localPort}",
             "dynamic + instant",
             "s + Enter",
         )) assertSaid(text)
@@ -85,7 +85,7 @@ internal class PropelDevSessionTest : SessionTestBase() {
 
     beginAndWatch()
     assertEquals("spawn snp_1", host.events.first(), "it knows the snapshot by its id")
-    assertSaid("Base snapshot found")
+    assertSaid("Snapshot found")
     assertTrue("refresh" in host.events, host.events.toString())
     assertEquals("a house", serverHas()["world/region/r.0.0.mca"])
     assertEquals("edited in the game", serverHas()["plugins/Shop/config.yml"])
@@ -196,9 +196,14 @@ internal class PropelDevSessionTest : SessionTestBase() {
   }
 
   @Test
-  fun `without a terminal, nobody is told about keys`() {
+  fun `without a terminal, it is said once that there are no keys, and what else there is`() {
     round(WATCHING) { begin(isTty = false) }
     assertNotSaid("s + Enter")
+    assertSaid("There is no terminal here, and so no keys: save a file to reload")
+    assertSaid("start with --fresh-world")
+    val once = timesSaid("no terminal here")
+    round(WATCHING) { save(1, "added") }
+    assertEquals(once, timesSaid("no terminal here"))
   }
 
   @Test

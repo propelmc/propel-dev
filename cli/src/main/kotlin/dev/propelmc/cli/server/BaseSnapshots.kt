@@ -38,7 +38,7 @@ internal class BaseSnapshots(
     private val projectDir: Path,
     embedded: EmbeddedJars,
     private val cache: DevCache,
-    private val tuning: SnapshotTuning,
+    val tuning: SnapshotTuning,
     private val policy: LayerPolicy,
 ) {
   private val servers = ProjectServers(projectDir, cache)

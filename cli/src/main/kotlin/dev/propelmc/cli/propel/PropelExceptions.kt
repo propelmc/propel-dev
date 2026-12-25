@@ -119,8 +119,12 @@ internal class PropelApiException(
 }
 
 /** No Propel daemon answers: nothing listens, what does isn't Propel, or it went quiet. */
-internal class PropelUnreachableException(message: String, cause: Throwable? = null) :
-    PropelException(message, cause)
+internal class PropelUnreachableException(
+    message: String,
+    cause: Throwable? = null,
+    /** False when there is no runtime on this machine that could. */
+    val isInstalled: Boolean = true,
+) : PropelException(message, cause)
 
 /** Propel answered, but with something this build of propel-dev can't read. */
 internal class PropelProtocolException(message: String, cause: Throwable? = null) :
@@ -129,6 +133,6 @@ internal class PropelProtocolException(message: String, cause: Throwable? = null
 /** The runtime lacks [missing], which Propel Dev cannot do without ([Features.REQUIRED]). */
 internal class PropelTooOldException(val missing: List<String>) : PropelException(MESSAGE) {
   companion object {
-    const val MESSAGE = "Your Propel runtime is too old for this version of Propel Dev"
+    const val MESSAGE = "This Propel runtime is too old for Propel Dev"
   }
 }

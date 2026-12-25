@@ -291,7 +291,7 @@ class PropelConnectionTest {
               )
               .open()
         }
-    assertEquals("Propel's runtime speaks version 2 of its API, Propel Dev speaks 1", e.message)
+    assertEquals("The Propel runtime speaks version 2 of its API, Propel Dev speaks 1", e.message)
   }
 
   @Test
@@ -346,11 +346,11 @@ class PropelConnectionTest {
             .message
 
     assertEquals(
-        "Propel's runtime did not start (it exited with 8)",
+        "The Propel runtime didn't start (it exited with 8)",
         message(Processes.Result(8, "", "error: something\n{\"no\": \"error\"}\n")),
     )
     assertEquals(
-        "Propel's runtime did not start: it did not finish within 600 s",
+        "The Propel runtime didn't start: it did not finish within 600 s",
         message(Processes.Result(-1, "", "it did not finish within 600 s")),
     )
   }
@@ -360,11 +360,13 @@ class PropelConnectionTest {
     val none = PropelEnvironment(mapOf("PATH" to "$temp")::get, "Linux")
     val e = assertThrows(PropelUnreachableException::class.java) { PropelConnection(none).open() }
     assertEquals(PropelConnection.NOT_INSTALLED, e.message)
+    assertFalse(e.isInstalled)
 
     val broken = environment("PROPEL_ENGINE" to "$temp/none")
     val run =
         assertThrows(PropelUnreachableException::class.java) { PropelConnection(broken).open() }
-    assertTrue(run.message!!.startsWith("Propel's runtime could not be run"), run.message)
+    assertTrue(run.message!!.startsWith("The Propel runtime can't be run"), run.message)
+    assertTrue(run.isInstalled)
   }
 
   // ── The command ─────────────────────────────────────────────────────

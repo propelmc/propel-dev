@@ -45,12 +45,12 @@ class InitCommandTest : RenderTestBase() {
   // ── With --warm ─────────────────────────────────────────────────────
 
   @Test
-  fun `the base server can be made right away`() {
+  fun `the snapshot can be made right away`() {
     write("build.gradle.kts", ktsBuild)
     FakePropelHost().use { host ->
       val (cmd, t) = newCommand(isTty = false, host = host)
       assertEquals(0, cmd.exitCode("--eula", "--warm"))
-      t.assertEmittedInOrder("Propel Dev is set up", "Base server ready")
+      t.assertEmittedInOrder("Propel Dev is set up", "Snapshot ready")
       t.assertViewClosed()
       assertTrue(isLayerZero(host.recipes.single()))
       assertEquals("paper@1.21.4#133", PropelTomlReader.read(host.recipes.single()).server.type)
@@ -63,7 +63,7 @@ class InitCommandTest : RenderTestBase() {
     FakePropelHost().use { host ->
       val (cmd, t) = newCommand(isTty = false, host = host)
       assertEquals(0, cmd.exitCode("--warm"))
-      t.assertEmittedInOrder("is set up", "not warmed: The Minecraft EULA isn't accepted")
+      t.assertEmittedInOrder("is set up", "No snapshot was made: The Minecraft EULA isn't accepted")
       assertEquals(false, recipe().server.eula)
       assertEquals(emptyList<String>(), host.calls)
 
@@ -77,7 +77,7 @@ class InitCommandTest : RenderTestBase() {
       write("propel.toml", file("propel.toml").readText().replace("eula = false", "eula = true"))
       val (accepted, told) = newCommand(host = host)
       assertEquals(0, accepted.exitCode("--warm"))
-      told.assertEmittedInOrder("Base server already warm")
+      told.assertEmittedInOrder("The snapshot is there already")
     }
   }
 
@@ -86,13 +86,20 @@ class InitCommandTest : RenderTestBase() {
     write("build.gradle.kts", ktsBuild)
     val (cmd, t) = newCommand()
     assertEquals(0, cmd.exitCode("--eula", "--warm"))
-    t.assertEmittedInOrder("is set up", "not warmed: Propel is not set up", "propel dev warm")
+    t.assertEmittedInOrder(
+        "is set up",
+        "No snapshot was made: Propel is not set up",
+        "propel dev warm",
+    )
 
     write("propel.toml", "[server]\ntype = \"folia@1.21.11\"\neula = true\n")
     FakePropelHost().use { host ->
       val (folia, told) = newCommand(host = host)
       assertEquals(0, folia.exitCode("--warm"))
-      told.assertEmittedInOrder("is set up", "not warmed: folia cannot load a plugin late")
+      told.assertEmittedInOrder(
+          "is set up",
+          "No snapshot was made: folia cannot load a plugin late",
+      )
       assertFalse(told.writes.any { "propel dev warm" in it }, "it would not help")
       assertEquals(emptyList<String>(), host.calls)
     }
@@ -106,7 +113,7 @@ class InitCommandTest : RenderTestBase() {
       fun assertNotWarmed(reason: String) {
         val (cmd, t) = newCommand(host = host)
         assertEquals(0, cmd.exitCode("--warm"), "it is set up all the same")
-        t.assertEmittedInOrder("is set up", "not warmed: $reason")
+        t.assertEmittedInOrder("is set up", "No snapshot was made: $reason")
         assertFalse(t.writes.any { "propel dev warm" in it }, reason)
         assertEquals(emptyList<String>(), host.calls)
       }

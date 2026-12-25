@@ -28,7 +28,7 @@ internal fun testWarmUp(
         environment,
         { testJars },
         { DevCache(cacheDir) },
-        { SnapshotTuning(vcpus = 2) },
+        { SnapshotTuning() },
     )
 
 /** What PaperMC would say of any version. */

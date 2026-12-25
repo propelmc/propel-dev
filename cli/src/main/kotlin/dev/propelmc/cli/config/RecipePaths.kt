@@ -5,11 +5,11 @@ internal object RecipePaths {
 
   /** Whether [path] stays inside the project: relative, and no `..`. */
   fun isConfined(path: String): Boolean =
-      path.isNotBlank() &&
-          !path.startsWith('/') &&
-          !path.startsWith('\\') &&
-          !DRIVE.containsMatchIn(path) &&
-          path.split('/', '\\').none { it == ".." }
+      path.isNotBlank() && !isAbsolute(path) && path.split('/', '\\').none { it == ".." }
+
+  /** Whether [path] is one of the whole machine, be it a Windows one. */
+  fun isAbsolute(path: String): Boolean =
+      path.startsWith('/') || path.startsWith('\\') || DRIVE.containsMatchIn(path)
 
   /**
    * [path] in the one form paths are compared in (`./a//b/` is `a/b`), or null when it is empty,

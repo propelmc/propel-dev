@@ -33,6 +33,7 @@ class ProjectMetadataTest {
         """
         name: My Shop
         main: com.acme.shop.Shop
+        prefix: Market Hall
         version: 1
         load: startup
         depend: [Vault]
@@ -44,6 +45,7 @@ class ProjectMetadataTest {
     val metadata = read("plugin.yml" to yml)!!
     assertEquals("com.acme.shop.Shop", metadata.mainClass)
     assertTrue(metadata.startsEarly)
+    assertEquals("Market Hall", metadata.logPrefix)
     assertEquals(
         PluginDescriptor(
             "My_Shop",

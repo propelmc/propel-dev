@@ -62,13 +62,13 @@ class WarmCommandTest : RenderTestBase() {
     val recipe = writeRecipe().readText()
     val (cmd, t) = newCommand()
     assertEquals(0, cmd.exitCode())
-    t.assertEmittedInOrder("paper@26.3", "Base server ready")
+    t.assertEmittedInOrder("paper@26.3", "Snapshot ready")
     t.assertViewClosed()
     assertTrue(isLayerZero(host.recipes.single()))
 
     val (again, told) = newCommand()
     assertEquals(0, again.exitCode())
-    told.assertEmittedInOrder("Base server already warm")
+    told.assertEmittedInOrder("The snapshot is there already")
     assertEquals(1, host.recipes.size)
     assertEquals(recipe, file("propel.toml").readText())
     assertEquals(listOf("propel.toml"), canonicalTempDir.list()!!.toList())
@@ -79,7 +79,7 @@ class WarmCommandTest : RenderTestBase() {
     writeRecipe()
     val (cmd, t) = newCommand()
     assertEquals(0, cmd.exitCode("-q"))
-    t.assertEmittedInOrder("Base server ready")
+    t.assertEmittedInOrder("Snapshot ready")
     assertFalse(t.writes.any { "Server:" in it }, "${t.writes}")
   }
 
@@ -108,7 +108,8 @@ class WarmCommandTest : RenderTestBase() {
     write("propel.toml", "# ours\n[server]\ntype = \"$type\" # Paper\neula = true\n")
     val (cmd, t) = newCommand()
     assertEquals(0, cmd.exitCode("--refresh"))
-    t.assertEmittedInOrder(*said, "Base server")
+    t.assertEmittedInOrder(*said)
+    assertTrue("snapshot" in t.raw.lowercase(), t.raw)
     val built = PropelTomlReader.read(host.recipes.last()).server.type
     val text = file("propel.toml").readText()
     assertEquals("# ours\n[server]\ntype = \"$built\" # Paper\neula = true\n", text)
@@ -216,7 +217,7 @@ class WarmCommandTest : RenderTestBase() {
   fun `without a project it is the server that one would be created with`() {
     val (cmd, t) = newCommand()
     assertEquals(0, cmd.exitCode("--paper", "26.2", "--eula"))
-    t.assertEmittedInOrder("paper@26.2", "Base server ready")
+    t.assertEmittedInOrder("paper@26.2", "Snapshot ready")
 
     write(
         "propel.toml",
@@ -224,7 +225,7 @@ class WarmCommandTest : RenderTestBase() {
     )
     val (inProject, told) = newCommand()
     assertEquals(0, inProject.exitCode())
-    told.assertEmittedInOrder("Base server already warm")
+    told.assertEmittedInOrder("The snapshot is there already")
   }
 
   @Test
@@ -244,7 +245,7 @@ class WarmCommandTest : RenderTestBase() {
     leaveBuild(canonicalTempDir, shopMetadata().copy(paperVersion = "26.2"))
     val (cmd, t) = newCommand()
     assertEquals(0, cmd.exitCode("--eula"))
-    t.assertEmittedInOrder("paper@26.2", "Base server ready")
+    t.assertEmittedInOrder("paper@26.2", "Snapshot ready")
     assertFalse(t.writes.any { "No Paper version found" in it })
   }
 
@@ -253,7 +254,7 @@ class WarmCommandTest : RenderTestBase() {
     write("build.gradle.kts", "plugins { id(\"our-conventions\") }")
     val (cmd, t) = newCommand()
     assertEquals(0, cmd.exitCode("--eula"))
-    t.assertEmittedInOrder("No Paper version found in the build", "--paper", "Base server ready")
+    t.assertEmittedInOrder("No Paper version found in the build", "--paper", "Snapshot ready")
   }
 
   @Test
@@ -339,6 +340,6 @@ class WarmCommandTest : RenderTestBase() {
     assertEquals(11, cmd.exitCode())
     t.assertEmittedInOrder("it did not start", "line 6.", "line 20.", "server.type: none")
     assertFalse(t.writes.any { "line 5." in it }, "only the last of it")
-    assertFalse(t.writes.any { "Base server ready" in it })
+    assertFalse(t.writes.any { "Snapshot ready" in it })
   }
 }

@@ -72,7 +72,7 @@ class CleanCommandTest : RenderTestBase() {
     assertTrue(file("propel.toml").isFile)
     t.assertEmittedInOrder(
         "This will delete:",
-        "dev-world/  2.0 KB",
+        "dev-world/  2.0 KiB",
         "seed-world.sha256  3 B",
         "Kept: logs/, ops.json. Use --all",
         "Deleted dev-world/",

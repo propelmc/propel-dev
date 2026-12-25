@@ -100,6 +100,9 @@ internal class ServerHost(
    */
   @Volatile private var successor: Instance? = null
 
+  val tuning
+    get() = snapshots.tuning
+
   /**
    * Makes the layer 0 of [BaseSnapshot.toWarm] while a server runs. Whatever the session itself
    * wants of Propel comes first, so a [snapshot] and a [spawn] end it.
@@ -309,8 +312,12 @@ internal class ServerHost(
       spawn(it, base, plan, capacityMs = if (isDue) 0 else limits.capacityMs)
     }
     try {
-      // The plugin was already there when the snapshot was taken, so it has said something.
-      attach(instance, plan.hasCompanion, logFrom = if (plan.isNative) 0 else null)
+      if (!plan.isNative) attach(instance, plan.hasCompanion)
+      else {
+        // The plugin was already there when the snapshot was taken, so it has said something.
+        val end = base.snapshot.stats.snapshotLogOffset.takeUnless { ui.verbose } ?: 0
+        attach(instance, plan.hasCompanion, plan.metadata, end)
+      }
     } catch (e: IOException) {
       e.rethrowInterrupt()
       killAll() // It runs, and nobody can use it.
@@ -373,16 +380,18 @@ internal class ServerHost(
   private fun attach(
       instance: Instance,
       withCompanion: Boolean,
-      logFrom: Long? = null,
+      plugin: ProjectMetadata? = null,
+      startEnd: Long = 0,
   ): DevServer {
     ports.check(instance)
     val game =
         instance.forwarded(PropelTomlRules.GAME_PORT)
             ?: throw ServerStartException("Propel does not forward the game port")
-    val log = ServerLog({ client }, instance.id, ui, logFrom)
+    val log = ServerLog({ client }, instance.id, ui, plugin, startEnd)
     var attached = false
     try {
       val companion = if (withCompanion) connectTo(instance, log) else null
+      if (companion == null) log.pluginRuns(true)
       attached = true
       ports.leadTo(instance, game, withCompanion)
       return DevServer(instance.id, game, log, companion)

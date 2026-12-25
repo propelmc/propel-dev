@@ -71,7 +71,7 @@ internal abstract class SessionTestBase {
   protected open val embedded: EmbeddedJars
     get() = testJars
 
-  protected open val tuning = SnapshotTuning(vcpus = 2)
+  protected open val tuning = SnapshotTuning()
 
   /** For anything that a test waits for. */
   protected open val patienceMs = 10_000L
@@ -251,6 +251,9 @@ internal abstract class SessionTestBase {
 
   protected fun warmers() =
       Thread.getAllStackTraces().keys.filter { it.name == BackgroundLayerWarmer.THREAD }
+
+  /** The files of the state that the server has. */
+  protected fun stateOf() = serverHas().keys.filterNot { it.startsWith("build/") }.toSet()
 
   protected fun assertSaid(text: String) =
       assertTrue(screen.writes.any { text in it }, "\"$text\" is not in:\n${screen.raw}")

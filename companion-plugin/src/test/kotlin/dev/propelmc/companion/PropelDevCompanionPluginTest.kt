@@ -27,6 +27,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import org.mockbukkit.mockbukkit.MockBukkit
 import org.spigotmc.WatchdogThread
@@ -162,14 +164,31 @@ class PropelDevCompanionPluginTest {
     for (name in listOf("Shop", "Other")) {
       server.pluginManager.disablePlugin(MockBukkit.createMockPlugin(name))
     }
+    val answer = answerToLoad()
+    assertTrue(answer.contains("\"notRunning\":[{\"name\":\"Other\"}]"), answer)
+  }
+
+  @Test
+  @EnabledOnOs(OS.LINUX)
+  fun `and the ports that only the server itself gets to`() {
+    metadata.publish(version = 1)
+    MockBukkit.createMockPlugin("Shop")
+    ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { web ->
+      val answer = answerToLoad()
+      val ports = answer.substringAfter("\"loopbackPorts\":[").substringBefore("]").split(",")
+      assertTrue("${web.localPort}" in ports, answer)
+    }
+  }
+
+  private fun answerToLoad(): String {
+    lateinit var answer: String
     connected("secret") { _, socket ->
       val reader = socket.inputStream.bufferedReader()
       socket.send("""{"type":"load","requestId":"l1","pluginName":"Shop"}""")
-
       assertTrue(lineWhileTicking(reader).contains("\"loadProgress\""))
-      val answer = lineWhileTicking(reader)
-      assertTrue(answer.contains("\"notRunning\":[{\"name\":\"Other\"}]"), answer)
+      answer = lineWhileTicking(reader)
     }
+    return answer
   }
 
   @Test

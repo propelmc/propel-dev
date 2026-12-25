@@ -51,6 +51,10 @@ internal data class LoadReport(
     /** The plugin it builds on that is the reason, as that one did not start. */
     val failedDependency: String? = null,
     val notRunning: List<NotRunning> = emptyList(),
+    /**
+     * The ports that the server listens on for itself alone, so that no forwarded one gets there.
+     */
+    val loopbackPorts: List<Int> = emptyList(),
 )
 
 /** Another plugin that the server has and does not run. Mirror of its `HostNotRunning`. */

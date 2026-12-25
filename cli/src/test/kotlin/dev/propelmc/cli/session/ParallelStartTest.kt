@@ -82,8 +82,7 @@ internal class ParallelStartTest : SessionTestBase() {
     assertEquals("world", host.live!!.metadata!!.get("dev_world").asString)
     assertEquals("a house", serverHas()["world/region/r.0.0.mca"])
     val said =
-        listOf("Build succeeded", "Base snapshot found", "Server started", "Shop loaded").map { text
-          ->
+        listOf("Build succeeded", "Snapshot found", "Server started", "Shop loaded").map { text ->
           drawn.indexOfFirst { text in it }
         }
     assertTrue(said.all { it >= 0 } && said == said.sorted(), "$said:\n${screen.raw}")
@@ -228,7 +227,7 @@ internal class ParallelStartTest : SessionTestBase() {
     whileItStarts { host.live!!.log("[12:00:00 INFO]: an early word") }
     round(WAITING) { begin() }
     assertEquals(listOf("spawn snp_1", "kill"), servers())
-    for (text in listOf("an early word", "Server started", "Base snapshot")) {
+    for (text in listOf("an early word", "Server started", "Snapshot")) {
       assertTrue(drawn.none { text in it }, screen.raw)
     }
     gradle.compiles = true

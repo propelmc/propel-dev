@@ -30,7 +30,7 @@ internal class SessionServices(
     val embedded: EmbeddedJars = EmbeddedJars.load(),
     val limits: SessionLimits = SessionLimits(),
     val cache: DevCache = DevCache.ofThisUser(),
-    val tuning: SnapshotTuning = SnapshotTuning.ofThisMachine(),
+    val tuning: SnapshotTuning = SnapshotTuning.ofThisUser(),
 )
 
 /**
@@ -328,7 +328,11 @@ internal class PropelDevSession(
   }
 
   private fun nameKeys(dependencies: List<String>) {
-    if (!prompts.isInteractive) return
+    if (!prompts.isInteractive) {
+      ui.hint("There is no terminal here, and so no keys: save a file to reload")
+      ui.hint("For a new world and new data, start with --fresh-world. 'kill' ends the session")
+      return
+    }
     val (swap, reset) = Key.SWAP.howTo to Key.RESET_WORLD.howTo
     ui.hint("$swap: fresh server   $reset: new world and data   Ctrl-C: stop")
     if (dependencies.isEmpty()) return

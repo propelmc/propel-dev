@@ -1,10 +1,10 @@
 package dev.propelmc.cli.session
 
-import dev.propelmc.cli.config.HumanDuration
 import dev.propelmc.cli.propel.ExecRequest
 import dev.propelmc.cli.propel.ExecResult
 import dev.propelmc.cli.propel.PropelApiException
 import dev.propelmc.cli.propel.PropelClient
+import dev.propelmc.cli.util.formatAge
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -151,7 +151,6 @@ internal class RunningServer(
     const val ALLOW_OLD = "--allow-old"
     private const val LOOK_MS = 50L
     private const val WORK_MS = 5_000L
-    private const val SECOND_MS = 1_000L
 
     /** The session looks that often, and may have to ask Propel then. */
     private val NEWS_MS = SessionLimits().watchMs + 2_500L
@@ -159,10 +158,9 @@ internal class RunningServer(
     private val NOTHING_RUNS =
         RoundProblem(RoundProblem.PLUGIN_FAILED, "The plugin is not running on any server")
 
-    /** How long ago [since] was, to the second. */
+    /** How long ago [since] was. */
     fun ageOf(since: Long?): String {
-      val seconds = (System.currentTimeMillis() - (since ?: 0)).coerceAtLeast(0) / SECOND_MS
-      return "${HumanDuration(seconds * SECOND_MS)} ago"
+      return "${formatAge(System.currentTimeMillis() - (since ?: 0))} ago"
     }
   }
 }

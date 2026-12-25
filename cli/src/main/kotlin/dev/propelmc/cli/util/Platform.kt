@@ -57,9 +57,9 @@ internal object Platform {
 
   fun formatSize(bytes: Long): String =
       when {
-        bytes >= BYTES_PER_GB -> "%.1f GB".format(Locale.US, bytes / BYTES_PER_GB)
-        bytes >= BYTES_PER_MB -> "%.1f MB".format(Locale.US, bytes / BYTES_PER_MB)
-        bytes >= BYTES_PER_KB -> "%.1f KB".format(Locale.US, bytes / BYTES_PER_KB)
+        bytes >= BYTES_PER_GB -> "%.1f GiB".format(Locale.US, bytes / BYTES_PER_GB)
+        bytes >= BYTES_PER_MB -> "%.1f MiB".format(Locale.US, bytes / BYTES_PER_MB)
+        bytes >= BYTES_PER_KB -> "%.1f KiB".format(Locale.US, bytes / BYTES_PER_KB)
         else -> "$bytes B"
       }
 }

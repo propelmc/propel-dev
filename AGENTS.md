@@ -56,7 +56,8 @@ logic in `buildSrc/`.
     and `PluginClassifier` read from the plugins' jars which of them have to wait for their data and
     when they start, `PluginStart` whether the
     server has to start twice for them, and `Layering` whether it can do without them at first.
-    `SnapshotTuning` is what the recipe leaves open.
+    `SnapshotTuning` is what the recipe leaves open and Propel's own default doesn't suit. A default that a
+    plugin can feel is otherwise Propel's, and one that isn't is told in every session (`serverLine`).
   - `gradle/`: `GradleBridge` runs the user's build through the Gradle Tooling API, with
     `propel-dev.init.gradle` as an init script. That one adds the tasks `propelMetadata` and
     `propelMetadataFast` to the project, which write `build/propel/metadata.json`: where the build puts
@@ -88,7 +89,8 @@ logic in `buildSrc/`.
     by a name that only this project uses and that ends with its directory's), `StateKeeper` fetches the state from the old server and
     makes it ready for the next, `Deployer` brings state and plugin into that one. `PluginNotices`
     says once per session whose data is lost, and who cannot run. `BuildNotices` says what a build that
-    worked still leaves open: a guessed Paper version, a library that Gradle did not find.
+    worked still leaves open: a guessed Paper version, a library that Gradle did not find. `ServerNews`
+    says where to play and on what (`serverLine`), whenever that is not as it was.
     `ServerPorts` is where the server is on this machine: Propel picks the numbers that it forwards to,
     so `--port` and each of the recipe's `network.ports` have a `PortRelay` that outlives the servers.
     `SessionRecord` (`.propel/session.json`) tells `propel dev exec`, another process, which server
@@ -128,6 +130,7 @@ logic in `buildSrc/`.
   `DeployLoginLatch` holds logins until the deploy is complete, `WorldSyncHandler` is the server's
   end of `StateSync`, and `WorldLayout` knows where a Paper version keeps its worlds and players.
   `LevelDat` writes the `level.dat` that Paper since 26 has for its first world alone.
+  It is built for Java 17: Papers before 1.20.5 log an error for each class that is newer.
   `DevWorldRouter` sends players to the dev world instead of the void one, and `OtherDimensions`
   swaps the nether and the end.
 - **`agent`** — a Java agent without dependencies that records the CRC32 of the bytes each class was
@@ -278,6 +281,15 @@ nobody would look for them in the log next to `✓ … loaded`, and `LoggedError
 the server's first line on: a plugin of the snapshot failed before the part that the session shows. One
 that turns itself off is named once.
 
+Natively the plugin was there from the first line on. `StartLog` leaves out of the server's start only the
+`INFO` lines that aren't about the plugin, and a short list of what every server warns of. In doubt a line
+is shown: few errors of a plugin have its name in them, such as those of a class's own logger. It waits for
+whether the plugin runs, as all of the start is shown if it doesn't.
+
+`LoopbackPorts` looks up in the kernel's lists what the server listens on for itself alone. The report of the
+load has it, as a forwarded port would look fine and answer nobody. A plugin that opens its port only later
+is not found out.
+
 What the companion does for the CLI on the main thread can take longer than Paper's watchdog waits for a
 server. `Watchdog` has it look away for as long, but for no more than 45 s: after that its thread dump
 says in the log what hangs, before the session gives up at 60 s.
@@ -370,6 +382,8 @@ here has to keep that: a newer Paper, for one, goes unnoticed until the snapshot
 
 ### Switches in the environment
 
+The README has them for the user, under "Switches for trouble".
+
 | Variable | |
 |---|---|
 | `PROPEL_DEV_PARALLEL_START=0` | no early server |
@@ -441,7 +455,7 @@ here has to keep that: a newer Paper, for one, goes unnoticed until the snapshot
   directory that plugins wait in and its two files, `PluginGraph` and `LateStart`, the places in the bundle of `installPlugins`, what makes a
   plugin need a starting server (`BOOT_ONLY`), the metadata's keys, the agent's path and its
   `RECORD_LATER` are mirrored; a comment at each names its counterpart. Change both, and raise
-  `PROTOCOL_VERSION` (11) in both when a message's shape changes: a snapshot keeps the companion it was
+  `PROTOCOL_VERSION` (12) in both when a message's shape changes: a snapshot keeps the companion it was
   built with.
 - **The session token is in no snapshot, file or log.** The companion learns it from Propel's
   metadata service after each restore, and `ProtocolTee` records the handshake without it.

@@ -1,6 +1,7 @@
 package dev.propelmc.cli.server
 
 import dev.propelmc.cli.config.DevWorld
+import dev.propelmc.cli.config.Layering
 import dev.propelmc.cli.config.WaitingJar
 import dev.propelmc.cli.propel.Snapshot
 
@@ -17,7 +18,7 @@ internal data class BaseSnapshot(
     val isLayered: Boolean = false,
     /** The plugins that each server from it gets before the project's own, in this order. */
     val toInstall: List<WaitingJar> = emptyList(),
-    /** Why it was not made in layers, whenever that is news. For the user. */
+    /** Why it was not made in layers, whenever that is news. As of a [Layering.Refused]. */
     val notLayered: String? = null,
     /**
      * Layer 0, when this one was built as a whole, the next could be made in layers, and layer 0 is

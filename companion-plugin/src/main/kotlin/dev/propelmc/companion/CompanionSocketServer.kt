@@ -104,7 +104,7 @@ class CompanionSocketServer(
 ) : CompanionIpc, AutoCloseable {
   companion object {
     /** Mirror of the CLI's `CompanionWire.PROTOCOL_VERSION`. */
-    const val PROTOCOL_VERSION = 11
+    const val PROTOCOL_VERSION = 12
 
     /** Mirror of the CLI's `RecipeSynthesizer.COMPANION_PORT`. */
     const val DEFAULT_PORT = 7173

@@ -1,5 +1,6 @@
 package dev.propelmc.cli.session
 
+import dev.propelmc.cli.gradle.ProjectMetadata
 import dev.propelmc.cli.instant.CompanionLink
 import dev.propelmc.cli.instant.RedefineCapability
 import dev.propelmc.cli.ipc.CompanionClient
@@ -41,6 +42,9 @@ internal class DevServer(
   /** What it was restored from. Null until it has been made the session's. */
   var base: BaseSnapshot? = null
 
+  /** The ports that it listens on for nobody but itself, once the plugin was loaded. */
+  var loopbackPorts: List<Int> = emptyList()
+
   /** Saving the state stops the plugin, so that it writes what it has in memory. */
   var isPluginStopped = false
 
@@ -80,14 +84,20 @@ internal class DevServer(
   }
 }
 
-/** Shows a server's log in the terminal, from the offset [next], or from its restore on. */
+/**
+ * Shows a server's log in the terminal, from its restore on. From the beginning if [plugin] was
+ * already there: as [StartLog] does it up to [startEnd], and then all of it.
+ */
 internal class ServerLog(
     /** The one to ask now: a session connects to Propel again when it has to. */
     private val client: () -> PropelClient,
     private val id: String,
     private val ui: TerminalUI,
-    @Volatile private var next: Long? = null,
+    plugin: ProjectMetadata? = null,
+    startEnd: Long = 0,
 ) : AutoCloseable {
+  private val start = plugin?.let { StartLog(it, startEnd, ::show) }
+  @Volatile private var next: Long? = if (start == null) null else 0
   private var stream: LogStream = open()
 
   val isRunning: Boolean
@@ -102,8 +112,20 @@ internal class ServerLog(
   private fun open(): LogStream =
       client().streamLogs(id, from = next) { line ->
         next = line.next
-        if (!isAboutTheCompanion(line.text)) ui.serverLog(formatServerLine(line.text))
+        start?.add(line) ?: show(line.text)
       }
 
-  override fun close() = stream.close()
+  private fun show(line: String) {
+    if (!isAboutTheCompanion(line)) ui.serverLog(formatServerLine(line))
+  }
+
+  /** Whether the plugin that was there from the beginning runs, as far as anybody can tell. */
+  fun pluginRuns(runs: Boolean) {
+    start?.pluginRuns(runs)
+  }
+
+  override fun close() {
+    stream.close()
+    start?.close()
+  }
 }

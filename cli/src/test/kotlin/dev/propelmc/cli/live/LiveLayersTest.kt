@@ -41,7 +41,7 @@ internal class LiveLayersTest : SessionTestBase() {
 
   override val limits = SessionLimits()
   override val embedded = EmbeddedJars.load()
-  override val tuning = SnapshotTuning.ofThisMachine()
+  override val tuning = SnapshotTuning.ofThisUser()
   override val patienceMs = 300_000L
 
   private val paper = System.getProperty("propel.live.paper")
@@ -94,7 +94,7 @@ internal class LiveLayersTest : SessionTestBase() {
   fun setUpPlugins() {
     write("propel.toml", recipe)
     write("dev/starter.yml", "greeting: hello\n")
-    write("build/live/resources/plugin.yml", LivePlugin.yml)
+    write(PLUGIN_YML, LivePlugin.yml)
     library("1", isMapped = true)
     LivePlugin.writeOthers(file("libs/early.jar").toPath(), file("libs/addon.jar").toPath())
     LivePlugin.writeClass(classes, goodbye = "1")
@@ -175,12 +175,18 @@ internal class LiveLayersTest : SessionTestBase() {
 
   private val serverName by lazy { ServerHost.nameOf(project) }
 
+  /** What Gradle left behind, with the plugin's own `plugin.yml`, as the server reads it. */
+  private fun leaveBuild() {
+    leaveBuildOf(metadata)
+    write(PLUGIN_YML, LivePlugin.yml)
+  }
+
   /** The server that was there before Gradle was done. */
   @Volatile private var early: Instance? = null
 
   /** Begins one after another that has left its build, and has Gradle wait for the early server. */
   private fun beginEarly(): Running {
-    leaveBuildOf(metadata)
+    leaveBuild()
     early = null
     gradle.duringBuild = {
       gradle.duringBuild = {}
@@ -248,9 +254,9 @@ internal class LiveLayersTest : SessionTestBase() {
       assertUnheard("checkpoint:")
 
       first.stop()
-      leaveBuildOf(metadata)
+      leaveBuild()
       val second = timed("the next session") { beginHere() }
-      assertHeard("Base snapshot found")
+      assertHeard("Snapshot found")
       assertUnheard("checkpoint:")
       assertHeard("${LivePlugin.FOUND}GOLD_BLOCK")
       join()
@@ -299,7 +305,7 @@ internal class LiveLayersTest : SessionTestBase() {
 
       val second = timed("the next session, nothing changed") { beginEarly() }
       assertStartedEarlyFrom(LayerPolicy.NEVER)
-      assertHeard("Base snapshot found")
+      assertHeard("Snapshot found")
       assertUnheard("checkpoint:")
       assertUnheard("Built as a whole")
       assertHeard("${LivePlugin.FOUND}GOLD_BLOCK")
@@ -317,7 +323,7 @@ internal class LiveLayersTest : SessionTestBase() {
       second.stop()
 
       val third = timed("a session once there is layer 1") { beginEarly() }
-      assertHeard("Base snapshot found")
+      assertHeard("Snapshot found")
       assertUnheard("checkpoint:")
       assertStartedEarlyFrom(LayerPolicy.ALWAYS)
       third.stop()
@@ -423,6 +429,7 @@ internal class LiveLayersTest : SessionTestBase() {
   private companion object {
     /** Its log may be a moment behind. */
     const val LOG_DELAY_NS = 5_000_000_000L
+    const val PLUGIN_YML = "build/live/resources/plugin.yml"
     val COLORS = Regex("\u001B\\[[0-9;?]*[A-Za-z]")
   }
 }

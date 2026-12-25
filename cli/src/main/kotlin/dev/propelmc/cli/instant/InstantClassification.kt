@@ -46,9 +46,7 @@ internal enum class EscalationKind {
   /** Access/exceptions/annotations changed on a retained method (e.g. @EventHandler priority). */
   METHOD_DECLARATION_CHANGED,
 
-  /**
-   * onEnable/onDisable/onLoad body changed on the plugin main class — already ran, never reruns.
-   */
+  /** onEnable/onLoad body changed on the plugin main class — already ran, never reruns. */
   LIFECYCLE_BODY,
 
   /** Static initializer body changed — runs exactly once per class, ever. */

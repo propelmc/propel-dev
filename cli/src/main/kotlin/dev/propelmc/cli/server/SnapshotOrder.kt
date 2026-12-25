@@ -3,11 +3,13 @@ package dev.propelmc.cli.server
 import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.PropelTomlWriter
 import dev.propelmc.cli.config.RecipeSynthesizer
+import dev.propelmc.cli.config.ServerSource
 import dev.propelmc.cli.propel.BuildProgress
 import dev.propelmc.cli.propel.CreateSnapshotRequest
 import dev.propelmc.cli.propel.PropelClient
 import dev.propelmc.cli.propel.RequestBody
 import dev.propelmc.cli.propel.Snapshot
+import dev.propelmc.cli.propel.UploadedInputs
 import dev.propelmc.cli.util.Platform
 import java.nio.file.Path
 
@@ -15,16 +17,14 @@ import java.nio.file.Path
 internal class SnapshotOrder(
     private val request: CreateSnapshotRequest,
     private val blobs: List<LocalInputs.Named>,
+    /** For whoever lists the snapshots: by its beginning, it is Propel Dev's. */
+    private val name: String,
 ) {
   /**
    * Another one for whatever can change about the snapshot on this side: the recipe, the lock and
    * the content of every file, which the companion and the agent are among.
    */
   val digest: String by lazy { digestOf(request) }
-
-  /** For whoever lists the snapshots: by its beginning, it is Propel Dev's. */
-  private val name
-    get() = "dev-${digest.take(NAME_CHARS)}"
 
   /** Has Propel build it. [onProgress] hears of each upload (phase [UPLOAD]) and of each step. */
   fun build(client: PropelClient, onProgress: (BuildProgress) -> Unit): Snapshot {
@@ -69,7 +69,21 @@ internal class SnapshotOrder(
               origin = PropelToml.FILE_NAME,
               inputs = local.inputs,
           )
-      return SnapshotOrder(request, local.blobs)
+      return SnapshotOrder(request, local.blobs, nameOf(recipe, local.inputs))
+    }
+
+    /**
+     * Propel takes a snapshot that it has only if the name is the same, too. So the name leaves out
+     * the lock and the numbers that pin what comes out: the same server may come of the recipe
+     * without them.
+     */
+    private fun nameOf(recipe: PropelToml, inputs: UploadedInputs): String {
+      val source = recipe.server.source
+      val unpinned =
+          if (source is ServerSource.Managed) source.copy(build = null, loader = null) else source
+      val server = recipe.server.copy(source = unpinned)
+      val text = PropelTomlWriter.write(withoutIfMissing(recipe.copy(server = server)))
+      return "dev-${digestOf(listOf(text, inputs)).take(NAME_CHARS)}"
     }
 
     /**

@@ -215,7 +215,7 @@ object PropelTomlReader {
             problem("a URL needs its sha256: { source = \"url\", url = \"…\", sha256 = \"…\" }")
           }
       text.isBlank() -> null.also { problem("is empty") }
-      // One letter is a Windows drive, which is reported as a path outside the project.
+      // One letter is a Windows drive, which is reported as an absolute path.
       scheme.length > 1 && SCHEME.matches(scheme) ->
           null.also {
             problem("unknown source; expected modrinth:<project>@<version> or a local path")

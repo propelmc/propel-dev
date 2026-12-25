@@ -342,7 +342,7 @@ class PropelTomlReaderTest {
     refusedPlugin("https://x/y.jar", "sha256")
     refusedPlugin(" ", "is empty")
     refusedPlugin("hangar:x@1", "unknown source")
-    refusedPlugin("C:/x.jar", "relative path inside the project")
+    refusedPlugin("C:/x.jar", "must be a path relative to the project")
     refused(
         "$server[[plugins]]\nsource = \"hangar\"\nproject = \"x\"\n",
         "plugins[0].source",

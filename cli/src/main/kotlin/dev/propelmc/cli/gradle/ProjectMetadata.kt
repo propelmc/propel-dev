@@ -33,6 +33,8 @@ data class ProjectMetadata(
     val startsEarly: Boolean = false,
     /** Whether the project ships a `paper-plugin.yml`. */
     val paperPlugin: Boolean = false,
+    /** What the plugin's log lines begin with, if that is not its name. */
+    val logPrefix: String? = null,
 ) {
   /** What it is to the other plugins of its server. */
   val descriptor: PluginDescriptor
@@ -115,6 +117,7 @@ data class ProjectMetadata(
           provides = plugin.provides,
           startsEarly = plugin.startsEarly,
           paperPlugin = plugin.isPaperPlugin,
+          logPrefix = plugin.prefix,
       )
     }
   }
