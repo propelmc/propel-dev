@@ -13,8 +13,8 @@ internal object ProjectTemplates {
                 "id(\"com.gradleup.shadow\") version \"${Versions.SHADOW}\"",
             )
         else listOf("java")
-    val paperApi = "io.papermc.paper:paper-api:${Versions.paperApi(spec.paperVersion)}"
-    val mockbukkit = Versions.mockbukkit(spec.paperVersion)
+    val paperApi = "io.papermc.paper:paper-api:${Versions.paperApi(spec.paper.version)}"
+    val mockbukkit = Versions.mockbukkit(spec.paper.version)
     val testDependencies =
         listOfNotNull(
             "testImplementation(\"$paperApi\")".takeIf { mockbukkit != null },
@@ -22,7 +22,7 @@ internal object ProjectTemplates {
             "testImplementation(\"org.junit.jupiter:junit-jupiter:${Versions.JUNIT}\")",
             "testRuntimeOnly(\"org.junit.platform:junit-platform-launcher\")",
         )
-    val java = Versions.java(spec.paperVersion)
+    val java = Versions.java(spec.paper.version)
     val toolchain =
         if (spec.kotlin) "kotlin { jvmToolchain($java) }"
         else "java { toolchain { languageVersion = JavaLanguageVersion.of($java) } }"
@@ -78,7 +78,7 @@ internal object ProjectTemplates {
       |name: ${spec.className}
       |version: '${'$'}{version}'
       |main: ${spec.packageName}.${spec.className}
-      |api-version: '${MINOR_VERSION.find(spec.paperVersion)?.value}'
+      |api-version: '${MINOR_VERSION.find(spec.paper.version)?.value}'
       |authors: [${yamlInTemplate(spec.author)}]
       |"""
           .trimMargin()
@@ -130,7 +130,7 @@ internal object ProjectTemplates {
   /** Null when there is no MockBukkit for the Paper version, and so no server to test against. */
   fun testClass(spec: ProjectSpec): String? =
       when {
-        Versions.mockbukkit(spec.paperVersion) == null -> null
+        Versions.mockbukkit(spec.paper.version) == null -> null
         spec.kotlin -> kotlinTest(spec)
         else -> javaTest(spec)
       }

@@ -1,6 +1,7 @@
 package dev.propelmc.cli.commands
 
 import dev.propelmc.cli.config.PropelTomlReader
+import dev.propelmc.cli.config.ServerSource
 import dev.propelmc.cli.testing.RenderTestBase
 import java.io.File
 import java.io.IOException
@@ -27,7 +28,7 @@ class ProjectTemplatesTest : RenderTestBase() {
           className = "Shop",
           packageName = "com.acme.shop",
           author = "Alex",
-          paperVersion = paperVersion,
+          paper = ServerSource.Managed(paperVersion),
           kotlin = kotlin,
           eula = true,
       )
@@ -105,13 +106,14 @@ class ProjectTemplatesTest : RenderTestBase() {
 
   @Test
   fun `the starter recipe is a valid one that says what was chosen`() {
-    val text = StarterRecipe.text("26.3", eula = false)
+    val text = StarterRecipe.text(ServerSource.Managed("26.3", 273), eula = false)
 
     val recipe = PropelTomlReader.read(text, "propel.toml")
 
-    assertEquals(StarterRecipe.recipe("26.3", eula = false), recipe)
-    assertEquals("paper@26.3", recipe.server.type)
+    assertEquals(StarterRecipe.recipe(ServerSource.Managed("26.3", 273), eula = false), recipe)
+    assertEquals("paper@26.3#273", recipe.server.type)
     assertEquals(false, recipe.server.eula)
+    assertFalse("propel.lock" in text, "nobody writes one")
   }
 
   @Test

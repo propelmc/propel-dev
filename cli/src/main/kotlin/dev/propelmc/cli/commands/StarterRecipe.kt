@@ -16,8 +16,9 @@ internal object StarterRecipe {
 
   private val HEADER =
       """
-      The server this plugin is developed and tested on. Commit it together with propel.lock:
-      everybody then gets the same Paper build, plugins and settings.
+      The server this plugin is developed and tested on. Commit it: everybody then gets the
+      same build of Paper, plugins and settings. 'propel dev warm --refresh' moves it to
+      Paper's newest build.
 
       Add plugins with plugins = ["modrinth:luckperms@5.5.71", "libs/Other.jar"].
       Leave this project's own plugin out: 'propel dev' loads it.
@@ -25,12 +26,12 @@ internal object StarterRecipe {
           .trimIndent()
 
   /** A flat world and short view distances: quick to generate, and all most plugins need. */
-  fun recipe(paperVersion: String, eula: Boolean): PropelToml =
+  fun recipe(paper: ServerSource.Managed, eula: Boolean): PropelToml =
       PropelToml(
           server =
               ServerSpec(
                   software = ServerSpec.PAPER,
-                  source = ServerSource.Managed(paperVersion),
+                  source = paper,
                   eula = eula,
                   properties =
                       mapOf(
@@ -51,6 +52,6 @@ internal object StarterRecipe {
   fun versionOf(projectDir: File, metadata: ProjectMetadata?): String? =
       PaperVersionDetector.detect(projectDir) ?: metadata?.paperVersion?.ifEmpty { null }
 
-  fun text(paperVersion: String, eula: Boolean): String =
-      PropelTomlWriter.write(recipe(paperVersion, eula), HEADER)
+  fun text(paper: ServerSource.Managed, eula: Boolean): String =
+      PropelTomlWriter.write(recipe(paper, eula), HEADER)
 }

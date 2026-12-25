@@ -4,6 +4,7 @@ import dev.propelmc.cli.config.PropelTomlReader
 import dev.propelmc.cli.testing.FakePropelHost
 import dev.propelmc.cli.testing.RenderTestBase
 import dev.propelmc.cli.testing.isLayerZero
+import dev.propelmc.cli.testing.testServices
 import dev.propelmc.cli.testing.testWarmUp
 import dev.propelmc.cli.ui.EXIT_CANCELLED
 import dev.propelmc.cli.ui.RecordingTerminal
@@ -23,7 +24,7 @@ class InitCommandTest : RenderTestBase() {
   ): Pair<InitCommand, RecordingTerminal> {
     val (ui, terminal) = newUi(keys, isTty)
     val warmUp = testWarmUp(ui, home.toPath().resolve("cache"), propel = host?.let { it::client })
-    return InitCommand(ui, newPrompts(terminal), warmUp) to terminal
+    return InitCommand(ui, newPrompts(terminal), testServices(warmUp)) to terminal
   }
 
   private val ktsBuild =
@@ -50,7 +51,7 @@ class InitCommandTest : RenderTestBase() {
       t.assertEmittedInOrder("Propel Dev is set up", "Base server ready")
       t.assertViewClosed()
       assertTrue(isLayerZero(host.recipes.single()))
-      assertEquals("paper@1.21.4", PropelTomlReader.read(host.recipes.single()).server.type)
+      assertEquals("paper@1.21.4#133", PropelTomlReader.read(host.recipes.single()).server.type)
     }
   }
 
@@ -156,13 +157,13 @@ class InitCommandTest : RenderTestBase() {
     assertEquals(0, cmd.exitCode("--eula"))
 
     assertEquals(ktsBuild, file("build.gradle.kts").readText())
-    assertEquals("paper@1.21.4", recipe().server.type)
+    assertEquals("paper@1.21.4#133", recipe().server.type)
     assertEquals(true, recipe().server.eula)
     assertEquals("# Propel Dev\n.propel/\n", file(".gitignore").readText())
     assertFalse(file("settings.gradle.kts").exists(), "it would cut a subproject off")
     assertFalse(t.writes.any { "plugin.yml" in it }, "${t.writes}")
     t.assertEmittedInOrder(
-        "propel.toml (Paper 1.21.4)",
+        "propel.toml (paper@1.21.4#133)",
         "Added .propel/ to .gitignore",
         "Propel Dev is set up",
         "propel dev",
@@ -252,7 +253,7 @@ class InitCommandTest : RenderTestBase() {
 
     assertEquals(0, cmd.exitCode("--eula"))
 
-    assertEquals("paper@1.21.11", recipe().server.type)
+    assertEquals("paper@1.21.11#133", recipe().server.type)
     assertTrue(t.writes.any { it.contains("No Paper version found") })
   }
 

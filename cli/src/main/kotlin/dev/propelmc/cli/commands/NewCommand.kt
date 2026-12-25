@@ -8,6 +8,7 @@ import com.github.ajalt.clikt.parameters.arguments.optional
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import dev.propelmc.cli.Versions
+import dev.propelmc.cli.config.ServerSource
 import dev.propelmc.cli.ui.Ansi
 import dev.propelmc.cli.ui.EXIT_CANCELLED
 import dev.propelmc.cli.ui.InteractivePrompts
@@ -21,7 +22,7 @@ internal class NewCommand(
     private val ui: TerminalUI,
     private val prompts: InteractivePrompts,
     private val scaffolder: ProjectScaffolder = ProjectScaffolder(),
-    private val warmUp: WarmUp = WarmUp(ui),
+    private val services: SetupServices = SetupServices(WarmUp(ui)),
 ) : CliktCommand(name = "new") {
   private val directory by
       argument("directory", help = "Where to create the project; asks when left out").optional()
@@ -42,7 +43,7 @@ internal class NewCommand(
       val spec = directory?.let(::fromOptions) ?: ask()
       // Everything is answered, and what follows can take long: Ctrl-C has to end it.
       prompts.endInteractiveView()
-      create(spec)
+      create(spec.copy(paper = services.forRecipe(ui, spec.paper)))
     } catch (_: PromptCancelledException) {
       ui.cancelled()
       throw ProgramResult(EXIT_CANCELLED)
@@ -65,7 +66,7 @@ internal class NewCommand(
         className = className(slug),
         packageName = packageName(author, slug),
         author = author,
-        paperVersion = paper ?: Versions.PAPER_DEFAULT,
+        paper = paper ?: ServerSource.Managed(Versions.PAPER_DEFAULT),
         kotlin = kotlin,
         eula = eula,
     )
@@ -95,15 +96,16 @@ internal class NewCommand(
         className = className(slug),
         packageName = packageName,
         author = author,
-        paperVersion = version,
+        paper = version,
         kotlin = useKotlin,
         eula = eula || prompts.askForEula(),
     )
   }
 
-  private fun askPaperVersion(): String {
+  private fun askPaperVersion(): ServerSource.Managed {
     val default = Versions.PAPER.indexOf(Versions.PAPER_DEFAULT)
-    return Versions.PAPER[prompts.select("Paper version", Versions.PAPER, default = default)]
+    val version = prompts.select("Paper version", Versions.PAPER, default = default)
+    return ServerSource.Managed(Versions.PAPER[version])
   }
 
   /** Asks until [problem] finds nothing wrong. */
@@ -124,7 +126,7 @@ internal class NewCommand(
       ui.fail("Could not create ${spec.dir}: ${e.message}")
     }
     ui.block { success("${spec.displayName} is ready") }
-    if (warm) warmUp.afterSetup(spec.dir, spec.eula)
+    if (warm) services.warmUp.afterSetup(spec.dir, spec.eula)
     if (ui.quiet && spec.eula) return
     ui.block {
       if (!ui.quiet) {

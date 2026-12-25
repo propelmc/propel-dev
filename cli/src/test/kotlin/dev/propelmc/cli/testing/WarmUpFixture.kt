@@ -1,5 +1,6 @@
 package dev.propelmc.cli.testing
 
+import dev.propelmc.cli.commands.SetupServices
 import dev.propelmc.cli.commands.WarmUp
 import dev.propelmc.cli.config.PropelTomlReader
 import dev.propelmc.cli.config.SnapshotTuning
@@ -28,6 +29,13 @@ internal fun testWarmUp(
         { SnapshotTuning(vcpus = 2) },
         environment,
     )
+
+/** What PaperMC would say of any version. */
+internal const val NEWEST_BUILD = 133L
+
+/** [warmUp] with a PaperMC that nobody has to reach. */
+internal fun testServices(warmUp: WarmUp, newestBuild: () -> Long = { NEWEST_BUILD }) =
+    SetupServices(warmUp) { _, _ -> newestBuild() }
 
 /** Whether this is the recipe of layer 0: a server that runs the companion and nothing else. */
 internal fun isLayerZero(recipe: String) =

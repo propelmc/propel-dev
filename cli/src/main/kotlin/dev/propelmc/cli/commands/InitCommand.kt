@@ -7,6 +7,7 @@ import dev.propelmc.cli.Versions
 import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.PropelTomlException
 import dev.propelmc.cli.config.PropelTomlReader
+import dev.propelmc.cli.config.ServerSource
 import dev.propelmc.cli.gradle.ProjectFiles
 import dev.propelmc.cli.ui.EXIT_CANCELLED
 import dev.propelmc.cli.ui.InteractivePrompts
@@ -21,7 +22,7 @@ import java.io.File
 internal class InitCommand(
     private val ui: TerminalUI,
     private val prompts: InteractivePrompts,
-    private val warmUp: WarmUp = WarmUp(ui),
+    private val services: SetupServices = SetupServices(WarmUp(ui)),
 ) : CliktCommand(name = "init") {
   private val eula by eulaOption()
   private val warm by warmOption()
@@ -68,7 +69,7 @@ internal class InitCommand(
       if (!hasRecipe && !accepted) eulaReminder()
       status("Run 'propel dev' to start developing")
     }
-    if (warm) warmUp.afterSetup(projectDir, accepted)
+    if (warm) services.warmUp.afterSetup(projectDir, accepted)
   }
 
   private fun TerminalUI.checkRecipe(): Boolean =
@@ -88,9 +89,9 @@ internal class InitCommand(
     if (detected == null) {
       warning("No Paper version found in the build, so propel.toml uses ${Versions.PAPER_DEFAULT}")
     }
-    val version = detected ?: Versions.PAPER_DEFAULT
-    File(projectDir, PropelToml.FILE_NAME).writeText(StarterRecipe.text(version, eula))
-    fileCreated("${PropelToml.FILE_NAME} (Paper $version)")
+    val paper = services.forRecipe(ui, ServerSource.Managed(detected ?: Versions.PAPER_DEFAULT))
+    File(projectDir, PropelToml.FILE_NAME).writeText(StarterRecipe.text(paper, eula))
+    fileCreated("${PropelToml.FILE_NAME} (${StarterRecipe.recipe(paper, eula).server.type})")
     return true
   }
 

@@ -16,7 +16,8 @@ update`.
 The boundary: **Propel owns servers** (VMs, snapshots, downloading Paper and plugins, ports, logs)
 and **Propel Dev owns the loop** (Gradle, file watching, patching, the dev world, scaffolding, the
 terminal). Propel Dev uses nothing of Propel but its HTTP API and forwarded ports. Never add a
-server process, a Paper download or a plugin registry client here.
+server process, a Paper download or a plugin registry client here. `commands/PaperBuilds` only asks PaperMC
+for a number: the newest build of a version, which a new `propel.toml` names.
 
 A user's project knows nothing of Propel Dev, and builds without it. Never have a build, a template or a
 message ask for a Gradle plugin of ours.

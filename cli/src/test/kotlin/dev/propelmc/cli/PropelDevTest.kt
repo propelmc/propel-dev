@@ -8,6 +8,7 @@ import dev.propelmc.cli.commands.Doctor
 import dev.propelmc.cli.gradle.BuildJdk
 import dev.propelmc.cli.server.EmbeddedJars
 import dev.propelmc.cli.testing.RenderTestBase
+import dev.propelmc.cli.testing.testServices
 import dev.propelmc.cli.testing.testWarmUp
 import java.io.File
 import java.nio.file.Path
@@ -45,7 +46,7 @@ class PropelDevTest : RenderTestBase() {
           { BuildJdk.Choice.Default("this JVM") },
       )
     }
-    DevCommand(ui.first, prompts, environment, warmUp, doctor) { sessions += it }
+    DevCommand(ui.first, prompts, environment, testServices(warmUp), doctor) { sessions += it }
   }
 
   private fun writeRecipe() =

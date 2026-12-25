@@ -1,18 +1,22 @@
 package dev.propelmc.cli.commands
 
 import dev.propelmc.cli.config.PropelTomlReader
+import dev.propelmc.cli.config.ServerSource
 import dev.propelmc.cli.propel.PropelClient
 import dev.propelmc.cli.propel.PropelTarget
 import dev.propelmc.cli.testing.FakePropelHost
 import dev.propelmc.cli.testing.FakePropelHost.Problem
+import dev.propelmc.cli.testing.NEWEST_BUILD
 import dev.propelmc.cli.testing.RenderTestBase
 import dev.propelmc.cli.testing.isLayerZero
 import dev.propelmc.cli.testing.leaveBuild
 import dev.propelmc.cli.testing.shopMetadata
+import dev.propelmc.cli.testing.testServices
 import dev.propelmc.cli.testing.testWarmUp
 import dev.propelmc.cli.ui.RecordingTerminal
 import dev.propelmc.cli.ui.assertEmittedInOrder
 import dev.propelmc.cli.ui.assertViewClosed
+import java.io.IOException
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -30,10 +34,11 @@ class WarmCommandTest : RenderTestBase() {
   private fun newCommand(
       environment: Map<String, String> = emptyMap(),
       propel: (() -> PropelClient)? = host::client,
+      newestBuild: () -> Long = { NEWEST_BUILD },
   ): Pair<WarmCommand, RecordingTerminal> {
     val (ui, terminal) = newUi(isTty = false)
     val warmUp = testWarmUp(ui, home.toPath().resolve("cache"), environment, propel)
-    return WarmCommand(ui, warmUp) to terminal
+    return WarmCommand(ui, testServices(warmUp, newestBuild)) to terminal
   }
 
   private fun writeRecipe(more: String = "", eula: Boolean = true) =
@@ -75,6 +80,64 @@ class WarmCommandTest : RenderTestBase() {
     newCommand().first.exitCode("--refresh")
     newCommand(mapOf("PROPEL_DEV_REFRESH_BASE" to "1")).first.exitCode()
     assertEquals(3, host.recipes.size)
+  }
+
+  // ── The build of Paper ──────────────────────────────────────────────
+
+  private fun typeAfterRefresh(type: String, vararg said: String): String {
+    write("propel.toml", "# ours\n[server]\ntype = \"$type\" # Paper\neula = true\n")
+    val (cmd, t) = newCommand()
+    assertEquals(0, cmd.exitCode("--refresh"))
+    t.assertEmittedInOrder(*said, "Base server")
+    val built = PropelTomlReader.read(host.recipes.last()).server.type
+    val text = file("propel.toml").readText()
+    assertEquals("# ours\n[server]\ntype = \"$built\" # Paper\neula = true\n", text)
+    return built
+  }
+
+  @Test
+  fun `a refresh has the project name Paper's newest build, and makes the server with it`() {
+    val moved = "propel.toml names paper@26.3#133 now, no longer"
+    assertEquals("paper@26.3#133", typeAfterRefresh("paper@26.3#127", "$moved paper@26.3#127"))
+    assertEquals("paper@26.3#133", typeAfterRefresh("paper@26.3", "$moved paper@26.3"))
+  }
+
+  @Test
+  fun `but never an older one, or one of a server that PaperMC does not make`() {
+    assertEquals("paper@26.3#133", typeAfterRefresh("paper@26.3#133"))
+    assertEquals("paper@26.3#140", typeAfterRefresh("paper@26.3#140"))
+    assertEquals("purpur@26.3", typeAfterRefresh("purpur@26.3"))
+    assertEquals("purpur@26.3#9", typeAfterRefresh("purpur@26.3#9", "purpur@26.3#9 stays"))
+  }
+
+  @Test
+  fun `without a refresh the project keeps its build, and nobody is asked for another`() {
+    val recipe = writeRecipe().readText()
+    val (cmd, _) = newCommand(newestBuild = { error("nobody asked for it") })
+    assertEquals(0, cmd.exitCode())
+    assertEquals(recipe, file("propel.toml").readText())
+  }
+
+  @Test
+  fun `a refresh that finds out nothing changes nothing`() {
+    val recipe = writeRecipe().readText()
+    val (cmd, t) = newCommand(newestBuild = { throw IOException("nobody was reached") })
+    assertEquals(1, cmd.exitCode("--refresh"))
+    t.assertEmittedInOrder("The newest build of paper@26.3 is not known: nobody was reached")
+    assertEquals(recipe, file("propel.toml").readText())
+    assertEquals(emptyList<String>(), host.calls)
+  }
+
+  @Test
+  fun `for a project that is yet to come it is the build that the project would get`() {
+    newCommand().first.exitCode("--eula", "--paper", "paper@26.3")
+    newCommand(newestBuild = { throw IOException("nobody was reached") })
+        .first
+        .exitCode("--eula", "--paper", "26.3")
+    assertEquals(
+        listOf("paper@26.3#133", "paper@26.3"),
+        host.recipes.map { PropelTomlReader.read(it).server.type },
+    )
   }
 
   @Test
@@ -125,7 +188,10 @@ class WarmCommandTest : RenderTestBase() {
     assertEquals(0, cmd.exitCode("--paper", "26.2", "--eula"))
     t.assertEmittedInOrder("paper@26.2", "Base server ready")
 
-    write("propel.toml", StarterRecipe.text("26.2", eula = true))
+    write(
+        "propel.toml",
+        StarterRecipe.text(ServerSource.Managed("26.2", NEWEST_BUILD), eula = true),
+    )
     val (inProject, told) = newCommand()
     assertEquals(0, inProject.exitCode())
     told.assertEmittedInOrder("Base server already warm")
@@ -220,7 +286,7 @@ class WarmCommandTest : RenderTestBase() {
     writeRecipe()
     val (ui, terminal) = newUi()
     val warmUp = testWarmUp(ui, home.toPath().resolve("cache"), propel = host::client)
-    assertEquals(0, WarmCommand(ui, warmUp).exitCode())
+    assertEquals(0, WarmCommand(ui, testServices(warmUp)).exitCode())
     assertTrue("boot: booting" in terminal.raw, terminal.raw)
   }
 

@@ -260,8 +260,12 @@ propel dev exec "myplugin status"
 
 In native mode there is a snapshot for every build, made with Propel's own defaults. Otherwise the server
 of a session starts from a snapshot that Propel makes once and keeps. From the second session on, it
-starts while Gradle still compiles. `PROPEL_DEV_PARALLEL_START=0` turns that off. While the snapshot
-lasts, a newer build of Paper is not looked for, unless `PROPEL_DEV_REFRESH_BASE=1` asks for it.
+starts while Gradle still compiles. `PROPEL_DEV_PARALLEL_START=0` turns that off.
+
+`propel dev new` and `init` write the newest build of Paper into `propel.toml`, as in
+`type = "paper@1.21.11#133"`, so everybody who has the file gets the same server. `propel dev warm
+--refresh` puts the newest one there. Without a number, the session takes the newest build that there is when
+it makes the snapshot, and keeps to it while that lasts, unless `PROPEL_DEV_REFRESH_BASE=1` is set.
 
 That snapshot is made in two layers. The lower one is the bare server, which all projects with the same
 version and settings share, so Paper starts once for all of them. On top of it comes a project's own,
@@ -280,11 +284,11 @@ its own comes before the work in the background, and nothing is said when that d
 
 `propel dev warm` makes the lower layer ahead of time, and is done at once if it is there. In a project
 it goes by `propel.toml`. With `--paper 26.3` it is the server that `propel dev new` gives a project of
-that version, so it needs no project at all. `--refresh` looks for a newer build of Paper. A project
-whose server was built as a whole gets that one with its next change, or with `PROPEL_DEV_REFRESH_BASE=1`.
-The command asks no questions, so it can run unattended, but only with an accepted Minecraft EULA:
-`eula = true` in `propel.toml`, or `--eula`. Without a `propel.toml` it goes by the Paper version of the
-build.
+that version, so it needs no project at all. `--paper 26.3#40` asks for a certain build, here and in
+`propel dev new`. A project whose server was built as a whole gets that one with its next change, or with
+`PROPEL_DEV_REFRESH_BASE=1`. The command asks no questions, so it can run unattended, but only with an
+accepted Minecraft EULA: `eula = true` in `propel.toml`, or `--eula`. Without a `propel.toml` it goes by the
+Paper version of the build.
 `propel dev new --warm` and `propel dev init --warm` do the same for the project they set up, which is done
 whatever comes of it. Servers that cannot share this layer are refused: Folia, Fabric, one with a jar of
 its own, with a plugin's jar or an update that `[[files]]` copies into `plugins/`, with `[java]`
