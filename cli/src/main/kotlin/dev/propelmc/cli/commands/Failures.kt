@@ -1,44 +1,94 @@
 package dev.propelmc.cli.commands
 
-import com.github.ajalt.clikt.core.ProgramResult
+import com.google.gson.GsonBuilder
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
 import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.PropelTomlException
 import dev.propelmc.cli.config.PropelTomlReader
 import dev.propelmc.cli.config.UnsupportedRecipeException
+import dev.propelmc.cli.gradle.ProjectFiles
 import dev.propelmc.cli.propel.InvalidPropelHostException
 import dev.propelmc.cli.propel.PropelApiException
-import dev.propelmc.cli.propel.PropelEnvironment
 import dev.propelmc.cli.propel.PropelProtocolException
 import dev.propelmc.cli.propel.PropelTooOldException
 import dev.propelmc.cli.propel.PropelUnreachableException
 import dev.propelmc.cli.server.LocalInputException
 import dev.propelmc.cli.session.ServerStartException
-import dev.propelmc.cli.ui.TerminalUI
 import dev.propelmc.cli.world.WorldException
 import java.io.File
 import java.io.IOException
 
-/** Ends the command with [message], and each of the [details] below it. */
-internal fun TerminalUI.fail(message: String, details: List<String> = emptyList()): Nothing {
-  block {
-    error(message)
-    details.forEach { status(it) }
-  }
-  throw ProgramResult(1)
-}
+/**
+ * Why a command came to nothing, which ends it. [message] says what is wrong, and [hints] what to
+ * do about it. Between them stand the [lines] that a server, a build or a check has to say. [code]
+ * is one of Propel's error codes, or of the few that only its modules have, and decides the exit
+ * code ([ExitCodes]). A program gets all of it as JSON, with the [details] for it.
+ */
+internal class CommandFailed(
+    val code: String,
+    override val message: String,
+    val hints: List<String> = emptyList(),
+    val lines: List<String> = emptyList(),
+    val details: JsonObject = JsonObject(),
+    val isRetryable: Boolean = code == PropelApiException.DAEMON_UNREACHABLE,
+) : Exception(message) {
+  /** Keeps what led to it, for whoever looks for the reason in here. */
+  fun because(cause: Exception) = apply { initCause(cause) }
 
-/** The project's recipe, or null without one. Ends the command when it is of no use. */
-internal fun TerminalUI.readRecipe(projectDir: File): PropelToml? =
-    try {
-      PropelTomlReader.readProject(projectDir)
-    } catch (e: PropelTomlException) {
-      fail(e.headline, e.problems)
-    } catch (e: IOException) {
-      fail("${PropelToml.FILE_NAME} cannot be read: $e")
-    }
+  /** As every module of Propel prints it, on one line. */
+  fun toJson(): String {
+    val error =
+        JsonObject().apply {
+          addProperty("code", code)
+          addProperty("message", message)
+          addProperty("retryable", isRetryable)
+          if (!details.isEmpty) add("details", details)
+          hints.firstOrNull()?.let { addProperty("hint", it) }
+        }
+    return gson.toJson(JsonObject().apply { add("error", error) })
+  }
+
+  private companion object {
+    val gson = GsonBuilder().disableHtmlEscaping().create()
+  }
+}
 
 /** What went wrong, as the user is told: the [headline], and below it what to do about it. */
 internal class Failure(val headline: String, val hints: List<String> = emptyList())
+
+/** The project's recipe, or null without one. Ends the command when it is of no use. */
+internal fun readRecipe(projectDir: File): PropelToml? =
+    try {
+      PropelTomlReader.readProject(projectDir)
+    } catch (e: PropelTomlException) {
+      throw refused(e)
+    } catch (e: IOException) {
+      val problem = "${PropelToml.FILE_NAME} cannot be read: ${e.message}"
+      throw CommandFailed(PropelApiException.RECIPE_INVALID, problem)
+    }
+
+/** Every problem of a recipe that Propel would refuse, as the runtime itself lists them. */
+internal fun refused(e: PropelTomlException) =
+    CommandFailed(
+        PropelApiException.RECIPE_INVALID,
+        e.headline,
+        lines = e.problems,
+        details = JsonObject().apply { add("problems", jsonOf(e.problems)) },
+    )
+
+/** Ends a command that is for a plugin, where there is none. */
+internal fun requirePlugin(directory: File) {
+  val problem =
+      when {
+        !ProjectFiles.isGradleProject(directory) -> "There is no Gradle project in this directory"
+        ProjectFiles.isAbovePlugins(directory) -> "There is no plugin in this project"
+        else -> return
+      }
+  throw CommandFailed(PropelApiException.NOT_FOUND, problem, ProjectFiles.wayOut(directory))
+}
+
+internal fun jsonOf(lines: List<String>) = JsonArray().apply { lines.forEach(::add) }
 
 /**
  * What [e] comes to for the user. Decided by the class, Propel's error code and its details, never
@@ -50,8 +100,8 @@ internal class Failure(val headline: String, val hints: List<String> = emptyList
  */
 internal fun failureOf(
     e: IOException,
+    verbose: Boolean,
     os: String = System.getProperty("os.name", ""),
-    verbose: Boolean = PropelEnvironment().verbose > 0,
 ): Failure {
   val own = e.message ?: e.javaClass.simpleName
   val failure =
@@ -70,6 +120,20 @@ internal fun failureOf(
         else -> null
       }
   return Failure(failure.headline, failure.hints + listOfNotNull(said))
+}
+
+/** The same for a command that ends with it. */
+internal fun commandFailed(e: IOException, verbose: Boolean): CommandFailed {
+  val failure = failureOf(e, verbose)
+  val ofRuntime = e as? PropelApiException
+  return CommandFailed(
+      errorCodeOf(e),
+      failure.headline,
+      failure.hints,
+      ofRuntime?.let { it.logTail + it.problems + it.output }.orEmpty(),
+      ofRuntime?.details ?: JsonObject(),
+      ofRuntime?.retryable ?: (e is PropelUnreachableException),
+  )
 }
 
 /** Propel's error code for [e], whether it comes from Propel or from here. */
@@ -91,6 +155,9 @@ internal fun errorCodeOf(e: Exception): String =
 
 /** For what is nobody's fault but Propel Dev's, or not known. */
 internal const val INTERNAL = "internal"
+
+/** The user has ended it, or said no to what it asked. */
+internal const val CANCELLED = "cancelled"
 
 /** What an error of Propel's that is about the runtime itself comes to. */
 private fun runtimeFailure(e: PropelApiException, os: String): Failure? =

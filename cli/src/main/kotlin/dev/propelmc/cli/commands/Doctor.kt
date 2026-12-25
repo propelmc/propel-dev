@@ -12,6 +12,7 @@ import dev.propelmc.cli.ui.TerminalUI
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
+import java.lang.module.ModuleFinder
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.jar.JarInputStream
@@ -71,7 +72,9 @@ internal class Doctor(
               Runtime.version(),
               Path.of(System.getProperty("java.home")),
               bundledRuntime(),
-              hasModule = { ModuleLayer.boot().findModule(it).isPresent },
+              // Not only those that are loaded: Java 22 and later have an empty jdk.crypto.ec,
+              // which nothing loads.
+              hasModule = { ModuleFinder.ofSystem().find(it).isPresent },
           )
 
       /** `runtime/` beside the `lib/` that holds this program's jar, as in a release archive. */
@@ -103,7 +106,6 @@ internal class Doctor(
         if (checks.none { it.status == Status.FAIL }) success("Propel Dev is ready")
         else error("Propel Dev has a problem")
       }
-      ui.endView()
     }
     return if (checks.any { it.status == Status.FAIL }) 1 else 0
   }
@@ -261,13 +263,14 @@ internal class Doctor(
     /** `propel update dev` keeps an installation of the same version as it is. */
     const val REINSTALL = "propel uninstall dev, then propel install dev"
 
-    private const val JAVA = "java"
+    /** Each begins with the name of the module that it is a check of. */
+    private const val JAVA = "dev.java"
     private const val JAVA_TITLE = "Java runtime"
-    private const val JARS = "jars"
+    private const val JARS = "dev.jars"
     private const val JARS_TITLE = "Companion and agent"
-    private const val JDK = "jdk"
+    private const val JDK = "dev.jdk"
     private const val JDK_TITLE = "JDK for Gradle"
-    private const val RECIPE = "recipe"
+    private const val RECIPE = "dev.recipe"
     private const val RECIPE_TITLE = "propel.toml"
     private const val PLUGIN_YML = "plugin.yml"
     private val GRADLE_FILES =

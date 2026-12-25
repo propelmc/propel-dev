@@ -78,6 +78,6 @@ internal class EarlyStart(
     private const val CANCEL_MS = 2_000L
 
     /** Whether the user has it, which is so unless they say no. */
-    fun isWanted(environment: Map<String, String>) = environment[SWITCH] != "0"
+    fun isWanted(environment: (String) -> String?) = environment(SWITCH) != "0"
   }
 }

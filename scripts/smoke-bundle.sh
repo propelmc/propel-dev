@@ -47,13 +47,13 @@ check() { # ID STATUS [SUMMARY-PREFIX]: the --doctor --json row ID says so
 }
 doctor=$(cd "$work/projects" && run propel-dev --doctor --json)
 echo "$doctor"
-check java pass "bundled Java " || { echo "smoke: --doctor --json did not find the bundled runtime" >&2; exit 1; }
-check jars pass || { echo "smoke: the embedded jars are broken" >&2; exit 1; }
+check dev.java pass "bundled Java " || { echo "smoke: --doctor --json did not find the bundled runtime" >&2; exit 1; }
+check dev.jars pass || { echo "smoke: the embedded jars are broken" >&2; exit 1; }
 
 run propel-dev --help | grep -q "Usage: propel dev"
 
 (cd "$work/projects" && run propel-dev new smoke --author Smoke < /dev/null)
 test -f "$work/projects/smoke/propel.toml"
 doctor=$(cd "$work/projects/smoke" && run propel-dev --doctor --json)
-check recipe pass || { echo "smoke: the new project's recipe is not valid: $doctor" >&2; exit 1; }
+check dev.recipe pass || { echo "smoke: the new project's recipe is not valid: $doctor" >&2; exit 1; }
 echo "smoke: $archive runs without Java"

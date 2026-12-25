@@ -1,35 +1,34 @@
 package dev.propelmc.cli.commands
 
-import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
-import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.arguments.optional
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import dev.propelmc.cli.Versions
 import dev.propelmc.cli.config.ServerSource
+import dev.propelmc.cli.propel.PropelApiException
+import dev.propelmc.cli.propel.PropelEnvironment
 import dev.propelmc.cli.ui.Ansi
-import dev.propelmc.cli.ui.EXIT_CANCELLED
 import dev.propelmc.cli.ui.InteractivePrompts
-import dev.propelmc.cli.ui.PromptCancelledException
 import dev.propelmc.cli.ui.TerminalUI
 import java.io.File
 import java.io.IOException
 
 /** `propel dev new`: asks for everything, or with a name on the command line for nothing. */
 internal class NewCommand(
-    private val ui: TerminalUI,
+    ui: TerminalUI,
     private val prompts: InteractivePrompts,
+    environment: PropelEnvironment,
+    private val services: SetupServices,
     private val scaffolder: ProjectScaffolder = ProjectScaffolder(),
-    private val services: SetupServices = SetupServices(WarmUp(ui)),
-) : CliktCommand(name = "new") {
+) : PropelCommand("new", ui, environment) {
   private val directory by
-      argument("directory", help = "Where to create the project; asks when left out").optional()
-  private val displayName by option("--name", "-n", help = "The plugin's display name")
+      argument("DIRECTORY", help = "Where to create the project; asks when left out").optional()
+  private val displayName by option("--name", help = "The plugin's display name")
   private val paper by paperOption("Minecraft version (default: ${Versions.PAPER_DEFAULT})")
-  private val author by option("--author", "-a", help = "The plugin's author")
-  private val kotlin by option("--kotlin", "-k", help = "Use Kotlin instead of Java").flag()
+  private val author by option("--author", help = "The plugin's author")
+  private val kotlin by option("--kotlin", help = "Use Kotlin instead of Java").flag()
   private val eula by eulaOption()
   private val warm by warmOption()
 
@@ -37,27 +36,29 @@ internal class NewCommand(
 
   override fun help(context: Context) = "Create a new plugin project"
 
-  override fun run() {
+  override fun act() {
     try {
+      if (directory == null && !prompts.isInteractive) {
+        throw CommandFailed(
+            PropelApiException.INVALID_ARGUMENT,
+            "The project has no name, and nobody is here to ask",
+            listOf("Give it a directory: 'propel dev new my-plugin'"),
+        )
+      }
       ui.header(Versions.propelDev())
       val spec = directory?.let(::fromOptions) ?: ask()
       // Everything is answered, and what follows can take long: Ctrl-C has to end it.
       prompts.endInteractiveView()
       create(spec.copy(paper = services.forRecipe(ui, spec.paper)))
-    } catch (_: PromptCancelledException) {
-      ui.cancelled()
-      throw ProgramResult(EXIT_CANCELLED)
     } finally {
       prompts.endInteractiveView()
-      ui.endView()
     }
   }
 
   private fun fromOptions(path: String): ProjectSpec {
     val dir = workingDir.resolve(path).normalize()
     val slug = slug(dir.name)
-    val problem = nameProblem(slug, dir)
-    if (problem != null) ui.fail(problem)
+    nameProblem(slug, dir)?.let { throw CommandFailed(PropelApiException.INVALID_ARGUMENT, it) }
     val author = author ?: defaultAuthor()
     return ProjectSpec(
         dir = dir,
@@ -114,8 +115,6 @@ internal class NewCommand(
       val answer = prompts.prompt(label, default)
       val wrong = problem(answer) ?: return answer
       ui.block { error(wrong) }
-      // Without a terminal the same default would come back for ever.
-      if (!prompts.isInteractive) throw ProgramResult(1)
     }
   }
 
@@ -123,7 +122,7 @@ internal class NewCommand(
     try {
       ui.spin("Creating ${spec.name}...") { scaffolder.scaffold(spec) }
     } catch (e: IOException) {
-      ui.fail("Could not create ${spec.dir}: ${e.message}")
+      throw CommandFailed(INTERNAL, "Could not create ${spec.dir}: ${e.message}").because(e)
     }
     ui.block { success("${spec.displayName} is ready") }
     if (warm) services.warmUp.afterSetup(spec.dir, spec.eula)
@@ -136,7 +135,7 @@ internal class NewCommand(
       }
       if (!spec.eula) {
         if (!ui.quiet) blank()
-        eulaReminder()
+        status(EULA_REMINDER)
       }
     }
   }

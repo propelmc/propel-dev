@@ -25,7 +25,10 @@ import java.nio.file.Path
  */
 internal class PropelConnection(
     private val environment: PropelEnvironment = PropelEnvironment(),
-    private val runCommand: (List<String>, (String) -> Unit) -> Processes.Result = ::run,
+    private val runCommand: (List<String>, (String) -> Unit) -> Processes.Result =
+        { command, onLine ->
+          Processes.run(command, onLine, CONNECT_TIMEOUT_MS, environment.fromCommandLine)
+        },
     private val connect: (PropelTarget, String?) -> PropelClient = ::PropelClient,
 ) {
   /** Where `connect` said the runtime is. */
@@ -154,8 +157,5 @@ internal class PropelConnection(
     private const val CONNECT_TIMEOUT_MS = 600_000L
     private val gson =
         GsonBuilder().setFieldNamingPolicy(FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES).create()
-
-    private fun run(command: List<String>, onLine: (String) -> Unit): Processes.Result =
-        Processes.run(command, onLine, CONNECT_TIMEOUT_MS)
   }
 }

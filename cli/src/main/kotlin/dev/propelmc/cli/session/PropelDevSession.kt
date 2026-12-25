@@ -1,11 +1,13 @@
 package dev.propelmc.cli.session
 
+import dev.propelmc.cli.commands.CommandFailed
 import dev.propelmc.cli.commands.DevOptions
-import dev.propelmc.cli.commands.failureOf
+import dev.propelmc.cli.commands.INTERNAL
+import dev.propelmc.cli.commands.commandFailed
 import dev.propelmc.cli.config.SnapshotTuning
 import dev.propelmc.cli.gradle.GradleBridge
+import dev.propelmc.cli.propel.PropelApiException
 import dev.propelmc.cli.propel.PropelClient
-import dev.propelmc.cli.propel.PropelConnection
 import dev.propelmc.cli.server.BaseSnapshots
 import dev.propelmc.cli.server.DevCache
 import dev.propelmc.cli.server.EmbeddedJars
@@ -20,18 +22,11 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
-/** A session that cannot begin. [hints] say what to do about it. */
-internal class SessionFailedException(
-    message: String,
-    val hints: List<String> = emptyList(),
-    cause: Exception? = null,
-) : Exception(message, cause)
-
 /** What a session talks to. The tests have other ones. */
 internal class SessionServices(
     val gradle: GradleBridge,
     /** Finds the daemon and wakes it. The argument hears what Propel says meanwhile. */
-    val propel: ((String) -> Unit) -> PropelClient = PropelConnection()::open,
+    val propel: ((String) -> Unit) -> PropelClient,
     val embedded: EmbeddedJars = EmbeddedJars.load(),
     val limits: SessionLimits = SessionLimits(),
     val cache: DevCache = DevCache.ofThisUser(),
@@ -59,7 +54,7 @@ internal class PropelDevSession(
    * What has yet to be dealt with. Whoever adds to it or finds it empty says so in the [record].
    */
   private val events = LinkedBlockingQueue<Event>()
-  private val recipe = ProjectRecipe(options.projectDir, options.recipe)
+  private val recipe = ProjectRecipe(options.projectDir, options.recipe, options.eula)
 
   private val watcher =
       FileWatcher(
@@ -95,8 +90,8 @@ internal class PropelDevSession(
   private val opened = ArrayDeque<AutoCloseable>()
 
   /**
-   * Runs until [stop] is called, usually by Ctrl-C. Throws a [SessionFailedException] when there is
-   * nothing to run.
+   * Runs until [stop] is called, usually by Ctrl-C. Throws a [CommandFailed] when there is nothing
+   * to run.
    */
   fun run() {
     synchronized(lock) {
@@ -188,7 +183,7 @@ internal class PropelDevSession(
           isWorldSaved = loop.close()
         }
         .closedAtTheEnd()
-    round(loop) { loop.start().also { hint(loop.dependencies) } }
+    round(loop) { loop.start().also { nameKeys(loop.dependencies) } }
     while (true) turn(loop)
   }
 
@@ -257,9 +252,10 @@ internal class PropelDevSession(
         try {
           SessionLock.take(options.projectDir)
         } catch (e: IOException) {
-          throw SessionFailedException("Cannot write to .propel: ${e.message}", cause = e)
+          throw CommandFailed(INTERNAL, "Cannot write to .propel: ${e.message}").because(e)
         }
-            ?: throw SessionFailedException(
+            ?: throw CommandFailed(
+                PropelApiException.IN_USE,
                 "Another 'propel dev' is running in this project",
                 listOf("Stop it first: both would write the same dev world"),
             )
@@ -275,7 +271,7 @@ internal class PropelDevSession(
             record?.isTrue == true
           }
         } catch (e: IOException) {
-          throw SessionFailedException("No port can be opened here: ${e.message}", cause = e)
+          throw CommandFailed(INTERNAL, "No port can be opened here: ${e.message}").because(e)
         }
     record = SessionRecord.Keeper(options.projectDir, ui, requests.port).closedAtTheEnd()
     sayWorking()
@@ -288,7 +284,12 @@ internal class PropelDevSession(
     try {
       return PortRelay(port).closedAtTheEnd()
     } catch (e: IOException) {
-      throw SessionFailedException("Port $port cannot be used: ${e.message}", cause = e)
+      throw CommandFailed(
+              PropelApiException.IN_USE,
+              "Port $port cannot be used: ${e.message}",
+              listOf("Choose another one with --port"),
+          )
+          .because(e)
     }
   }
 
@@ -313,8 +314,7 @@ internal class PropelDevSession(
       }
     } catch (e: IOException) {
       e.rethrowInterrupt()
-      val failure = failureOf(e)
-      throw SessionFailedException(failure.headline, failure.hints, e)
+      throw commandFailed(e, ui.verbose)
     }
   }
 
@@ -332,14 +332,14 @@ internal class PropelDevSession(
     KeyReader(prompts::readTyped) { happened(Event.Pressed(it)) }.closedAtTheEnd()
   }
 
-  private fun hint(dependencies: List<String>) {
+  private fun nameKeys(dependencies: List<String>) {
     if (!prompts.isInteractive) return
     val (swap, reset) = Key.SWAP.howTo to Key.RESET_WORLD.howTo
-    ui.status("$swap: fresh server   $reset: new world and data   Ctrl-C: stop")
+    ui.hint("$swap: fresh server   $reset: new world and data   Ctrl-C: stop")
     if (dependencies.isEmpty()) return
     val whose =
         dependencies.singleOrNull() ?: "the ${dependencies.size} plugins that start with yours"
-    ui.status("${Key.RESET_DEPENDENCIES.howTo}: new data for $whose")
+    ui.hint("${Key.RESET_DEPENDENCIES.howTo}: new data for $whose")
   }
 
   private companion object {

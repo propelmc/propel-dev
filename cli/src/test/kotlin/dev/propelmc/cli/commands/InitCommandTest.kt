@@ -26,7 +26,8 @@ class InitCommandTest : RenderTestBase() {
   ): Pair<InitCommand, RecordingTerminal> {
     val (ui, terminal) = newUi(keys, isTty)
     val warmUp = testWarmUp(ui, home.toPath().resolve("cache"), propel = host?.let { it::client })
-    return InitCommand(ui, newPrompts(terminal), testServices(warmUp, newestBuild)) to terminal
+    val prompts = newPrompts(terminal)
+    return InitCommand(ui, prompts, environmentOf(), testServices(warmUp, newestBuild)) to terminal
   }
 
   private val ktsBuild =
@@ -63,7 +64,7 @@ class InitCommandTest : RenderTestBase() {
     FakePropelHost().use { host ->
       val (cmd, t) = newCommand(isTty = false, host = host)
       assertEquals(0, cmd.exitCode("--warm"))
-      t.assertEmittedInOrder("is set up", "not warmed: the Minecraft EULA is not accepted")
+      t.assertEmittedInOrder("is set up", "not warmed: The Minecraft EULA isn't accepted")
       assertEquals(false, recipe().server.eula)
       assertEquals(emptyList<String>(), host.calls)
 
@@ -71,7 +72,7 @@ class InitCommandTest : RenderTestBase() {
       assertEquals(1, host.recipes.size)
       val (again, hinted) = newCommand(host = host)
       assertEquals(0, again.exitCode("--warm"))
-      hinted.assertEmittedInOrder("Once propel.toml says eula = true, 'propel dev warm'")
+      hinted.assertEmittedInOrder("Accept it (https://aka.ms/MinecraftEULA) with --eula, or with")
       assertEquals(false, recipe().server.eula, "a recipe that is there stays as it is")
 
       write("propel.toml", file("propel.toml").readText().replace("eula = false", "eula = true"))
@@ -125,7 +126,7 @@ class InitCommandTest : RenderTestBase() {
     write("build.gradle.kts", ktsBuild)
     file("propel.toml").mkdir()
     val (cmd, t) = newCommand()
-    assertEquals(1, cmd.exitCode("--warm"))
+    assertEquals(14, cmd.exitCode("--warm"))
     t.assertEmittedInOrder("propel.toml is not a file")
   }
 
@@ -134,7 +135,7 @@ class InitCommandTest : RenderTestBase() {
     write("build.gradle.kts", ktsBuild)
     write("propel.toml", "")
     FakePropelHost().use { host ->
-      assertEquals(1, newCommand(host = host).first.exitCode("--eula", "--warm"))
+      assertEquals(14, newCommand(host = host).first.exitCode("--eula", "--warm"))
       assertEquals(emptyList<String>(), host.calls)
     }
   }
@@ -144,7 +145,7 @@ class InitCommandTest : RenderTestBase() {
   @Test
   fun `a directory without a build is refused`() {
     val (cmd, t) = newCommand()
-    assertEquals(1, cmd.exitCode("--eula"))
+    assertEquals(14, cmd.exitCode("--eula"))
     t.assertEmittedInOrder("There is no Gradle project in this directory", "propel dev new")
     assertEquals(emptyList<String>(), canonicalTempDir.list()!!.toList())
     t.assertViewClosed()
@@ -178,7 +179,7 @@ class InitCommandTest : RenderTestBase() {
     write("paper/src/main/resources/plugin.yml", "name: Shop")
     val (cmd, t) = newCommand()
 
-    assertEquals(1, cmd.exitCode("--eula"))
+    assertEquals(14, cmd.exitCode("--eula"))
 
     t.assertEmittedInOrder(
         "There is no plugin in this project",
@@ -194,7 +195,7 @@ class InitCommandTest : RenderTestBase() {
     val none = NoPaperException("PaperMC has no Paper 1.21.4", wayOut = null)
     val (cmd, t) = newCommand(newestBuild = { throw none })
 
-    assertEquals(1, cmd.exitCode("--eula"))
+    assertEquals(14, cmd.exitCode("--eula"))
 
     t.assertEmittedInOrder("PaperMC has no Paper 1.21.4")
     assertEquals(listOf("build.gradle.kts"), canonicalTempDir.list()!!.toList())
@@ -239,10 +240,10 @@ class InitCommandTest : RenderTestBase() {
     val broken = write("propel.toml", "[server]\ntyp = \"paper@1.21.4\"\n")
     val (cmd, t) = newCommand()
 
-    assertEquals(1, cmd.exitCode())
+    assertEquals(14, cmd.exitCode())
 
     assertEquals("[server]\ntyp = \"paper@1.21.4\"\n", broken.readText())
-    t.assertEmittedInOrder("Propel would refuse it", "typ")
+    t.assertEmittedInOrder("propel.toml has problems", "typ")
   }
 
   @Test
@@ -256,6 +257,16 @@ class InitCommandTest : RenderTestBase() {
     file("propel.toml").delete()
     assertEquals(0, newCommand(keys = DOWN + ENTER).first.exitCode())
     assertEquals(true, recipe().server.eula)
+  }
+
+  @Test
+  fun `without a terminal nobody is asked, and the recipe says no`() {
+    write("build.gradle.kts", ktsBuild)
+    val (cmd, t) = newCommand(isTty = false)
+    assertEquals(0, cmd.exitCode())
+    assertEquals(false, recipe().server.eula)
+    assertFalse(t.raw.contains("Do you accept"))
+    t.assertEmittedInOrder("set up", "accept the Minecraft EULA")
   }
 
   @Test

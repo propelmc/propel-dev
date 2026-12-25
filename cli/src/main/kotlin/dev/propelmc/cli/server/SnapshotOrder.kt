@@ -22,6 +22,10 @@ internal class SnapshotOrder(
    */
   val digest: String by lazy { digestOf(request) }
 
+  /** For whoever lists the snapshots: by its beginning, it is Propel Dev's. */
+  private val name
+    get() = "dev-${digest.take(NAME_CHARS)}"
+
   /** Has Propel build it. [onProgress] hears of each upload (phase [UPLOAD]) and of each step. */
   fun build(client: PropelClient, onProgress: (BuildProgress) -> Unit): Snapshot {
     for (input in blobs) {
@@ -30,12 +34,14 @@ internal class SnapshotOrder(
       onProgress(BuildProgress(UPLOAD, "${input.name} ($size)"))
       client.uploadBlob(input.blob.sha256, input.blob.body)
     }
-    return client.createSnapshot(request, onProgress)
+    return client.createSnapshot(request.named(name), onProgress)
   }
 
   companion object {
     /** The phase of an upload, beside the ones Propel reports. */
     const val UPLOAD = "upload"
+
+    private const val NAME_CHARS = 16
 
     /**
      * For [recipe], which names the companion and the agent by where [RecipeSynthesizer] says that

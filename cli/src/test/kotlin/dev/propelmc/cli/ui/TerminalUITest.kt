@@ -32,13 +32,27 @@ class TerminalUITest {
   // ── Typed emitters ─────────────────────────────────────────────────
 
   @Test
-  fun `quiet leaves out the header, nothing else`() {
-    val t = RecordingTerminal()
-    val ui = TerminalUI(t, quiet = true)
-    ui.header("1.0.0")
-    ui.info("Server:", "localhost:25565")
-    ui.success("Built")
-    assertEquals(listOf("  ➜  Server:  localhost:25565", "  ✓  Built"), t.writes)
+  fun `quiet leaves out the header and what can be done next, nothing else`() {
+    fun written(quiet: Boolean): List<String> {
+      val t = RecordingTerminal()
+      val ui = TerminalUI(t, quiet)
+      ui.header("1.0.0")
+      ui.info("Server:", "localhost:25565")
+      ui.success("Built")
+      ui.hint("Run it")
+      ui.error("It broke")
+      ui.status("Look at the log")
+      return t.writes
+    }
+    val needed =
+        listOf(
+            "  ➜  Server:  localhost:25565",
+            "  ✓  Built",
+            "  ✗  It broke",
+            "  Look at the log",
+        )
+    assertEquals(needed, written(quiet = true))
+    assertTrue(written(quiet = false).containsAll(needed + "  Run it"))
   }
 
   @Test
@@ -158,20 +172,32 @@ class TerminalUITest {
   @Test
   fun `endView is idempotent within a view`() {
     val (ui, t) = newUi()
+    ui.success("Done")
     ui.endView()
     ui.endView()
     ui.endView()
-    assertEquals(listOf(""), t.writes)
+    assertEquals(listOf("  ✓  Done", ""), t.writes)
+  }
+
+  @Test
+  fun `where nothing was drawn, there is no view to end`() {
+    val (ui, t) = newUi()
+    ui.data("for a program")
+    ui.block {}
+    ui.endView()
+    assertEquals(emptyList<String>(), t.writes)
+    assertEquals(listOf("for a program"), t.data)
   }
 
   @Test
   fun `header after endView reopens the view so endView fires again`() {
     val (ui, t) = newUi()
+    ui.success("Done")
     ui.endView()
     ui.header("1.0.0")
     ui.endView()
     // endView, then header (blank + header line), then endView trailing blank
-    assertEquals(listOf("", "", "  ✈  Propel Dev v1.0.0", ""), t.writes)
+    assertEquals(listOf("  ✓  Done", "", "", "  ✈  Propel Dev v1.0.0", ""), t.writes)
   }
 
   @Test

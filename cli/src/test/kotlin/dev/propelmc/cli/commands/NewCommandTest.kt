@@ -42,8 +42,8 @@ class NewCommandTest : RenderTestBase() {
   ): Pair<NewCommand, RecordingTerminal> {
     val (ui, terminal) = newUi(keys, isTty)
     val warmUp = testWarmUp(ui, home.toPath().resolve("cache"), propel = host?.let { it::client })
-    return NewCommand(ui, newPrompts(terminal), scaffolder, testServices(warmUp, newestBuild)) to
-        terminal
+    val services = testServices(warmUp, newestBuild)
+    return NewCommand(ui, newPrompts(terminal), environmentOf(), services, scaffolder) to terminal
   }
 
   private fun recipe(project: String) = PropelTomlReader.readProject(file(project))!!
@@ -73,8 +73,8 @@ class NewCommandTest : RenderTestBase() {
       assertEquals(0, cmd.exitCode("shop", "--warm"))
       t.assertEmittedInOrder(
           "Shop is ready",
-          "not warmed: the Minecraft EULA is not accepted",
-          "eula = true, 'propel dev warm'",
+          "not warmed: The Minecraft EULA isn't accepted",
+          "with eula = true in propel.toml",
       )
       assertEquals(false, recipe("shop").server.eula)
       assertEquals(emptyList<String>(), host.calls)
@@ -170,7 +170,7 @@ class NewCommandTest : RenderTestBase() {
       assertTrue(file("shop").deleteRecursively())
     }
     for (wrong in listOf("folia@26.3", "26", "latest", "26.3#0", "26.3#", "paper@")) {
-      assertEquals(1, newCommand().first.exitCode("shop", "--paper", wrong), wrong)
+      assertEquals(14, newCommand().first.exitCode("shop", "--paper", wrong), wrong)
     }
     assertFalse(file("shop").exists())
   }
@@ -194,7 +194,7 @@ class NewCommandTest : RenderTestBase() {
     val none = NoPaperException("PaperMC has no Paper 1.21.2", wayOut = null)
     val (cmd, t) = newCommand(newestBuild = { throw none })
 
-    assertEquals(1, cmd.exitCode("shop", "--paper", "1.21.2"))
+    assertEquals(14, cmd.exitCode("shop", "--paper", "1.21.2"))
 
     t.assertEmittedInOrder("PaperMC has no Paper 1.21.2")
     assertFalse(t.raw.contains("warm --refresh"), t.raw)
@@ -232,7 +232,7 @@ class NewCommandTest : RenderTestBase() {
             "---" to "start with a letter",
         )) {
       val (cmd, t) = newCommand()
-      assertEquals(1, cmd.exitCode("--eula", "--", name), name)
+      assertEquals(14, cmd.exitCode("--eula", "--", name), name)
       assertTrue(t.writes.any { it.contains(message) }, "$name: ${t.writes}")
     }
     assertEquals(listOf("taken"), canonicalTempDir.list()!!.toList())
@@ -240,8 +240,8 @@ class NewCommandTest : RenderTestBase() {
 
   @Test
   fun `a malformed Paper version is a usage error`() {
-    assertEquals(1, newCommand().first.exitCode("x", "--paper", "latest"))
-    assertEquals(1, newCommand().first.exitCode("x", "--paper", "1.21.4\" evil"))
+    assertEquals(14, newCommand().first.exitCode("x", "--paper", "latest"))
+    assertEquals(14, newCommand().first.exitCode("x", "--paper", "1.21.4\" evil"))
     assertFalse(file("x").exists())
   }
 
@@ -343,13 +343,12 @@ class NewCommandTest : RenderTestBase() {
   }
 
   @Test
-  fun `without a terminal an unusable default ends the command`() {
-    write("my-plugin/file", "x")
-    stubStdin("")
+  fun `without a terminal nobody is asked, and nothing is made`() {
     val (cmd, t) = newCommand(isTty = false)
 
-    assertEquals(1, cmd.exitCode())
+    assertEquals(14, cmd.exitCode("--eula"))
 
-    assertTrue(t.writes.any { it.contains("my-plugin already exists") })
+    t.assertEmittedInOrder("nobody is here to ask", "'propel dev new my-plugin'")
+    assertEquals(emptyList<String>(), canonicalTempDir.list()!!.toList())
   }
 }

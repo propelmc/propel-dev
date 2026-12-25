@@ -37,8 +37,9 @@ class WarmCommandTest : RenderTestBase() {
       newestBuild: () -> Long = { NEWEST_BUILD },
   ): Pair<WarmCommand, RecordingTerminal> {
     val (ui, terminal) = newUi(isTty = false)
-    val warmUp = testWarmUp(ui, home.toPath().resolve("cache"), environment, propel)
-    return WarmCommand(ui, testServices(warmUp, newestBuild)) to terminal
+    val variables = environmentOf(environment)
+    val warmUp = testWarmUp(ui, home.toPath().resolve("cache"), variables, propel)
+    return WarmCommand(ui, variables, testServices(warmUp, newestBuild)) to terminal
   }
 
   private fun writeRecipe(more: String = "", eula: Boolean = true) =
@@ -50,7 +51,7 @@ class WarmCommandTest : RenderTestBase() {
       environment: Map<String, String> = emptyMap(),
   ) {
     val (cmd, t) = newCommand(environment)
-    assertEquals(1, cmd.exitCode(*args.toTypedArray()))
+    assertEquals(14, cmd.exitCode(*args.toTypedArray()))
     t.assertEmittedInOrder(*said)
     t.assertViewClosed()
     assertEquals(emptyList<String>(), host.calls, "Propel is not even woken")
@@ -78,8 +79,7 @@ class WarmCommandTest : RenderTestBase() {
     writeRecipe()
     newCommand().first.exitCode()
     newCommand().first.exitCode("--refresh")
-    newCommand(mapOf("PROPEL_DEV_REFRESH_BASE" to "1")).first.exitCode()
-    assertEquals(3, host.recipes.size)
+    assertEquals(2, host.recipes.size)
   }
 
   // ── The build of Paper ──────────────────────────────────────────────
@@ -122,10 +122,20 @@ class WarmCommandTest : RenderTestBase() {
   fun `a refresh that finds out nothing changes nothing`() {
     val recipe = writeRecipe().readText()
     val (cmd, t) = newCommand(newestBuild = { throw IOException("nobody was reached") })
-    assertEquals(1, cmd.exitCode("--refresh"))
+    assertEquals(11, cmd.exitCode("--refresh"))
     t.assertEmittedInOrder("The newest build of paper@26.3 is not known: nobody was reached")
     assertEquals(recipe, file("propel.toml").readText())
     assertEquals(emptyList<String>(), host.calls)
+  }
+
+  @Test
+  fun `nor does one for a version that PaperMC does not have, which is a mistake in the recipe`() {
+    val recipe = writeRecipe().readText()
+    val (cmd, t) =
+        newCommand(newestBuild = { throw NoPaperException("PaperMC has no Paper", null) })
+    assertEquals(14, cmd.exitCode("--refresh"))
+    t.assertEmittedInOrder("PaperMC has no Paper")
+    assertEquals(recipe, file("propel.toml").readText())
   }
 
   @Test
@@ -160,16 +170,16 @@ class WarmCommandTest : RenderTestBase() {
   @Test
   fun `nothing starts without an accepted EULA, and nobody is asked about it`() {
     writeRecipe(eula = false)
-    assertRefused("the Minecraft EULA is not accepted", "--eula, or set eula = true")
-    assertRefused("the Minecraft EULA is not accepted", args = listOf("--paper", "26.3"))
+    assertRefused("The Minecraft EULA isn't accepted", "with --eula, or with eula = true")
+    assertRefused("The Minecraft EULA isn't accepted", args = listOf("--paper", "26.3"))
     file("propel.toml").delete()
-    assertRefused("the Minecraft EULA is not accepted")
+    assertRefused("The Minecraft EULA isn't accepted")
   }
 
   @Test
   fun `one that another version's recipe accepts is not accepted for this one`() {
     writeRecipe(eula = true)
-    assertRefused("the Minecraft EULA is not accepted", args = listOf("--paper", "1.21.11"))
+    assertRefused("The Minecraft EULA isn't accepted", args = listOf("--paper", "1.21.11"))
   }
 
   @Test
@@ -228,7 +238,7 @@ class WarmCommandTest : RenderTestBase() {
 
   @Test
   fun `a malformed version is a usage error`() {
-    assertEquals(1, newCommand().first.exitCode("--eula", "--paper", "latest"))
+    assertEquals(14, newCommand().first.exitCode("--eula", "--paper", "latest"))
     assertTrue(host.calls.isEmpty())
   }
 
@@ -276,8 +286,8 @@ class WarmCommandTest : RenderTestBase() {
   fun `an address that is none is no reason to crash`() {
     writeRecipe()
     val (cmd, t) = newCommand(propel = { PropelClient(PropelTarget.parse("localhost:1"), null) })
-    assertEquals(1, cmd.exitCode())
-    t.assertEmittedInOrder("not warmed: PROPEL_HOST is \"localhost:1\"")
+    assertEquals(14, cmd.exitCode())
+    t.assertEmittedInOrder("PROPEL_HOST is \"localhost:1\"")
     t.assertViewClosed()
   }
 
@@ -286,7 +296,7 @@ class WarmCommandTest : RenderTestBase() {
     writeRecipe()
     val (ui, terminal) = newUi()
     val warmUp = testWarmUp(ui, home.toPath().resolve("cache"), propel = host::client)
-    assertEquals(0, WarmCommand(ui, testServices(warmUp)).exitCode())
+    assertEquals(0, WarmCommand(ui, environmentOf(), testServices(warmUp)).exitCode())
     assertTrue("boot: booting" in terminal.raw, terminal.raw)
   }
 
@@ -294,8 +304,8 @@ class WarmCommandTest : RenderTestBase() {
   fun `without Propel it fails and says what to do`() {
     writeRecipe()
     val (cmd, t) = newCommand(propel = null)
-    assertEquals(1, cmd.exitCode())
-    t.assertEmittedInOrder("not warmed: Propel is not set up", "propel doctor")
+    assertEquals(13, cmd.exitCode())
+    t.assertEmittedInOrder("Propel is not set up", "propel doctor")
     t.assertViewClosed()
   }
 
@@ -305,8 +315,8 @@ class WarmCommandTest : RenderTestBase() {
     val details = """{"log_tail":["no such world"],"problems":["server.type: none"]}"""
     host.buildProblem = { Problem("boot_failed", "it did not start", details) }
     val (cmd, t) = newCommand()
-    assertEquals(1, cmd.exitCode())
-    t.assertEmittedInOrder("not warmed: it did not start", "no such world", "server.type: none")
+    assertEquals(11, cmd.exitCode())
+    t.assertEmittedInOrder("it did not start", "no such world", "server.type: none")
     assertFalse(t.writes.any { "Base server ready" in it })
   }
 }

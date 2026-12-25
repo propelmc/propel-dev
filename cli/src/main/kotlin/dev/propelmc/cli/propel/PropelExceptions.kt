@@ -111,7 +111,7 @@ internal class PropelApiException(
     private const val DUMP_SPACE = "space for a memory dump in "
 
     const val RECIPE_INVALID = "recipe_invalid"
-    private const val DOWNLOAD_FAILED = "download_failed"
+    const val DOWNLOAD_FAILED = "download_failed"
 
     /** For an error answer that isn't in Propel's shape. */
     const val UNKNOWN = "unknown"

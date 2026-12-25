@@ -1,5 +1,6 @@
 package dev.propelmc.cli.session
 
+import dev.propelmc.cli.commands.CommandFailed
 import dev.propelmc.cli.gradle.MetadataResult
 import dev.propelmc.cli.propel.PropelUnreachableException
 import dev.propelmc.cli.testing.FakeCompanion
@@ -133,11 +134,11 @@ internal class PropelDevSessionTest : SessionTestBase() {
 
   // ── What cannot begin ───────────────────────────────────────────────
 
-  private fun failureOf(begin: () -> Running): SessionFailedException {
+  private fun failureOf(begin: () -> Running): CommandFailed {
     val running = begin()
     running.thread.join(5_000)
     assertEquals(null, host.live, "no server stays behind")
-    return running.failure as? SessionFailedException ?: throw AssertionError(running.failure)
+    return running.failure as? CommandFailed ?: throw AssertionError(running.failure)
   }
 
   @Test
@@ -145,6 +146,7 @@ internal class PropelDevSessionTest : SessionTestBase() {
     gradle.nextMetadataFastResult = MetadataResult.NoPlugin
     val failure = failureOf { begin() }
     assertEquals("There is no plugin in this project", failure.message)
+    assertEquals("not_found", failure.code)
     assertTrue(failure.hints.any { "src/main/resources/plugin.yml" in it })
     assertEquals("close", gradle.calls.last())
   }
@@ -153,6 +155,7 @@ internal class PropelDevSessionTest : SessionTestBase() {
   fun `an unreachable Propel ends the session with Propel's own words`() {
     val failure = failureOf { begin { throw PropelUnreachableException("Propel is not set up") } }
     assertEquals("Propel is not set up", failure.message)
+    assertEquals("daemon_unreachable", failure.code)
     assertTrue(failure.hints.any { "doctor" in it })
   }
 
@@ -162,6 +165,7 @@ internal class PropelDevSessionTest : SessionTestBase() {
     val second = begin()
     second.thread.join(5_000)
     assertTrue("Another 'propel dev'" in second.failure!!.message!!)
+    assertEquals("in_use", (second.failure as CommandFailed).code)
     assertTrue(host.live!!.isUp, "the first one goes on")
   }
 
@@ -169,7 +173,8 @@ internal class PropelDevSessionTest : SessionTestBase() {
   fun `a port that is taken ends the session before anything starts`() {
     ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { taken ->
       val failure = failureOf { begin(port = taken.localPort) }
-      assertTrue("Port ${taken.localPort}" in failure.message!!)
+      assertTrue("Port ${taken.localPort}" in failure.message)
+      assertEquals("in_use", failure.code)
     }
     assertTrue(host.events.isEmpty())
   }
@@ -186,7 +191,7 @@ internal class PropelDevSessionTest : SessionTestBase() {
   @Test
   fun `a project that cannot be written to is said so`() {
     write(".propel", "a file where the directory goes")
-    assertTrue("Cannot write to .propel" in failureOf { begin() }.message!!)
+    assertTrue("Cannot write to .propel" in failureOf { begin() }.message)
     assertTrue(host.events.isEmpty())
   }
 

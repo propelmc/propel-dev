@@ -1,5 +1,6 @@
 package dev.propelmc.cli.session
 
+import dev.propelmc.cli.commands.CommandFailed
 import dev.propelmc.cli.config.PropelTomlReader
 import dev.propelmc.cli.config.RequestedMode
 import dev.propelmc.cli.gradle.MetadataResult
@@ -487,7 +488,7 @@ internal class RunningServerTest : SessionTestBase() {
     val before = record()
     val second = begin()
     second.thread.join(5_000)
-    assertTrue(second.failure is SessionFailedException)
+    assertTrue(second.failure is CommandFailed)
     assertEquals(before, record())
     assertNotEquals(null, before?.server)
   }

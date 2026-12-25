@@ -525,12 +525,23 @@ internal class ServerHost(
 
   companion object {
     private const val HASH_CHARS = 12
+    /** Propel takes 63 characters in all, with a "-next" at the end. */
+    private const val TITLE_CHARS = 40
+    private val NO_NAME = Regex("[^a-z0-9._-]+")
     private const val LOOKS = 3
     private const val LOOK_PAUSE_MS = 200L
     private const val LOG_MS = 5_000L
 
-    /** What the first server of a session in [projectDir] goes by. */
-    fun nameOf(projectDir: File): String =
-        "dev-${Blob.of(projectDir.canonicalPath.toByteArray()).sha256.take(HASH_CHARS)}"
+    /**
+     * What the first server of a session in [projectDir] goes by: the digits make it the only one,
+     * and the directory's name is for people. `propel` knows the servers of one session by what is
+     * up to there (`src/servers.rs` of `propelmc/propel`).
+     */
+    fun nameOf(projectDir: File): String {
+      val directory = projectDir.canonicalFile
+      val digits = Blob.of(directory.path.toByteArray()).sha256.take(HASH_CHARS)
+      val title = directory.name.lowercase().replace(NO_NAME, "-").take(TITLE_CHARS).trim('-')
+      return if (title.isEmpty()) "dev-$digits" else "dev-$digits-$title"
+    }
   }
 }

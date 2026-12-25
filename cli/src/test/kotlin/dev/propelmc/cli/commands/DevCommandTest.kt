@@ -1,6 +1,5 @@
 package dev.propelmc.cli.commands
 
-import com.github.ajalt.clikt.core.ProgramResult
 import dev.propelmc.cli.config.RequestedMode
 import dev.propelmc.cli.propel.PropelUnreachableException
 import dev.propelmc.cli.server.EmbeddedJars
@@ -8,6 +7,8 @@ import dev.propelmc.cli.session.EulaRecord
 import dev.propelmc.cli.session.SessionServices
 import dev.propelmc.cli.testing.FakeGradleBridge
 import dev.propelmc.cli.testing.RenderTestBase
+import dev.propelmc.cli.testing.testServices
+import dev.propelmc.cli.testing.testWarmUp
 import dev.propelmc.cli.ui.EXIT_CANCELLED
 import dev.propelmc.cli.ui.RecordingTerminal
 import dev.propelmc.cli.ui.assertEmittedInOrder
@@ -30,7 +31,9 @@ class DevCommandTest : RenderTestBase() {
       environment: Map<String, String> = emptyMap(),
   ): Pair<DevCommand, RecordingTerminal> {
     val (ui, terminal) = newUi(keys, isTty)
-    return DevCommand(ui, newPrompts(terminal), environment) { sessions += it } to terminal
+    val command =
+        DevCommand(ui, newPrompts(terminal), environmentOf(environment)) { sessions += it }
+    return command to terminal
   }
 
   @BeforeEach
@@ -86,7 +89,7 @@ class DevCommandTest : RenderTestBase() {
                 "0",
                 "--mode",
                 "native",
-                "--no-layered",
+                "--no-layers",
             ),
     )
 
@@ -107,7 +110,6 @@ class DevCommandTest : RenderTestBase() {
             "PROPEL_DEV_PARALLEL_START" to "0",
             "PROPEL_DEV_LAYERED" to "0",
             "PROPEL_DEV_SMART_COLD" to "0",
-            "PROPEL_DEV_REFRESH_BASE" to "1",
         )
     newCommand(environment = no).first.exitCode()
     val yes = no.mapValues { (_, value) -> if (value == "0") "1" else "0" }
@@ -116,7 +118,6 @@ class DevCommandTest : RenderTestBase() {
     assertEquals(listOf(false, true), sessions.map { it.parallelStart })
     assertEquals(listOf(false, true), sessions.map { it.layered })
     assertEquals(listOf(false, true), sessions.map { it.smartCold })
-    assertEquals(listOf(true, false), sessions.map { it.refreshBase })
   }
 
   @Test
@@ -127,12 +128,61 @@ class DevCommandTest : RenderTestBase() {
             listOf("--port", "0"),
             listOf("--port", "65536"),
             listOf("--debounce", "-1"),
-            listOf("--debounce", "60001"),
+            listOf("--debounce", "61"),
+            listOf("--debounce", "2m"),
             listOf("--mode", "hot"),
         )) {
-      assertEquals(1, newCommand().first.exitCode(*args.toTypedArray()), "$args")
+      val (cmd, t) = newCommand()
+      assertEquals(14, cmd.exitCode(*args.toTypedArray()), "$args")
+      t.assertEmittedInOrder("Invalid value for ${args.first()}", "Run 'propel dev --help'")
     }
     assertEquals(emptyList<DevOptions>(), sessions)
+  }
+
+  @Test
+  fun `the quiet time is in seconds where no unit is given, as every duration`() {
+    writeRecipe()
+    for (time in listOf("2", "150ms", "1m")) newCommand().first.exitCode("--debounce", time)
+    assertEquals(listOf(2_000L, 150L, 60_000L), sessions.map { it.debounceMs })
+  }
+
+  @Test
+  fun `--eula accepts it for this session, and leaves propel_toml as it is`() {
+    writeRecipe(eula = false)
+    val before = file("propel.toml").readText()
+
+    assertEquals(0, newCommand(isTty = false).first.exitCode("--eula"))
+
+    assertEquals(true, sessions.single().recipe?.server?.eula)
+    assertTrue(sessions.single().eula)
+    assertEquals(before, file("propel.toml").readText())
+    assertEquals(14, newCommand().first.exitCode(), "the next one is asked again")
+  }
+
+  @Test
+  fun `--eula answers the question where there is no recipe`() {
+    writePaperProject()
+    assertEquals(0, newCommand(isTty = false).first.exitCode("--eula"))
+    assertTrue(EulaRecord.isAccepted(canonicalTempDir))
+    assertEquals(1, sessions.size)
+  }
+
+  @Test
+  fun `--refresh has propel_toml name the newest build before the session starts`() {
+    writeRecipe()
+    val (ui, terminal) = newUi()
+    val warmUp = testWarmUp(ui, home.toPath().resolve("cache"))
+    val services = testServices(warmUp) { 200 }
+    val cmd =
+        DevCommand(ui, newPrompts(terminal), environmentOf(), services = services) {
+          sessions += it
+        }
+
+    assertEquals(0, cmd.exitCode("--refresh"))
+
+    assertEquals("paper@1.21.11#200", sessions.single().recipe?.server?.type)
+    assertTrue("paper@1.21.11#200" in file("propel.toml").readText())
+    assertTrue(sessions.single().refreshBase)
   }
 
   // ── Without a recipe ────────────────────────────────────────────────
@@ -161,7 +211,7 @@ class DevCommandTest : RenderTestBase() {
     write("paper/src/main/resources/plugin.yml", "name: Shop")
     val (cmd, t) = newCommand(DOWN + ENTER)
 
-    assertEquals(1, cmd.exitCode())
+    assertEquals(14, cmd.exitCode())
 
     assertTrue(sessions.isEmpty())
     assertFalse(t.writes.any { "EULA" in it }, "${t.writes}")
@@ -174,7 +224,7 @@ class DevCommandTest : RenderTestBase() {
     write("shop paper/src/main/resources/plugin.yml", "name: Shop")
     val (cmd, t) = newCommand(DOWN + ENTER)
 
-    assertEquals(1, cmd.exitCode())
+    assertEquals(14, cmd.exitCode())
 
     assertTrue(sessions.isEmpty())
     assertFalse(t.writes.any { "EULA" in it }, "${t.writes}")
@@ -186,11 +236,11 @@ class DevCommandTest : RenderTestBase() {
     writePaperProject()
     val (cmd, t) = newCommand(ENTER)
 
-    assertEquals(1, cmd.exitCode())
+    assertEquals(EXIT_CANCELLED, cmd.exitCode())
 
     assertTrue(sessions.isEmpty())
     assertFalse(EulaRecord.isAccepted(canonicalTempDir))
-    t.assertEmittedInOrder("EULA is not accepted", "propel dev init")
+    t.assertEmittedInOrder("No server starts without the Minecraft EULA", "--eula")
     t.assertViewClosed()
   }
 
@@ -221,7 +271,9 @@ class DevCommandTest : RenderTestBase() {
   fun `where nobody can answer, nothing is accepted`() {
     writePaperProject()
 
-    assertEquals(1, newCommand(isTty = false).first.exitCode())
+    val (cmd, t) = newCommand(isTty = false)
+    assertEquals(14, cmd.exitCode())
+    t.assertEmittedInOrder("The Minecraft EULA isn't accepted", "--eula")
 
     assertTrue(sessions.isEmpty())
     assertFalse(EulaRecord.isAccepted(canonicalTempDir))
@@ -232,7 +284,7 @@ class DevCommandTest : RenderTestBase() {
     write("propel.toml", "[server]\ntype = \"paper@1.21.11\"\nports = 3\nops = 4\n")
     val (cmd, t) = newCommand()
 
-    assertEquals(1, cmd.exitCode())
+    assertEquals(14, cmd.exitCode())
 
     assertEquals(emptyList<DevOptions>(), sessions)
     t.assertEmittedInOrder("propel.toml has problems", "server.ports", "server.ops")
@@ -244,10 +296,10 @@ class DevCommandTest : RenderTestBase() {
     writeRecipe(eula = false)
     val (cmd, t) = newCommand()
 
-    assertEquals(1, cmd.exitCode())
+    assertEquals(14, cmd.exitCode())
 
     assertEquals(emptyList<DevOptions>(), sessions)
-    t.assertEmittedInOrder("EULA is not accepted", "eula = true")
+    t.assertEmittedInOrder("EULA isn't accepted", "--eula", "eula = true")
   }
 
   @Test
@@ -263,11 +315,12 @@ class DevCommandTest : RenderTestBase() {
         )
 
     val failure =
-        assertThrows(ProgramResult::class.java) {
+        assertThrows(CommandFailed::class.java) {
           runSession(options, ui, newPrompts(terminal), services)
         }
 
-    assertEquals(1, failure.statusCode)
-    terminal.assertEmittedInOrder("Propel is not set up", "propel doctor")
+    assertEquals("daemon_unreachable", failure.code)
+    assertEquals("Propel is not set up", failure.message)
+    assertTrue("propel doctor" in failure.hints.single(), "${failure.hints}")
   }
 }

@@ -110,7 +110,10 @@ internal class CreateSnapshotRequest(
     /** What Propel calls the recipe in its messages. */
     val origin: String? = null,
     val inputs: UploadedInputs? = null,
-)
+) {
+  /** The same, to go by [name]. */
+  fun named(name: String) = CreateSnapshotRequest(recipe, name, lock, locked, origin, inputs)
+}
 
 /** The digests of the recipe's local inputs, each by its index in the recipe. */
 internal data class UploadedInputs(

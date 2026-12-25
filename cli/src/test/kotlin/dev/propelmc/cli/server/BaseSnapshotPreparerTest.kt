@@ -202,6 +202,19 @@ class BaseSnapshotPreparerTest {
     assertEquals(requests[0], requests[1], "or Propel would build another snapshot")
   }
 
+  @Test
+  fun `a snapshot says by its name whose it is, and another one has another name`() {
+    prepare()
+    prepare(recipe.copy(server = recipe.server.copy(source = ServerSource.Managed("26.2"))))
+
+    val names =
+        daemon.requests
+            .filter { it.path == "/v1/snapshots" }
+            .map { JsonParser.parseString(it.text).asJsonObject.get("name").asString }
+    assertEquals(2, names.toSet().size)
+    for (name in names) assertTrue(Regex("dev-[0-9a-f]{16}").matches(name), name)
+  }
+
   // ── The plugins that wait ───────────────────────────────────────────
 
   private val list = ".propel-dev/waiting/plugins.json"

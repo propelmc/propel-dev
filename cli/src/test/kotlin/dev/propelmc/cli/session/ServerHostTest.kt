@@ -1,9 +1,11 @@
 package dev.propelmc.cli.session
 
 import dev.propelmc.cli.config.RequestedMode
+import dev.propelmc.cli.propel.Features
 import dev.propelmc.cli.testing.FakeCompanion
 import dev.propelmc.cli.testing.FakePropelHost.Problem
 import dev.propelmc.cli.testing.SessionTestBase
+import java.io.File
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -14,6 +16,30 @@ import org.junit.jupiter.api.Test
 internal class ServerHostTest : SessionTestBase() {
 
   private fun jar(text: String = "a jar") = write("build/libs/shop-1.0.jar", text)
+
+  // ── Whose they are ──────────────────────────────────────────────────
+
+  @Test
+  fun `a runtime that knows no owners is asked for none`() {
+    host.features -= Features.OWNER
+    beginAndWatch()
+    assertTrue(host.spawnRequests.none { it.has("owner") }, "${host.spawnRequests}")
+  }
+
+  @Test
+  fun `a server is named after its project, as far as Propel takes that for a name`() {
+    fun nameIn(directory: String) = ServerHost.nameOf(File(project, directory))
+    val digits = "dev-[0-9a-f]{12}"
+    assertTrue(Regex("$digits-shop").matches(nameIn("shop")), nameIn("shop"))
+    assertTrue(nameIn("one/shop") != nameIn("two/shop"))
+    assertTrue(
+        Regex("$digits-my-shop-2.0").matches(nameIn("My Shop (2.0)")),
+        nameIn("My Shop (2.0)"),
+    )
+    assertTrue(Regex(digits).matches(nameIn("商店")), nameIn("商店"))
+    val longest = nameIn("x".repeat(200)) + "-next"
+    assertTrue(Regex("[a-z0-9][a-z0-9._-]{0,62}").matches(longest), longest)
+  }
 
   // ── Snapshots that are no use any more ──────────────────────────────
 

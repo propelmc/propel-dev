@@ -195,9 +195,9 @@ class BackgroundLayerWarmerTest {
 
   @Test
   fun `it is wanted unless somebody says no`() {
-    assertTrue(BackgroundLayerWarmer.isWanted(emptyMap()))
-    assertTrue(BackgroundLayerWarmer.isWanted(mapOf("PROPEL_DEV_SMART_COLD" to "1")))
-    assertFalse(BackgroundLayerWarmer.isWanted(mapOf("PROPEL_DEV_SMART_COLD" to "0")))
+    assertTrue(BackgroundLayerWarmer.isWanted({ null }))
+    assertTrue(BackgroundLayerWarmer.isWanted(mapOf("PROPEL_DEV_SMART_COLD" to "1")::get))
+    assertFalse(BackgroundLayerWarmer.isWanted(mapOf("PROPEL_DEV_SMART_COLD" to "0")::get))
   }
 
   private companion object {

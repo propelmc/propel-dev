@@ -37,11 +37,11 @@ try {
   Write-Output $doctor
   if ($LASTEXITCODE -ne 0) { throw "smoke: --doctor --json ended with $LASTEXITCODE" }
   $checks = ($doctor | ConvertFrom-Json).checks
-  $java = $checks | Where-Object id -eq 'java'
+  $java = $checks | Where-Object id -eq 'dev.java'
   if ($java.status -ne 'pass' -or -not $java.summary.StartsWith('bundled Java ')) {
     throw "smoke: --doctor --json did not find the bundled runtime: $($java.summary)"
   }
-  $jars = $checks | Where-Object id -eq 'jars'
+  $jars = $checks | Where-Object id -eq 'dev.jars'
   if ($jars.status -ne 'pass') { throw "smoke: the embedded jars are broken: $($jars.summary)" }
 
   Write-Output "smoke: $Archive runs without Java"

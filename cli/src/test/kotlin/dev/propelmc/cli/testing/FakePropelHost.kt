@@ -113,6 +113,13 @@ internal class FakePropelHost : AutoCloseable {
 
   fun forgetCalls() = daemon.requests.clear()
 
+  /** What it was asked to start, the oldest first. */
+  val spawnRequests: List<JsonObject>
+    get() =
+        daemon.requests
+            .filter { "$it" == "POST /v1/instances" }
+            .map { JsonParser.parseString(it.text).asJsonObject }
+
   /** An error of Propel's, as it words one. */
   class Problem(val code: String, val message: String, val details: String = "{}") {
     val json: String
@@ -369,6 +376,9 @@ internal class FakePropelHost : AutoCloseable {
   private fun spawn(request: JsonObject): Reply {
     val snapshot = request.get("snapshot").asString
     val name = request.get("name").asString
+    if (request.has("owner") && Features.OWNER !in features) {
+      return problem(Problem("invalid_argument", "unknown field `owner`"))
+    }
     val isFull = servers.count { it.isUp && it.name != name } >= room
     val full = Problem("capacity_exhausted", "no memory").takeIf { isFull }
     (spawnProblem?.let(::problem) ?: expired(snapshot) ?: full?.let(::problem))?.let {
@@ -540,6 +550,7 @@ internal class FakePropelHost : AutoCloseable {
             "instances.checkpoint",
             "instances.clock_offset",
             "instances.metadata",
+            "instances.owner",
             "networks",
             "plugins.resolve",
             "snapshots.cool",

@@ -5,10 +5,11 @@ import org.jline.utils.NonBlockingReader
 /**
  * The single injection seam for all terminal I/O in the CLI.
  *
- * Owns raw `System.out` writes, JLine raw-mode lifecycle, and the [NonBlockingReader] used by
- * [InteractivePrompts]. Every component that used to call `TerminalUI.*` / `InteractivePrompts.*`
- * now takes a [TerminalUI] or [InteractivePrompts] constructed from one of these — production code
- * uses [AnsiTerminal] (wraps `System.out` + JLine), tests use a fake.
+ * Owns raw `System.err` and `System.out` writes, JLine raw-mode lifecycle, and the
+ * [NonBlockingReader] used by [InteractivePrompts]. Every component that used to call
+ * `TerminalUI.*` / `InteractivePrompts.*` now takes a [TerminalUI] or [InteractivePrompts]
+ * constructed from one of these — production code uses [AnsiTerminal] (wraps the standard streams +
+ * JLine), tests use a fake.
  *
  * The separation exists so that:
  * - CLI output can be captured and asserted on in unit tests (no stdout capture, no ANSI regex)
@@ -21,7 +22,10 @@ import org.jline.utils.NonBlockingReader
  * terminal-scoped lock around raw-mode entry/exit.
  */
 interface Terminal {
-  /** True when attached to an interactive TTY (controls footer-pinning and raw-mode paths). */
+  /**
+   * Whether somebody sits at it, who sees what is drawn and can answer (controls footer-pinning and
+   * raw-mode paths).
+   */
   val isTty: Boolean
 
   /**
@@ -37,6 +41,12 @@ interface Terminal {
 
   /** Prints [text] followed by a newline. With the default empty string, emits a blank line. */
   fun writeLine(text: String = "")
+
+  /**
+   * Prints [text] and a newline where programs read, which is stdout. Everything else is drawn on
+   * stderr, as in all of Propel's modules.
+   */
+  fun writeData(text: String)
 
   /** Flushes the output buffer. Required after raw cursor/clear sequences before the next read. */
   fun flush()

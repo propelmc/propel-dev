@@ -2,6 +2,7 @@ package dev.propelmc.cli.commands
 
 import dev.propelmc.cli.session.SessionLock
 import dev.propelmc.cli.testing.RenderTestBase
+import dev.propelmc.cli.ui.EXIT_CANCELLED
 import dev.propelmc.cli.ui.RecordingTerminal
 import dev.propelmc.cli.ui.assertEmittedInOrder
 import dev.propelmc.cli.ui.assertViewClosed
@@ -15,9 +16,9 @@ import org.junit.jupiter.api.Test
 
 class CleanCommandTest : RenderTestBase() {
 
-  private fun newCommand(): Pair<CleanCommand, RecordingTerminal> {
-    val (ui, terminal) = newUi()
-    return CleanCommand(ui, newPrompts(terminal)) to terminal
+  private fun newCommand(isTty: Boolean = true): Pair<CleanCommand, RecordingTerminal> {
+    val (ui, terminal) = newUi(isTty = isTty)
+    return CleanCommand(ui, newPrompts(terminal), environmentOf()) to terminal
   }
 
   /** What is left, but for the lock that the command itself takes there. */
@@ -44,7 +45,7 @@ class CleanCommandTest : RenderTestBase() {
   fun `what a killed session told of itself is not worth a word`() {
     write(".propel/session.json", "{}")
     val (cmd, t) = newCommand()
-    assertEquals(0, cmd.exitCode("--all", "--force"))
+    assertEquals(0, cmd.exitCode("--all", "--yes"))
     assertTrue(t.writes.any { it.contains("Nothing to clean") })
   }
 
@@ -53,11 +54,11 @@ class CleanCommandTest : RenderTestBase() {
     write(".propel/build.log", "BUILD SUCCESSFUL")
     write(".propel/propel-dev.init.gradle", "script")
     val (cmd, t) = newCommand()
-    assertEquals(0, cmd.exitCode("--force"))
+    assertEquals(0, cmd.exitCode("--yes"))
     assertTrue(t.writes.any { it.contains("Nothing to clean") })
     assertFalse(t.writes.any { it.contains("Kept:") })
 
-    assertEquals(0, newCommand().first.exitCode("--all", "--force"))
+    assertEquals(0, newCommand().first.exitCode("--all", "--yes"))
     assertEquals(emptyList<String>(), left())
   }
 
@@ -66,7 +67,7 @@ class CleanCommandTest : RenderTestBase() {
     worldAndLogs()
     val (cmd, t) = newCommand()
 
-    assertEquals(0, cmd.exitCode("--force"))
+    assertEquals(0, cmd.exitCode("--yes"))
 
     assertEquals(listOf("logs", "ops.json"), left())
     assertTrue(file("propel.toml").isFile)
@@ -89,7 +90,7 @@ class CleanCommandTest : RenderTestBase() {
     write(".propel/eula", "accepted")
     val (cmd, t) = newCommand()
 
-    assertEquals(0, cmd.exitCode("--force"))
+    assertEquals(0, cmd.exitCode("--yes"))
 
     assertEquals(listOf("eula", "native"), left())
     assertEquals(listOf("ops.json"), left(".propel/native"))
@@ -106,7 +107,7 @@ class CleanCommandTest : RenderTestBase() {
     write(".propel/native/ops.json", "[]")
     val (cmd, t) = newCommand()
 
-    assertEquals(0, cmd.exitCode("--all", "--force"))
+    assertEquals(0, cmd.exitCode("--all", "--yes"))
 
     assertEquals(emptyList<String>(), left())
     t.assertEmittedInOrder("Deleted native/")
@@ -117,13 +118,13 @@ class CleanCommandTest : RenderTestBase() {
     worldAndLogs()
     SessionLock.take(canonicalTempDir)!!.use {
       val (cmd, t) = newCommand()
-      assertEquals(1, cmd.exitCode("--all", "--force"))
+      assertEquals(13, cmd.exitCode("--all", "--yes"))
       t.assertEmittedInOrder("A 'propel dev' is running in this project", "r + Enter")
       t.assertViewClosed()
     }
     assertTrue(file(".propel/dev-world/region/r.0.0.mca").isFile)
 
-    assertEquals(0, newCommand().first.exitCode("--force"))
+    assertEquals(0, newCommand().first.exitCode("--yes"))
     assertFalse(file(".propel/dev-world").exists())
   }
 
@@ -132,7 +133,7 @@ class CleanCommandTest : RenderTestBase() {
     worldAndLogs()
     file(".propel/${SessionLock.FILE}").mkdirs() // So it cannot be opened.
     val (cmd, t) = newCommand()
-    assertEquals(1, cmd.exitCode("--force"))
+    assertEquals(1, cmd.exitCode("--yes"))
     t.assertEmittedInOrder("Cannot write to .propel: ")
     assertTrue(file(".propel/dev-world/region/r.0.0.mca").isFile)
   }
@@ -142,7 +143,7 @@ class CleanCommandTest : RenderTestBase() {
     worldAndLogs()
     val (cmd, t) = newCommand()
 
-    assertEquals(0, cmd.exitCode("--all", "-f"))
+    assertEquals(0, cmd.exitCode("--all", "-y"))
 
     assertEquals(emptyList<String>(), left())
     assertTrue(file("propel.toml").isFile)
@@ -165,12 +166,26 @@ class CleanCommandTest : RenderTestBase() {
     worldAndLogs()
     stubStdin("n\n")
     val (declined, t) = newCommand()
-    assertEquals(0, declined.exitCode())
+    assertEquals(EXIT_CANCELLED, declined.exitCode())
     assertTrue(file(".propel/dev-world").isDirectory)
     assertTrue(t.writes.any { it.contains("Cancelled") })
 
     stubStdin("y\n")
     assertEquals(0, newCommand().first.exitCode())
+    assertFalse(file(".propel/dev-world").exists())
+  }
+
+  @Test
+  fun `without a terminal nobody is asked, and nothing is deleted`() {
+    worldAndLogs()
+    stubStdin("y\n")
+    val (cmd, t) = newCommand(isTty = false)
+    assertEquals(14, cmd.exitCode())
+    t.assertEmittedInOrder("This will delete:", "Nobody is here", "Add --yes")
+    assertFalse(t.raw.contains("Are you sure?"))
+    assertTrue(file(".propel/dev-world").isDirectory)
+
+    assertEquals(0, newCommand(isTty = false).first.exitCode("--yes"))
     assertFalse(file(".propel/dev-world").exists())
   }
 
@@ -181,7 +196,7 @@ class CleanCommandTest : RenderTestBase() {
     file(".propel").mkdirs()
     Files.createSymbolicLink(file(".propel/dev-world").toPath(), shared.toPath())
 
-    assertEquals(0, newCommand().first.exitCode("--force"))
+    assertEquals(0, newCommand().first.exitCode("--yes"))
 
     assertEquals(emptyList<String>(), left())
     assertEquals("precious", File(shared, "level.dat").readText())
@@ -196,7 +211,7 @@ class CleanCommandTest : RenderTestBase() {
     )
     try {
       val (cmd, t) = newCommand()
-      assertEquals(1, cmd.exitCode("--force"))
+      assertEquals(1, cmd.exitCode("--yes"))
       assertTrue(t.writes.any { it.contains("Could not delete dev-world/") })
       assertFalse(t.writes.any { it.contains("Clean.") })
     } finally {

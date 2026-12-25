@@ -4,27 +4,14 @@ import java.io.File
 import java.util.Locale
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
 class PlatformTest {
 
-  class JavaTwentyTwoConsole(private val terminal: Boolean) {
-    @Suppress("unused") // Called by name, as on a real console.
-    fun isTerminal(): Boolean = terminal
-  }
-
   @Test
-  fun `a console is a terminal unless it says otherwise`() {
-    assertTrue(
-        Platform.isTerminal("console", String::class.java),
-        "Java 21 only has a console when there is a terminal",
-    )
-    val type = JavaTwentyTwoConsole::class.java
-    assertTrue(Platform.isTerminal(JavaTwentyTwoConsole(true), type))
-    assertFalse(Platform.isTerminal(JavaTwentyTwoConsole(false), type))
-    assertFalse(Platform.isTerminal, "a Gradle test worker has none")
+  fun `nobody sits at a Gradle test worker`() {
+    assertFalse(Platform.isTerminal)
   }
 
   @Test

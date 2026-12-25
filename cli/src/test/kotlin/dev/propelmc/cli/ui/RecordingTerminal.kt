@@ -25,11 +25,16 @@ class RecordingTerminal(
   // A session writes from several threads while the test reads.
   private val buffer = StringBuffer()
   private val lineWrites = CopyOnWriteArrayList<String>()
+  private val dataWrites = CopyOnWriteArrayList<String>()
   private var rawModeEntryCount = 0
 
   /** Every line emitted via [writeLine], in order. */
   val writes: List<String>
     get() = lineWrites.toList()
+
+  /** What a program would read, in order. */
+  val data: List<String>
+    get() = dataWrites.toList()
 
   /** Full unbuffered output including partial-line writes (ANSI sequences, prompts). */
   val raw: String
@@ -51,6 +56,10 @@ class RecordingTerminal(
   override fun writeLine(text: String) {
     buffer.append(text).append('\n')
     lineWrites += text
+  }
+
+  override fun writeData(text: String) {
+    dataWrites += text
   }
 
   override fun flush() {

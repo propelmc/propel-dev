@@ -6,10 +6,12 @@ import dev.propelmc.cli.commands.DevCommand
 import dev.propelmc.cli.commands.DevOptions
 import dev.propelmc.cli.commands.Doctor
 import dev.propelmc.cli.gradle.BuildJdk
+import dev.propelmc.cli.propel.PropelUnreachableException
 import dev.propelmc.cli.server.EmbeddedJars
 import dev.propelmc.cli.testing.RenderTestBase
 import dev.propelmc.cli.testing.testServices
 import dev.propelmc.cli.testing.testWarmUp
+import dev.propelmc.cli.ui.assertEmittedInOrder
 import java.io.File
 import java.nio.file.Path
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -46,7 +48,11 @@ class PropelDevTest : RenderTestBase() {
           { BuildJdk.Choice.Default("this JVM") },
       )
     }
-    DevCommand(ui.first, prompts, environment, testServices(warmUp), doctor) { sessions += it }
+    val variables = environmentOf(environment)
+    val noPropel = { _: (String) -> Unit -> throw PropelUnreachableException("nobody there") }
+    DevCommand(ui.first, prompts, variables, noPropel, testServices(warmUp), doctor) {
+      sessions += it
+    }
   }
 
   private fun writeRecipe() =
@@ -76,7 +82,7 @@ class PropelDevTest : RenderTestBase() {
             }
             .toSet()
 
-    assertTrue("dev exec --help" in named, "$named")
+    assertTrue("dev warm --refresh" in named, "$named")
     assertEquals(emptyList<String>(), named.filterNot { isThere(it.split(' ')) })
   }
 
@@ -113,9 +119,8 @@ class PropelDevTest : RenderTestBase() {
   @Test
   fun `create, and dev from before, are no commands any more`() {
     for (old in listOf("create", "dev", "build")) {
-      val unknown = program.test(old)
-      assertEquals(1, unknown.statusCode, old)
-      assertTrue(unknown.output.contains("no such subcommand $old"), unknown.output)
+      assertEquals(14, program.exitCode(old), old)
+      terminal.assertEmittedInOrder("No such subcommand $old", "Run 'propel dev --help'")
     }
     assertTrue(sessions.isEmpty())
   }
@@ -131,7 +136,7 @@ class PropelDevTest : RenderTestBase() {
   @Test
   fun `init does not start a session`() {
     file("build.gradle.kts").delete()
-    assertEquals(1, program.exitCode("init"))
+    assertEquals(14, program.exitCode("init"))
 
     assertTrue(terminal.writes.any { it.contains("There is no Gradle project") })
     assertTrue(sessions.isEmpty())
@@ -139,7 +144,7 @@ class PropelDevTest : RenderTestBase() {
 
   @Test
   fun `clean does not start a session`() {
-    assertEquals(0, program.exitCode("clean", "--all", "--force"))
+    assertEquals(0, program.exitCode("clean", "--all", "--yes"))
 
     assertTrue(terminal.writes.any { it.contains("Nothing to clean") })
     assertTrue(sessions.isEmpty())
@@ -147,9 +152,9 @@ class PropelDevTest : RenderTestBase() {
 
   @Test
   fun `warm does not start a session`() {
-    assertEquals(1, program.exitCode("warm"))
+    assertEquals(14, program.exitCode("warm"))
 
-    assertTrue(terminal.writes.any { it.contains("the Minecraft EULA is not accepted") })
+    assertTrue(terminal.writes.any { it.contains("The Minecraft EULA isn't accepted") })
     assertTrue(sessions.isEmpty())
   }
 
@@ -159,13 +164,12 @@ class PropelDevTest : RenderTestBase() {
   fun `--doctor --json answers as propel doctor reads it`() {
     writeRecipe()
 
-    val result = program.test("--doctor --json")
-
-    assertEquals(0, result.statusCode)
+    assertEquals(0, program.exitCode("--doctor", "--json"))
+    assertEquals(emptyList<String>(), terminal.writes, "a program reads the answer alone")
     val checks =
-        JsonParser.parseString(terminal.writes.single()).asJsonObject.getAsJsonArray("checks")
+        JsonParser.parseString(terminal.data.single()).asJsonObject.getAsJsonArray("checks")
     assertEquals(
-        listOf("java", "jars", "jdk", "recipe"),
+        listOf("dev.java", "dev.jars", "dev.jdk", "dev.recipe"),
         checks.map { it.asJsonObject.get("id").asString },
     )
     assertTrue(checks.all { it.asJsonObject.get("status").asString == "pass" }, "$checks")
@@ -176,19 +180,17 @@ class PropelDevTest : RenderTestBase() {
   fun `PROPEL_JSON is --json`() {
     environment = mapOf("PROPEL_JSON" to "1")
 
-    program.test("--doctor")
+    program.exitCode("--doctor")
 
-    assertTrue(terminal.writes.single().startsWith("{\"checks\":["), "${terminal.writes}")
+    assertTrue(terminal.data.single().startsWith("{\"checks\":["), "${terminal.data}")
   }
 
   @Test
   fun `a failed check ends with 1`() {
     write("propel.toml", "[server]\ntype = 1\n")
 
-    val result = program.test("--doctor --json")
-
-    assertEquals(1, result.statusCode)
-    assertTrue(terminal.writes.single().contains("\"status\":\"fail\""), "${terminal.writes}")
+    assertEquals(1, program.exitCode("--doctor", "--json"))
+    assertTrue(terminal.data.single().contains("\"status\":\"fail\""), "${terminal.data}")
   }
 
   @Test
@@ -199,12 +201,27 @@ class PropelDevTest : RenderTestBase() {
     assertFalse(terminal.writes.any { it.contains("{") })
   }
 
-  @Test
-  fun `--json alone is a usage error`() {
-    val result = program.test("--json")
+  // ── What every command has ──────────────────────────────────────────
 
-    assertEquals(1, result.statusCode)
-    assertTrue(result.output.contains("--json goes with --doctor"), result.output)
+  @Test
+  fun `a command without an answer for programs refuses --json, in JSON`() {
+    writeRecipe()
+    val withJson = mutableListOf(listOf("--json"))
+    for (command in listOf("new", "init", "clean", "warm")) {
+      withJson += listOf(command, "--json")
+      withJson += listOf("--json", command)
+    }
+    for (args in withJson) {
+      val (ui, terminal) = newUi()
+      val result =
+          DevCommand(ui, newPrompts(terminal), environmentOf()) { sessions += it }
+              .result(*args.toTypedArray())
+      assertEquals(14, result.statusCode, "$args")
+      val error = JsonParser.parseString(result.stderr).asJsonObject.getAsJsonObject("error")
+      assertEquals("invalid_argument", error.get("code").asString)
+      assertTrue(error.get("message").asString.endsWith("has no JSON output"), "$error")
+      assertEquals(emptyList<String>(), terminal.writes + terminal.data, "$args")
+    }
     assertTrue(sessions.isEmpty())
   }
 
@@ -213,26 +230,63 @@ class PropelDevTest : RenderTestBase() {
     writeRecipe()
     environment = mapOf("PROPEL_JSON" to "1")
 
-    val result = program.test("")
+    val result = program.result()
 
-    assertEquals(1, result.statusCode)
-    assertTrue(result.output.contains("--json goes with --doctor"), result.output)
+    assertEquals(14, result.statusCode)
+    assertTrue("'propel dev' has no JSON output" in result.stderr, result.stderr)
     assertTrue(sessions.isEmpty())
   }
 
   @Test
-  fun `--doctor and --json go with no subcommand`() {
-    for (args in listOf("--doctor warm", "--json new x")) {
-      val result = program.test(args)
-      assertEquals(1, result.statusCode, args)
-      assertTrue(result.output.contains("go before no subcommand"), result.output)
+  fun `wrong arguments are answered in JSON where JSON was asked for`() {
+    val result = program.result("clean", "--xyz", "--json")
+
+    assertEquals(14, result.statusCode)
+    val error = JsonParser.parseString(result.stderr).asJsonObject.getAsJsonObject("error")
+    assertEquals("No such option --xyz", error.get("message").asString)
+    assertEquals("Run 'propel dev clean --help' for the options", error.get("hint").asString)
+  }
+
+  @Test
+  fun `the options of all commands go before and after the subcommand`() {
+    val nowhere = "http://127.0.0.1:1"
+    for (args in
+        listOf(
+            listOf("-q", "--host", nowhere, "clean", "-y"),
+            listOf("clean", "-y", "-q", "--host", nowhere),
+        )) {
+      val (ui, terminal) = newUi()
+      val variables = environmentOf(mapOf("PROPEL_HOST" to "http://127.0.0.1:2"))
+      assertEquals(
+          0,
+          DevCommand(ui, newPrompts(terminal), variables) {}.exitCode(*args.toTypedArray()),
+      )
+      assertTrue(ui.quiet, "$args")
+      assertEquals(nowhere, variables.variable("PROPEL_HOST"), "$args")
+    }
+  }
+
+  @Test
+  fun `an option of the session goes before no subcommand`() {
+    for (args in listOf("--doctor warm", "--port=25570 new x", "--eula warm")) {
+      assertEquals(14, program.exitCode(*args.split(' ').toTypedArray()), args)
+      terminal.assertEmittedInOrder("is for 'propel dev' alone", "--help' for the options")
     }
     assertFalse(file("x").exists())
   }
 
   @Test
+  fun `help is --help, for a command too`() {
+    assertEquals(program.result("--help").output, program.result("help").output)
+    assertEquals(program.result("new", "--help").output, program.result("help", "new").output)
+    assertTrue(program.result("help", "new").output.startsWith("Usage: propel dev new "))
+    assertEquals(14, program.exitCode("help", "bogus"))
+    terminal.assertEmittedInOrder("No such subcommand bogus")
+  }
+
+  @Test
   fun `there is no completion of its own, which propel has`() {
-    assertEquals(1, program.test("--generate-completion bash").statusCode)
+    assertEquals(14, program.exitCode("--generate-completion", "bash"))
   }
 
   private companion object {

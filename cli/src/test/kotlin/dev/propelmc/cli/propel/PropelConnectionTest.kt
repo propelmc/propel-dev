@@ -380,6 +380,23 @@ class PropelConnectionTest {
   }
 
   @Test
+  fun `the runtime's program hears of --host, which only its environment tells`() {
+    assumeFalse(System.getProperty("os.name").startsWith("Windows"))
+    val engine = temp.resolve("propel-engine")
+    Files.writeString(engine, "#!/bin/sh\necho \"for ${'$'}PROPEL_HOST\" >&2\nexit 1\n")
+    engine.toFile().setExecutable(true)
+    val asked = environment("PROPEL_ENGINE" to "$engine")
+    asked.set(PropelEnvironment.HOST, "http://box.example:7171")
+    val heard = mutableListOf<String>()
+
+    assertThrows(PropelUnreachableException::class.java) {
+      PropelConnection(asked).open(heard::add)
+    }
+
+    assertEquals(listOf("for http://box.example:7171"), heard)
+  }
+
+  @Test
   fun `gives up on a command that hangs`() {
     assumeFalse(System.getProperty("os.name").startsWith("Windows"))
 
