@@ -93,7 +93,7 @@ logic in `buildSrc/`.
     out the mode and the server a build needs, `ServerHost` is Propel's side (one server at a time,
     by a name that only this project uses and that ends with its directory's), `StateKeeper` fetches the state from the old server and
     makes it ready for the next, `Deployer` brings state and plugin into that one. `PluginNotices`
-    says once per session whose data is lost, and who cannot run. `BuildNotices` says what a build that
+    says whose data the next server will not have, once per session whose is lost, and who cannot run. `BuildNotices` says what a build that
     worked still leaves open: a guessed Paper version, a library that Gradle did not find. `ServerNews`
     says where to play and on what (`serverLine`), whenever that is not as it was.
     `ServerPorts` is where the server is on this machine: Propel picks the numbers that it forwards to,
@@ -136,7 +136,7 @@ logic in `buildSrc/`.
   per server, between the plugins it builds on and those that build on it (`Dependencies`), patches
   method bodies, reloads the dev world, shows the build's state in the game. `PluginInstaller` takes
   plugins into a server that has started, and `LatePlugins` loads them. `InstalledPlugins` and
-  `PluginGraph` tell who waits, where the CLI could not, and `UnkeptData` whose changes get lost. `MdsClient` reads the session's metadata,
+  `PluginGraph` tell who waits, where the CLI could not, and `UnkeptData` whose data nobody keeps, and whose changes get lost. `MdsClient` reads the session's metadata,
   `DeployLoginLatch` holds logins until the deploy is complete, `WorldSyncHandler` is the server's
   end of `StateSync`, and `WorldLayout` knows where a Paper version keeps its worlds and players.
   `LevelDat` writes the `level.dat` that Paper since 26 has for its first world alone.
@@ -528,7 +528,7 @@ The README has them for the user, under "Switches for trouble".
   directory that plugins wait in and its two files, `PluginGraph` and `LateStart`, the places in the bundle of `installPlugins`, what makes a
   plugin need a starting server (`BOOT_ONLY`), the metadata's keys, the agent's path and its
   `RECORD_LATER` are mirrored; a comment at each names its counterpart. Change both, and raise
-  `PROTOCOL_VERSION` (12) in both when a message's shape changes: a snapshot keeps the companion it was
+  `PROTOCOL_VERSION` (13) in both when a message's shape changes: a snapshot keeps the companion it was
   built with.
 - **The session token is in no snapshot, file or log.** The companion learns it from Propel's
   metadata service after each restore, and `ProtocolTee` records the handshake without it.

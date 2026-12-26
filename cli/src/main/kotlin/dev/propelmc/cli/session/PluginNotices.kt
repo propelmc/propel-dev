@@ -6,6 +6,9 @@ import dev.propelmc.cli.gradle.ProjectMetadata
 import dev.propelmc.cli.ipc.NotRunning
 import dev.propelmc.cli.server.BaseSnapshot
 import dev.propelmc.cli.ui.TerminalUI
+import dev.propelmc.cli.watch.FileWatcher
+import java.io.File
+import java.nio.file.Path
 
 /**
  * Says what the server's other plugins go without in dynamic mode, and what to do about it.
@@ -43,6 +46,20 @@ internal class PluginNotices(
     val whom = waiting?.joinToString() ?: "plugins that yours builds on, or that build on it,"
     ui.warning(
         "The warmup commands ran before $whom started. Do in the game what they were to set up there"
+    )
+  }
+
+  /**
+   * The first snapshot without the files [leftOut] is about to be made, as some have [changed]: a
+   * wait that comes once, and looks like one that comes each time.
+   */
+  fun onlyOnce(projectDir: File, leftOut: List<Path>, changed: Set<String>) {
+    val names = leftOut.map { FileWatcher.pathOf(it.toFile()) }.filter(changed::contains).toSet()
+    if (names.isEmpty()) return
+    val them = if (names.size == 1) "it" else "them"
+    ui.status(
+        "This takes longer, but only this once: the new snapshot is made without " +
+            "${shownPaths(projectDir, names)}, and later changes to $them need none"
     )
   }
 
@@ -104,6 +121,24 @@ internal class PluginNotices(
     if (plan.isNative) return null
     val waiting = splitOf(plan, plan.metadata)?.waiting.orEmpty().sortedBy { it.start }
     return waiting.joinToString { "${it.jar.descriptor.name} (${it.reason})" }.ifEmpty { null }
+  }
+
+  /**
+   * Whose data of [names] starts over with every fresh server of [plan], and what to do about it.
+   * Null without any. Whoever hears of it before it is lost can still do something.
+   */
+  fun notKept(plan: Plan, names: List<String>): String? {
+    if (plan.isNative || names.isEmpty()) return null
+    val helped = helpedByNaming(plan, names.filterNot(namedBy(plan)::contains))
+    val ways =
+        listOf(
+            helped to
+                "to keep it, name ${helped.singleOrNull() ?: "them"} in your plugin's softdepend",
+            names - helped.toSet() to "only --mode native keeps it",
+        )
+    return ways
+        .filter { (whose, _) -> whose.isNotEmpty() }
+        .joinToString { (whose, way) -> "${whose.joinToString()} ($way)" }
   }
 
   private fun neverStart(plan: Plan, base: BaseSnapshot): List<String> {

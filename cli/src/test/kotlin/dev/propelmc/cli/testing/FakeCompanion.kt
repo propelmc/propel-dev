@@ -56,6 +56,8 @@ internal class FakeCompanion(
       val notRunning: List<NotRunning> = emptyList(),
       /** The ports that it listens on for nobody but itself. */
       val loopbackPorts: List<Int> = emptyList(),
+      /** The other plugins that have data which nobody keeps. */
+      val unkept: List<String> = emptyList(),
       /** What the server has logged before its snapshot was taken. */
       val logged: List<String> = emptyList(),
   )
@@ -138,6 +140,7 @@ internal class FakeCompanion(
           behavior.failedDependency?.let { addProperty("failedDependency", it) }
           add("notRunning", gson.toJsonTree(behavior.notRunning))
           add("loopbackPorts", gson.toJsonTree(behavior.loopbackPorts))
+          add("unkept", gson.toJsonTree(behavior.unkept))
         }
       }
       "instantSwap" -> swap(out, message, id)

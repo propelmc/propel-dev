@@ -55,6 +55,8 @@ internal data class LoadReport(
      * The ports that the server listens on for itself alone, so that no forwarded one gets there.
      */
     val loopbackPorts: List<Int> = emptyList(),
+    /** The other plugins that have data which nobody keeps. */
+    val unkept: List<String> = emptyList(),
 )
 
 /** Another plugin that the server has and does not run. Mirror of its `HostNotRunning`. */

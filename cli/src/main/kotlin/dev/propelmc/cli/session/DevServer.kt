@@ -45,6 +45,9 @@ internal class DevServer(
   /** The ports that it listens on for nobody but itself, once the plugin was loaded. */
   var loopbackPorts: List<Int> = emptyList()
 
+  /** The plugins on it that have data which the next server does not get. */
+  var unkept: List<String> = emptyList()
+
   /** Saving the state stops the plugin, so that it writes what it has in memory. */
   var isPluginStopped = false
 

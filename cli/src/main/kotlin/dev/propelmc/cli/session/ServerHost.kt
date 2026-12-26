@@ -24,6 +24,7 @@ import dev.propelmc.cli.ui.TerminalUI
 import dev.propelmc.cli.util.rethrowInterrupt
 import java.io.File
 import java.io.IOException
+import java.nio.file.Path
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -244,11 +245,12 @@ internal class ServerHost(
 
   /**
    * The snapshot for [plan]. [isBeside]: whether whoever asks could end another server, and wants
-   * to hear of it when there is no room beside that one.
+   * to hear of it when there is no room beside that one. [onLayers] is as of a [Builder].
    */
   fun snapshot(
       plan: Plan,
       isBeside: Boolean,
+      onLayers: (leftOut: List<Path>) -> Unit = {},
       onProgress: (BuildProgress) -> Unit,
   ): BaseSnapshot {
     snapshotOfEarly(plan)?.let {
@@ -266,6 +268,7 @@ internal class ServerHost(
             onLoaded = loaded::add,
             isForChange = hasServed,
             makeWay = { warmer.makeWayFor(it, onProgress) },
+            onLayers = onLayers,
         )
     val recipe = plan.serverRecipe()
     val prepared = warmer.onceThereIsRoom {

@@ -27,7 +27,13 @@ internal class WarmCommand(
       paperOption("Minecraft version of the server that 'propel dev new' would give a project")
   private val eula by eulaOption()
   private val refresh by
-      option("--refresh", help = "Have propel.toml name Paper's newest build first").flag()
+      option(
+              "--refresh",
+              help =
+                  "Take Paper's newest build into propel.toml, get published plugins again whose " +
+                      "file was replaced, and retry a test player who could not join",
+          )
+          .flag()
   private val projectDir = File(System.getProperty("user.dir"))
 
   override fun help(context: Context) = "Make the snapshot ahead of the first start"

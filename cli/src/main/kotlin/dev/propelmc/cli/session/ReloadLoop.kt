@@ -24,6 +24,7 @@ import dev.propelmc.cli.util.rethrowInterrupt
 import dev.propelmc.cli.watch.FileWatcher
 import java.io.File
 import java.io.IOException
+import java.nio.file.Path
 
 /** What has happened since the last round of the loop. */
 internal class Changes(
@@ -450,9 +451,15 @@ internal class ReloadLoop(
 
   private fun prepare(next: Plan, isBeside: Boolean): BaseSnapshot {
     val began = System.currentTimeMillis()
+    // One that was built as a whole has the files in it that the layers go without.
+    val onLayers = { leftOut: List<Path> ->
+      if (server?.base?.isLayered == false) {
+        notices.onlyOnce(options.projectDir, leftOut, undelivered)
+      }
+    }
     val snapshot =
         ui.spin("Preparing the snapshot...") {
-          host.snapshot(next, isBeside) { progress ->
+          host.snapshot(next, isBeside, onLayers) { progress ->
             progress.msg?.let { ui.spinSubstatus("${progress.phase}: $it") }
           }
         }
@@ -516,6 +523,7 @@ internal class ReloadLoop(
       ui.success("$plugin loaded", since(began))
       notices.started(fresh.id, plan, made.snapshot, deployer.notRunning)
       fresh.loopbackPorts = deployer.loopbackPorts
+      fresh.unkept = deployer.unkept
       return true
     }
     if (Thread.interrupted()) throw InterruptedException() // Then that is why.
