@@ -2,10 +2,17 @@ package dev.propelmc.cli.config
 
 import dev.propelmc.cli.gradle.ProjectMetadata
 
-/** What `--mode` asks for. */
+/** What `--mode` asks for, or `mode` under `[dev]`. */
 enum class RequestedMode {
   AUTO,
-  NATIVE,
+  NATIVE;
+
+  /** As it is written. */
+  override fun toString() = name.lowercase()
+
+  companion object {
+    fun parse(text: String): RequestedMode? = entries.find { "$it" == text }
+  }
 }
 
 /** How a structural change reaches the server. */

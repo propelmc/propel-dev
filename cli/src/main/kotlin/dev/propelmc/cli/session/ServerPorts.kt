@@ -21,8 +21,8 @@ internal data class ExtraPort(
 /**
  * Where the server is reached on this machine, over the length of a session. Propel forwards its
  * ports to numbers of its own choice, which may be others for the next server. So [game] is where
- * players join if somebody asked for that port (`--port`), and each of the `network.ports` has a
- * relay at its own number: the links that a plugin makes to its web server have that in them.
+ * players join if somebody asked for that port, and each of the `network.ports` has a relay at its
+ * own number: the links that a plugin makes to its web server have that in them.
  *
  * The session goes on without a number that it cannot have, and tries again with the next server.
  */
@@ -87,7 +87,7 @@ internal class ServerPorts(private val game: PortRelay?) : AutoCloseable {
     val why =
         when (number) {
           in own -> "is one that Propel uses itself"
-          game?.address?.port -> "is where players join (--port)"
+          game?.address?.port -> "is where players join"
           else ->
               try {
                 val relay = relays[number] ?: PortRelay(number).also { relays += number to it }

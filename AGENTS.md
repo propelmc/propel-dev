@@ -53,7 +53,9 @@ logic in `buildSrc/`.
   - `config/`: `PropelToml` and its strict reader and writer, and `RecipeSynthesizer`, which turns
     a project's recipe into the one the base snapshot is built from, or into layers. **Mirrors Propel's
     `docs/recipe.md` and `recipe.rs`**: a new recipe field there needs one here, in the model, the
-    reader, the writer and, if it has rules, `PropelTomlRules`. `PluginJar`, `PluginGraph`
+    reader, the writer and, if it has rules, `PropelTomlRules`. What only says something here (`[dev]`,
+    `if_missing`) stays here, as Propel refuses what it doesn't know: `SnapshotOrder` leaves it out, and Box
+    has to do so, too. `PluginJar`, `PluginGraph`
     and `PluginClassifier` read from the plugins' jars which of them have to wait for their data and
     when they start, `PluginStart` whether the
     server has to start twice for them, and `Layering` whether it can do without them at first.

@@ -16,7 +16,7 @@ internal object SessionOptions {
 
   fun of(options: DevOptions): Map<String, String> = buildMap {
     options.port?.let { put("--port", "$it") }
-    put("--mode", options.mode.name.lowercase())
+    put("--mode", "${options.mode}")
     put("--debounce", "${HumanDuration(options.debounceMs)}")
     if (!options.instant) put("--no-instant", "")
     if (!options.layered) put("--no-layers", "")

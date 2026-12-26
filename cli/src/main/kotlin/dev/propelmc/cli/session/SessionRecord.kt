@@ -114,6 +114,11 @@ internal data class SessionRecord(
     val isTrue: Boolean
       get() = failure == null
 
+    /** For what `propel.toml` says in the place of an [option]. Whoever asks for that has it. */
+    fun startedWith(option: String, value: String) {
+      options = options.orEmpty() + (option to value)
+    }
+
     fun write(record: SessionRecord) {
       if (!record.working) options = options?.let(SessionOptions::afterTheStart)
       try {

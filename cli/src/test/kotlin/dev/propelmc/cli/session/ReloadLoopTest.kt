@@ -392,6 +392,21 @@ internal class ReloadLoopTest : SessionTestBase() {
   }
 
   @Test
+  fun `another port or mode is for the next session, which is said once`() {
+    beginAndWatch()
+    val events = eventsOf { write("propel.toml", "$RECIPE[dev]\nport = 25580\n") }
+    assertTrue("reset" in events && "kill" !in events, "$events")
+    val notice = "[dev] in propel.toml has changed. That counts from the next 'propel dev' on"
+    val once = timesSaid(notice)
+    assertTrue(once > 0)
+    eventsOf { save(body = 2) }
+    eventsOf { write("propel.toml", RECIPE) }
+    assertEquals(once, timesSaid(notice))
+    eventsOf { write("propel.toml", "$RECIPE[dev]\nmode = \"native\"\n") }
+    assertTrue(timesSaid(notice) > once)
+  }
+
+  @Test
   fun `an EULA that is taken back stops the reload`() {
     beginAndWatch()
     round(WAITING) { write("propel.toml", RECIPE.replace("true", "false")) }

@@ -103,6 +103,15 @@ class DevCommandTest : RenderTestBase() {
   }
 
   @Test
+  fun `propel_toml has the mode, and the option wins over it`() {
+    writeRecipe()
+    file("propel.toml").appendText("[dev]\nmode = \"native\"\n")
+    newCommand().first.exitCode()
+    newCommand().first.exitCode("--mode", "auto")
+    assertEquals(listOf(RequestedMode.NATIVE, RequestedMode.AUTO), sessions.map { it.mode })
+  }
+
+  @Test
   fun `the environment has a say in how a session starts`() {
     writeRecipe()
     val no =

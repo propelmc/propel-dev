@@ -3,14 +3,16 @@ package dev.propelmc.cli.config
 import dev.propelmc.cli.propel.Blob
 
 /**
- * What Propel refuses in a well-formed recipe, checked the same way here. Each problem reads
- * `<field>: <what is wrong>`.
+ * What Propel refuses in a well-formed recipe, checked the same way here, and what is wrong under
+ * `[dev]`. Each problem reads `<field>: <what is wrong>`.
  */
 internal object PropelTomlRules {
   const val MAX_EXTRA_PORTS = 19
 
   /** The port Minecraft listens on in the guest, whatever the recipe says. */
   const val GAME_PORT = 25565L
+  private val PORTS = 1L..UShort.MAX_VALUE.toLong()
+
   /** The largest integer JSON numbers hold exactly, as the recipe's hash is taken over JSON. */
   private const val MAX_SAFE_INTEGER = 9_007_199_254_740_991L
   private const val DEFAULT_MEMORY_MIB = 2048L
@@ -91,6 +93,7 @@ internal object PropelTomlRules {
     java(recipe.java, recipe.vm.memoryMib ?: DEFAULT_MEMORY_MIB)
     network(recipe.network)
     snapshot(recipe)
+    recipe.dev.port?.let { if (it !in PORTS) add("dev.port: $it is not a port") }
   }
 
   // ── [server] ────────────────────────────────────────────────────────
@@ -307,7 +310,7 @@ internal object PropelTomlRules {
     network.ports.forEachIndexed { i, port ->
       when {
         port == GAME_PORT -> add("network.ports: $port is the game port, which is always exposed")
-        port !in 1L..UShort.MAX_VALUE.toLong() -> add("network.ports: $port is not a port")
+        port !in PORTS -> add("network.ports: $port is not a port")
         network.ports.indexOf(port) != i -> add("network.ports: duplicate $port")
       }
     }

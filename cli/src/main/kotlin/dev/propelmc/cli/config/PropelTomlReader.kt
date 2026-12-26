@@ -65,6 +65,7 @@ object PropelTomlReader {
                   NetworkSpec(integers("ports"), string("egress"), strings("dns"))
                 } ?: NetworkSpec(),
             snapshot = table("snapshot") { snapshot() } ?: SnapshotSpec(),
+            dev = table("dev") { dev() } ?: DevSpec(),
         )
     return rest.takeIf { server?.spec != null }
   }
@@ -274,6 +275,14 @@ object PropelTomlReader {
 
   private fun TomlTableReader.duration(key: String): HumanDuration? =
       parsed(key, "a duration (250ms, 20s, 1m30s, 7d)", HumanDuration::parse)
+
+  // ── [dev] ───────────────────────────────────────────────────────────
+
+  private fun TomlTableReader.dev(): DevSpec =
+      DevSpec(
+          port = integer("port"),
+          mode = parsed("mode", RequestedMode.entries.joinToString(" or "), RequestedMode::parse),
+      )
 
   private const val SECRET_FILE = "forwarding_secret_file"
   private const val TYPE_EXAMPLE = "e.g. \"paper@26.3\", or \"paper@26.3#273\" to pin a build"

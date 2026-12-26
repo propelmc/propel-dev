@@ -79,6 +79,7 @@ object PropelTomlWriter {
                   "dns" to recipe.network.dns.ifEmpty { null },
               ),
               snapshot(recipe.snapshot),
+              section("dev", "port" to recipe.dev.port, "mode" to recipe.dev.mode?.toString()),
           )
           .joinToString("\n\n", postfix = "\n")
 

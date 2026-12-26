@@ -377,14 +377,26 @@ internal class PropelDevSession(
     return record?.isTrue == true
   }
 
+  /**
+   * For the port that players are to join on. Another checkout of the project has the same
+   * `propel.toml`, so what only that says must not keep one of two sessions from starting.
+   */
   private fun openRelay(): PortRelay? {
-    val port = options.port ?: return null
+    val port = options.port ?: options.recipe?.dev?.port?.toInt() ?: return null
     try {
-      return PortRelay(port).closedAtTheEnd()
+      return PortRelay(port).closedAtTheEnd().also {
+        synchronized(events) { record?.startedWith("--port", "$port") }
+        sayWorking()
+      }
     } catch (e: IOException) {
+      val problem = "Port $port cannot be used: ${e.message}"
+      if (options.port == null) {
+        ui.warning("$problem. Propel picks another one")
+        return null
+      }
       throw CommandFailed(
               PropelApiException.IN_USE,
-              "Port $port cannot be used: ${e.message}",
+              problem,
               listOf("Choose another one with --port"),
           )
           .because(e)
