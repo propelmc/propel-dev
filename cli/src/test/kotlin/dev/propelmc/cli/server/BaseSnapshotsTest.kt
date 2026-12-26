@@ -274,7 +274,7 @@ class BaseSnapshotsTest {
     val cold = prepare(onWarm)
     assertTrue(cold.base.notLayered!!.startsWith("faster the first time"))
     val order = checkNotNull(cold.base.toWarm)
-    if (isWarmed) assertEquals("snp_2", onWarm.warm(client, order).snapshot)
+    if (isWarmed) assertEquals("snp_2", onWarm.warm(client, order).snapshot.id)
     return onWarm
   }
 

@@ -57,13 +57,13 @@ class LayerZeroWarmerTest {
     val phases = mutableListOf<String>()
     val built = warm { phases += it }
     assertFalse(built.alreadyWarm)
-    assertEquals("snp_1", built.snapshot)
+    assertEquals("snp_1", built.snapshot.id)
     assertEquals(listOf("boot"), phases)
 
     host.forgetCalls()
     val found = warm()
     assertTrue(found.alreadyWarm)
-    assertEquals("snp_1", found.snapshot)
+    assertEquals("snp_1", found.snapshot.id)
     assertEquals(listOf("GET /v1/snapshots/snp_1"), host.calls, "nobody looks for a newer Paper")
   }
 
@@ -73,7 +73,7 @@ class LayerZeroWarmerTest {
     host.expire("snp_1")
     val again = warm()
     assertFalse(again.alreadyWarm)
-    assertEquals("snp_2", again.snapshot)
+    assertEquals("snp_2", again.snapshot.id)
   }
 
   @Test

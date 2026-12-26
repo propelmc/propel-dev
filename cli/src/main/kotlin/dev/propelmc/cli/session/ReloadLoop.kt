@@ -107,6 +107,9 @@ internal class ReloadLoop(
    */
   private var base: Base? = null
 
+  /** What was said of snapshots that were made without a test player. */
+  private val joinWarnings = mutableSetOf<String>()
+
   private val lane = InstantLane(ui, options.instant)
   private val baseline = BaselineTracker()
   private var isFirstRound = true
@@ -459,6 +462,8 @@ internal class ReloadLoop(
     )
     snapshot.notLayered?.let { "Built as a whole: $it".lines().forEach(ui::status) }
     if (!snapshot.snapshot.cached) notices.built(next)
+    // Also of one that was there already: whoever joins a server from it waits just as long.
+    snapshot.snapshot.joinWarning?.takeIf(joinWarnings::add)?.let(ui::warning)
     return snapshot
   }
 

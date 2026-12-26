@@ -9,6 +9,7 @@ import dev.propelmc.cli.testing.RecordQuestion
 import dev.propelmc.cli.testing.SessionOfItsOwn
 import dev.propelmc.cli.testing.SessionOfItsOwn.Thing
 import dev.propelmc.cli.testing.StartOfASession
+import dev.propelmc.cli.testing.cleanedUpAfter
 import dev.propelmc.cli.testing.commandOf
 import dev.propelmc.cli.testing.startMain
 import dev.propelmc.cli.util.Platform
@@ -206,7 +207,7 @@ internal class BackgroundSessionTest {
     fun requests() =
         File(project, ".propel").list().orEmpty().filter { SessionRequest.of(it) != null }
     signal("STOP", pid)
-    val ask = BackgroundSession.commandFor(listOf("reload", "--fresh-world"))
+    val ask = cleanedUpAfter(BackgroundSession.commandFor(listOf("reload", "--fresh-world")))
     val client = ProcessBuilder(ask).directory(project).start()
     while (requests().isEmpty()) {
       assertTrue(client.isAlive, "it waits for an answer")
@@ -228,7 +229,7 @@ internal class BackgroundSessionTest {
     File(project, "propel.toml").writeText("[server]\ntype = \"paper@26.3\"\neula = true\n")
     File(project, "build.gradle.kts").createNewFile()
     val nowhere = listOf("--detached", "--host", "http://127.0.0.1:2")
-    val start = start(BackgroundSession.commandFor(nowhere))
+    val start = start(cleanedUpAfter(BackgroundSession.commandFor(nowhere)))
     assertNull(start.session)
     assertEquals(13, start.exitCode, "$said")
     assertTrue(said.any { "✗" in it && "127.0.0.1:2" in it }, "$said")

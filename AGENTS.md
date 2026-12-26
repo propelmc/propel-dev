@@ -480,7 +480,10 @@ The README has them for the user, under "Switches for trouble".
   time, which costs a session time and nothing else. A jar from it is used only if its digest is right,
   and goes after a month if no request that is remembered came to it.
 - **`warmup_join` is left to the recipe**, and so to Propel's default, which spares the first player
-  the wait. In layers it is part of layer 0, and nobody waits for it again.
+  the wait. In layers it is part of layer 0, and nobody waits for it again. If that player could not
+  log in, Propel makes the snapshot all the same and says so in it (`warmup_join.problem`), also in one
+  taken from its server. A session passes each such text on once, as it is, for any snapshot it uses,
+  and so does `propel dev warm`.
 - **Layer 0 knows nothing of the project but its server.** What gets into it makes another one for each
   project, and has Paper start for each.
 - **Nothing is in layer 1 that its name does not tell.** A jar that changes while it is sent makes none.
@@ -554,6 +557,9 @@ written by hand are fine for edge cases only.
   and share a cache. `testWarmUp` has another one.
 - The tests, and the programs that they start, have `cli/build/test-home` for `PROPEL_HOME`, so that none
   writes into the developer's own.
+- A program that a test starts has a temporary folder that goes with the tests (`commandOf`, or
+  `cleanedUpAfter` for the real one), as one that is killed removes nothing. The companion's tests have
+  one under `build/`, as its folder for plugins stays on purpose.
 - A test that takes five minutes has failed, with the stack of where it stands. In `cli`, each runs in a
   thread of its own for that. The companion's can't, as MockBukkit takes any other thread for a wrong one.
 - `PluginJarFixtures` writes plugin jars, down to classes that name an address.

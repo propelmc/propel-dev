@@ -56,6 +56,9 @@ internal class FakePropelHost : AutoCloseable {
   @Volatile var checkpointProblem: Problem? = null
   @Volatile var metadataProblem: Problem? = null
 
+  /** Why no player can log in as a snapshot is built, as Propel puts it. */
+  @Volatile var joinProblem: String? = null
+
   /** For how many servers there is room at once. */
   @Volatile var room = Int.MAX_VALUE
 
@@ -200,6 +203,9 @@ internal class FakePropelHost : AutoCloseable {
 
   /** The newest snapshot of each name. Only a checkpoint has one here. */
   private val namesOfSnapshots = mutableMapOf<String, String>()
+
+  /** The [joinProblem] of the snapshots that have one. */
+  private val unvisited = ConcurrentHashMap<String, String>()
   private val daemon = FakePropelDaemon.unix(::answer)
 
   fun client() = PropelClient(daemon.target, token = null)
@@ -314,10 +320,11 @@ internal class FakePropelHost : AutoCloseable {
           snapshots.entries.firstOrNull { it.value == input }?.key
               ?: "snp_${snapshots.size + 1}".also { snapshots[it] = input }
         }
+    if (!cached && "warmup_join = false" !in recipe) joinProblem?.let { unvisited[id] = it }
     events += if (cached) "found $id" else "built $id"
     return """{"event":"progress","phase":"boot","msg":"booting"}""" +
         "\n" +
-        """{"event":"result","snapshot":{"id":"$id","cached":$cached${facts(input)}}}""" +
+        """{"event":"result","snapshot":{"id":"$id","cached":$cached${facts(id, input)}}}""" +
         "\n"
   }
 
@@ -364,11 +371,11 @@ internal class FakePropelHost : AutoCloseable {
     val id = synchronized(snapshots) { namesOfSnapshots[idOrName] } ?: idOrName
     val input = synchronized(snapshots) { snapshots[id] } ?: return notFound(id)
     val eligible = input.isNotEmpty() || id in seemUsable
-    return json("""{"id":"$id","eligible":$eligible${facts(input)}}""")
+    return json("""{"id":"$id","eligible":$eligible${facts(id, input)}}""")
   }
 
-  /** What every snapshot says of itself: its server came out as the recipe [input] has it. */
-  private fun facts(input: String): String {
+  /** What the snapshot [id] says of itself: its server came out as the recipe [input] has it. */
+  private fun facts(id: String, input: String): String {
     fun said(key: Regex) = key.find(input)?.groupValues?.get(1)
     val (type, version) = (said(SERVER) ?: "paper@26.3").split('@')
     val build = if (type == "paper") 278 else null
@@ -376,7 +383,8 @@ internal class FakePropelHost : AutoCloseable {
     return ""","created_at":"$builtAt"""" +
         ""","guest":{"server":{"type":"$type","version":"$version","build":$build}}""" +
         ""","fingerprint":{"memory_mib":${said(MEMORY) ?: 2048},"vcpus":${said(VCPUS) ?: 4}}""" +
-        ""","stats":{"snapshot_log_offset":$offset}"""
+        ""","stats":{"snapshot_log_offset":$offset}""" +
+        unvisited[id]?.let { ""","warmup_join":{"problem":"$it"}""" }.orEmpty()
   }
 
   /** Not among the [events], where it would be in the way of what happens to the servers. */
@@ -465,11 +473,13 @@ internal class FakePropelHost : AutoCloseable {
                 namesOfSnapshots[name] = it
               }
         }
+    unvisited[old.snapshot]?.let { unvisited[snapshot] = it }
     events += "checkpoint $snapshot"
     old.end()
     val successor = describe(start(old.name, snapshot, old.metadata))
     checkpointAnswerGate.await()
-    val made = """{"id":"$snapshot","name":"$name"${facts(snapshots[snapshot].orEmpty())}}"""
+    val made =
+        """{"id":"$snapshot","name":"$name"${facts(snapshot, snapshots[snapshot].orEmpty())}}"""
     return json("""{"snapshot":$made,"instance":$successor}""", CREATED)
   }
 

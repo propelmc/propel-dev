@@ -25,6 +25,7 @@ import dev.propelmc.cli.util.Platform
 import dev.propelmc.cli.util.TimeLimit
 import java.io.File
 import java.lang.ProcessBuilder.Redirect
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import kotlin.system.exitProcess
@@ -48,7 +49,23 @@ internal fun commandOf(main: Any, vararg args: String): List<String> {
   val java = Path.of(System.getProperty("java.home"), "bin", "java").toString()
   val options = listOf("--enable-native-access=ALL-UNNAMED", "-Xmx256m", "-XX:TieredStopAtLevel=1")
   val classPath = listOf("-cp", System.getProperty("java.class.path"), main.javaClass.name)
-  return listOf(java) + options + classPath + args
+  return cleanedUpAfter(listOf(java) + options + classPath + args)
+}
+
+/**
+ * [command], which runs Java, with a temporary folder that goes as the tests end. A program that is
+ * killed removes nothing there itself: neither its socket nor the libraries that it unpacked.
+ */
+internal fun cleanedUpAfter(command: List<String>): List<String> {
+  val options = command.indexOf("-cp")
+  return command.take(options) + "-Djava.io.tmpdir=$tempOfPrograms" + command.drop(options)
+}
+
+/** With a short name, as there will be sockets in it. */
+private val tempOfPrograms: Path by lazy {
+  Files.createTempDirectory("p").also {
+    Runtime.getRuntime().addShutdownHook(Thread { it.toFile().deleteRecursively() })
+  }
 }
 
 /** Prints whether it takes its streams for a terminal. */

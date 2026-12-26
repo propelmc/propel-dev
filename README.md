@@ -150,6 +150,9 @@ The `warmup` commands of `propel.toml` run once, before the snapshot, and so wit
 that start with it. What a command is to set up in one of them belongs in the plugin's data: do it in the
 game, and it is kept.
 
+Before the snapshot, Propel also logs in a test player once, so that the first real one does not wait. If
+that fails, the session goes on and says why. `warmup_join = false` under `[snapshot]` does without it.
+
 The world is kept in `.propel/`, which belongs in `.gitignore`. Without a `propel.toml` the session asks
 once about the Minecraft EULA; `propel dev init` writes a recipe instead. The answer is kept in `.propel/`
 for later sessions, also that of `--eula`. Where a `propel.toml` says no, `--eula` is for one session alone.
