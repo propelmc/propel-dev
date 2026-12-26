@@ -420,6 +420,23 @@ class LayeringTest {
   }
 
   @Test
+  fun `projects share it wherever they have the jars, and whichever of them waits`() {
+    fun server(waits: String, vararg jars: String): PropelToml {
+      val plugins: Map<PluginSource, PluginDescriptor> = jars.associate { path ->
+        val name = path.removeSuffix(".jar").substringAfter('/')
+        PluginSource.Path(path) to PluginDescriptor(name, downloads = true)
+      }
+      val named = recipe.copy(plugins = plugins.keys.toList())
+      val layers = layers(named, plugins, metadata.copy(depend = listOf(waits)))
+      assertEquals(listOf(waits), layers.waiting.map { it.jar.descriptor.name })
+      return layers.server
+    }
+    val one = server("Economy", "libs/Perms.jar", "libs/Economy.jar")
+    assertEquals(companionAnd("Economy.jar", "Perms.jar"), one.plugins)
+    assertEquals(one, server("Perms", "economy/Economy.jar", "perms/Perms.jar"))
+  }
+
+  @Test
   fun `where nobody has to download, layer 0 is the bare one`() {
     for (recipe in
         listOf(

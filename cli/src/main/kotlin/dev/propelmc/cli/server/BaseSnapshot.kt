@@ -13,13 +13,21 @@ internal data class BaseSnapshot(
     val isRemembered: Boolean = false,
     /**
      * Whether it was made in layers. Then it knows nothing of the project's own plugin nor of those
-     * in [toInstall], not even the files that the recipe has for them.
+     * in [toInstall], not even the files that the recipe has for them, unless they have
+     * [downloaded].
      */
     val isLayered: Boolean = false,
     /** The plugins that each server from it gets before the project's own, in this order. */
     val toInstall: List<WaitingJar> = emptyList(),
+    /**
+     * The names of those that have started once in layer 0. It has the recipe's files for them, and
+     * whatever they made and downloaded beside those.
+     */
+    val downloaded: Set<String> = emptySet(),
     /** Why it was not made in layers, whenever that is news. As of a [Layering.Refused]. */
     val notLayered: String? = null,
+    /** What Propel said of that, where [notLayered] has it in other words. */
+    val notLayeredInFull: String? = null,
     /**
      * Layer 0, when this one was built as a whole, the next could be made in layers, and layer 0 is
      * not there for that.
@@ -43,6 +51,8 @@ internal data class RememberedSnapshot(
     val devWorld: DevWorld?,
     /** As [BaseSnapshot.toInstall], or null when it was not made in layers. */
     val waiting: List<WaitingJar>? = null,
+    /** As [BaseSnapshot.downloaded]. */
+    val downloaded: Set<String> = emptySet(),
     /** As [BaseSnapshot.toWarm], but nobody has looked whether it is there. */
     val toWarm: SnapshotOrder? = null,
 ) {
@@ -53,6 +63,7 @@ internal data class RememberedSnapshot(
           isRemembered = true,
           isLayered = waiting != null,
           toInstall = waiting.orEmpty(),
+          downloaded = downloaded,
           toWarm = toWarm,
       )
 }

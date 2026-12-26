@@ -13,6 +13,7 @@ import dev.propelmc.cli.testing.leaveBuild
 import dev.propelmc.cli.testing.shopMetadata
 import dev.propelmc.cli.testing.testServices
 import dev.propelmc.cli.testing.testWarmUp
+import dev.propelmc.cli.testing.writeJar
 import dev.propelmc.cli.ui.RecordingTerminal
 import dev.propelmc.cli.ui.assertEmittedInOrder
 import dev.propelmc.cli.ui.assertViewClosed
@@ -73,6 +74,26 @@ class WarmCommandTest : RenderTestBase() {
     assertEquals(1, host.recipes.size)
     assertEquals(recipe, file("propel.toml").readText())
     assertEquals(listOf("propel.toml"), canonicalTempDir.list()!!.toList())
+  }
+
+  @Test
+  fun `where a plugin may download, it is said that the session makes another one`() {
+    val another =
+        "If a plugin downloads what it needs, 'propel dev' makes another snapshot for that"
+    val library = "a/Libraries.class" to "https://repo1.maven.org/maven2/"
+    fun isSaidFor(plugin: String, egress: String = "none"): Boolean {
+      val recipe = "plugins = [\"$plugin\"]\n[network]\negress = \"$egress\"\n"
+      write("propel.toml", recipe + "[server]\ntype = \"paper@26.3\"\neula = true\n")
+      val (cmd, t) = newCommand()
+      assertEquals(0, cmd.exitCode())
+      return another in t.raw
+    }
+    writeJar(file("libs/Perms.jar"), "plugin.yml" to "name: Perms", library)
+    writeJar(file("libs/Chat.jar"), "plugin.yml" to "name: Chat")
+    assertTrue(isSaidFor("libs/Perms.jar"))
+    assertFalse(isSaidFor("libs/Chat.jar"))
+    assertFalse(isSaidFor("libs/Perms.jar", egress = "nat"))
+    assertTrue(isSaidFor("modrinth:perms@1"), "its jar is not here to tell")
   }
 
   @Test

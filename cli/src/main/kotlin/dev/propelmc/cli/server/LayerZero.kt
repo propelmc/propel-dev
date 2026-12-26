@@ -30,11 +30,8 @@ internal class LayerZero(
     private val cache: DevCache,
     private val lookup: SnapshotLookup,
 ) {
-  /** The names of the plugins that download, by the digest of the order that has them. */
-  private val downloading = ConcurrentHashMap<String, List<String>>()
-
-  /** Why an order with such plugins came to nothing. This session does not try it again. */
-  private val failed = ConcurrentHashMap<String, String>()
+  /** Why an order with plugins that download came to nothing. This session tries it once. */
+  private val failed = ConcurrentHashMap<String, LayerException>()
 
   /**
    * What Propel is asked for. [server] is what [RecipeSynthesizer.layerZero] makes of a recipe and
@@ -47,21 +44,16 @@ internal class LayerZero(
       downloading: List<PluginJar> = emptyList(),
   ): SnapshotOrder {
     val list = Gson().toJson(downloading.map { it.fileName }).toByteArray()
-    val order =
-        SnapshotOrder.of(
-            projectDir,
-            server,
-            lock?.let(::lockOfServer),
-            embedded.companion,
-            embedded.agent,
-            downloading.associate {
-              RecipeSynthesizer.downloadingFrom(it) to RequestBody.of(it.file)
-            } + (RecipeSynthesizer.DOWNLOADING to RequestBody.of(list)),
-        )
-    if (downloading.isNotEmpty()) {
-      this.downloading[order.digest] = downloading.map { it.descriptor.name }
-    }
-    return order
+    return SnapshotOrder.of(
+        projectDir,
+        server,
+        lock?.let(::lockOfServer),
+        embedded.companion,
+        embedded.agent,
+        downloading.associate { RecipeSynthesizer.downloadingFrom(it) to RequestBody.of(it.file) } +
+            (RecipeSynthesizer.DOWNLOADING to RequestBody.of(list)),
+        downloading.map { it.descriptor.name },
+    )
   }
 
   /** Its id, which nobody has asked Propel about. */
@@ -86,13 +78,13 @@ internal class LayerZero(
     cache.snapshotIds.forget(order.digest, snapshot.id)
   }
 
-  /** Throws a [LayerException] where a plugin did not get what it was to download. */
+  /** Throws a [LayerException] where a server without those that download may still start. */
   fun build(
       client: PropelClient,
       order: SnapshotOrder,
       onProgress: (BuildProgress) -> Unit = {},
   ): Snapshot {
-    failed[order.digest]?.let { throw LayerException(it) }
+    failed[order.digest]?.let { throw it }
     val snapshot =
         try {
           order.build(client, onProgress)
@@ -103,15 +95,26 @@ internal class LayerZero(
     return snapshot
   }
 
-  /** What [e] comes to. Where no plugin was to download, any other server would fail as well. */
+  /**
+   * What [e] comes to. Where no plugin was to download, any other server would fail as well.
+   * Otherwise the companion has said who did not run, or it was something else.
+   */
   private fun refusal(order: SnapshotOrder, e: PropelApiException): IOException {
-    val plugins = downloading[order.digest]
-    if (plugins == null || e.code != PropelApiException.BOOT_FAILED) return e
+    val plugins = order.downloading
+    if (plugins.isEmpty() || e.code != PropelApiException.BOOT_FAILED) return e
+    val log = e.logTail.map { it.trimEnd() }
+    val notRun = plugins.filter { name -> log.any { it.endsWith(DID_NOT_RUN + name) } }
+    val what =
+        if (notRun.isEmpty()) {
+          "the server in which ${plugins.joinToString()} can download failed\n${e.message}\n"
+        } else {
+          "${notRun.joinToString()} did not run in the server that is there to download in\n" +
+              "That is so without a connection to the internet, or if a plugin turns itself off. "
+        }
     val problem =
-        "${plugins.joinToString()} did not start where it could download what it needs\n" +
-            "Is there a connection to the internet? The next session tries it again"
-    failed[order.digest] = problem
-    return LayerException(problem, e)
+        "${what}The next session tries again\n" +
+            "For a plugin that downloads nothing, set bake = false under [snapshot] in propel.toml"
+    return LayerException(problem, e).also { failed[order.digest] = it }
   }
 
   /** Has it there for whoever comes next. Propel is asked to build only what is not there. */
@@ -125,5 +128,10 @@ internal class LayerZero(
     }
     val built = build(client, order, onProgress)
     return WarmResult(built, alreadyWarm = built.cached)
+  }
+
+  private companion object {
+    /** Before the name of a plugin at the end of a line. Mirror of the companion's. */
+    const val DID_NOT_RUN = "Nobody can start from this server, as this plugin did not run in it: "
   }
 }

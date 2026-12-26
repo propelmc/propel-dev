@@ -484,11 +484,13 @@ that on Paper before 1.20.5. With `egress = "nat"` it also spares each fresh ser
 
 They do it in the lower layer, which starts with them and nothing else of the project first. It then has
 their downloads and not them, and they are loaded like the others. Projects with the same versions of them,
-and the same files for them in `propel.toml`, share it. So a change of another plugin takes seconds beside
-them, and works without a connection to the internet. A new version of one makes both layers.
+and the same files for them in `propel.toml`, share it. They also share what such a plugin makes at its first
+start, such as a generated key. So a change of another plugin takes seconds beside them, and works without a
+connection to the internet. A new version of one makes both layers.
 
-If one of them does not start there, as without that connection, the server is built as a whole, and the
-next session tries again. It is also built as a whole, with each change of any plugin in it, if one of them
+If one of them does not run there, as without that connection, the server is built as a whole, and the
+next session tries again. For one that downloads nothing after all, `bake = false` under `[snapshot]` spares
+the server that start. It is also built as a whole, with each change of any plugin in it, if one of them
 needs yours, or another jar in the project, to start at all. Then `egress = "nat"` under `[network]` helps:
 every server has a network, and only the first change waits for the lower layer.
 

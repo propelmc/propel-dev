@@ -61,6 +61,8 @@ class Dependencies(
     private val server: Server,
     private val logger: Logger,
     private val directory: File,
+    /** Of the virtual machine. All that Propel shows of a first start that failed is on it. */
+    private val console: File = File("/dev/console"),
     /** Ends the server at once, as only a crash would. */
     private val exit: (code: Int) -> Unit = Runtime.getRuntime()::halt,
 ) {
@@ -181,20 +183,33 @@ class Dependencies(
   /**
    * The next start is without the jars that are listed. If one of the plugins did not come up, it
    * may not have got what it needs, and then nobody may start from this server. Only its exit code
-   * tells Propel so. Whether they run by now says nothing: Paper may have stopped them already.
+   * tells Propel so, and its [console] tells the CLI who it was. Whether they run by now says
+   * nothing: Paper may have stopped them already.
    */
   private fun removeDownloading(companion: Plugin) {
     try {
-      val installed = InstalledPlugins(server).find(except = companion).map { it.node.name }
-      installed.find { !cameUp(it) }?.let { throw IOException("$it did not start") }
+      val installed = InstalledPlugins(server).find(except = companion)
+      val notRun = installed.map { it.node.name }.filterNot(::cameUp)
+      if (notRun.isNotEmpty()) {
+        for (name in notRun) {
+          logger.severe(DID_NOT_RUN + name)
+          if (console.canWrite()) console.appendText("$DID_NOT_RUN$name\n")
+        }
+        return exit(FAILED)
+      }
+      val jars = GSON.fromJson(downloading.readText(), Array<String>::class.java).orEmpty()
+      // Or it would be there in every server that is to know no project.
+      installed
+          .find { it.jar != null && it.jar.name !in jars }
+          ?.let { throw IOException("${it.jar} is not among those to take out") }
+      val running = installed.mapNotNull { it.plugin }.toSet()
       server.pluginManager.plugins
-          .filter { it.name in installed }
+          .filter { it in running }
           .asReversed()
           .forEach(server.pluginManager::disablePlugin)
-      val jars = GSON.fromJson(downloading.readText(), Array<String>::class.java)
       (jars.map(::inPlugins) + downloading).forEach { Files.delete(it.toPath()) }
-    } catch (e: IOException) {
-      logger.log(Level.SEVERE, "This server is of no use to others", e)
+    } catch (@Suppress("TooGenericExceptionCaught") e: Exception) { // Whatever it is.
+      logger.log(Level.SEVERE, "Nobody can start from this server", e)
       exit(FAILED)
     }
   }
@@ -362,6 +377,10 @@ class Dependencies(
     /** Likewise, of its `RecipeSynthesizer.DOWNLOADING_NAME`: the names of jars in `plugins`. */
     private const val DOWNLOADING = "downloading.json"
     private const val FAILED = 1
+
+    /** The name follows, and ends the line. Mirror of the CLI's `LayerZero.DID_NOT_RUN`. */
+    private const val DID_NOT_RUN =
+        "Nobody can start from this server, as this plugin did not run in it: "
     private val GSON = Gson()
   }
 }

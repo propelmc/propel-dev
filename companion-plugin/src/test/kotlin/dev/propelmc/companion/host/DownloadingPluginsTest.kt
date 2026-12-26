@@ -21,6 +21,9 @@ class DownloadingPluginsTest {
   private val logged = mutableListOf<String>()
   private val exits = mutableListOf<Int>()
   private lateinit var server: JarServer
+  private val console
+    get() = File(root, "console")
+
   private val waiting
     get() = File(root, ".propel-dev/waiting")
 
@@ -37,7 +40,7 @@ class DownloadingPluginsTest {
 
   private fun start(vararg plugins: String): Dependencies {
     server.start(*plugins, "Companion")
-    val dependencies = Dependencies(server, recordingLogger(logged), waiting, exits::add)
+    val dependencies = Dependencies(server, recordingLogger(logged), waiting, console, exits::add)
     dependencies.serverStarted(plugin("Companion"))
     return dependencies
   }
@@ -95,12 +98,32 @@ class DownloadingPluginsTest {
     nextServer()
     server.install("Economy")
     server.install("Perms", "version: failing\n")
+    console.writeText("its kernel\n")
 
     firstStart("Economy", "Perms").setAside(plugin("Companion"))
 
     assertEquals(listOf(1), exits)
-    assertTrue(logged.any { "of no use" in it }, "$logged")
+    val problem = "Nobody can start from this server, as this plugin did not run in it: Perms"
+    assertEquals(listOf("its kernel", problem), console.readLines())
+    assertEquals(1, logged.count { it.endsWith(problem) }, "$logged")
     assertEquals(listOf("Companion.jar", "Economy.jar", "Perms.jar"), jars())
+  }
+
+  @Test
+  fun `one that is not in the list would run in every server, so this one fails as well`() {
+    for (list in listOf("[]", "", "[\"Economy.jar\"]", "{")) {
+      nextServer()
+      server.install("Economy")
+      server.install("Perms")
+      val first = firstStart("Economy", "Perms")
+      File(waiting, "downloading.json").writeText(list)
+      exits.clear()
+
+      first.setAside(plugin("Companion"))
+
+      assertEquals(listOf(1), exits, list)
+      assertEquals(listOf("Companion.jar", "Economy.jar", "Perms.jar"), jars())
+    }
   }
 
   @Test

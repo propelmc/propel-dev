@@ -50,6 +50,11 @@ internal class PluginStarts(private val jars: LocalJars) {
     }
   }
 
+  /** Whether a plugin of [recipe] may have a first start, as its jar says or is not here to say. */
+  fun mayDownload(recipe: PropelToml): Boolean =
+      lacksNetwork(recipe) &&
+          recipe.plugins.any { source -> jars.pluginsOf(source)?.any(jars::downloads) ?: true }
+
   /** Null where the jars do not tell. Not all of them may be here. */
   fun split(recipe: PropelToml, metadata: ProjectMetadata): PluginSplit? {
     if (bringsPluginAsFile(recipe)) return null

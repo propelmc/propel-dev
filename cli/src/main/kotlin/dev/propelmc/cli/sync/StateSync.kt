@@ -47,20 +47,20 @@ internal class StateSync(
    *
    * [ofRecipe] is what the recipe copies into these plugins' data, with the source of each. Whose
    * files win is told by [mergedWith]. Where the state has nothing, the server has the recipe's
-   * already, beside what the plugin made there itself. A server that [isBare] has none of them, and
-   * gets them all.
+   * already, beside what the plugin made there itself. But of the plugins that are [bare] it has
+   * none, and gets them all.
    */
   fun push(
       scope: SyncScope,
       build: Map<String, Path> = emptyMap(),
       ofRecipe: Map<FileCopy, Path> = emptyMap(),
-      isBare: Boolean = false,
+      bare: Set<String> = emptySet(),
   ): TransferResult<FilesPushed> {
     val kept = store.files(scope)
-    val roots = kept.keys.mapTo(mutableSetOf(), SyncPaths::rootOf)
+    val roots = bare.map { "${SyncPaths.PLUGINS}/$it" }.toSet() + kept.keys.map(SyncPaths::rootOf)
     val state =
         ofRecipe.keys
-            .filter { isBare || SyncPaths.rootOf(it.path) in roots }
+            .filter { SyncPaths.rootOf(it.path) in roots }
             .mergedWith(kept, ofRecipe::getValue)
     val files = state + build.mapKeys { (name, _) -> "${SyncPaths.BUILD}/$name" }
     val request = PushFilesRequest(newRequestId(), scope.world, scope.plugin)

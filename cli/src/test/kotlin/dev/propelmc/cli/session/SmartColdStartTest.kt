@@ -355,10 +355,10 @@ internal class SmartColdStartTest : SessionTestBase() {
     val events = eventsOf {
       write("propel.toml", file("propel.toml").readText() + "[vm]\nmemory_mib = 2048\n")
       awaitWarmUp(2)
+      awaiting("cancelled build") { "build cancelled" in host.events } // Or it would be done.
       openGate()
     }
     assertEquals(listOf("built snp_2", "spawn snp_2", "checkpoint snp_3"), madeOf(events))
-    assertTrue("build cancelled" in host.events)
     assertTrue("memory_mib = 2048" in host.recipes.last())
   }
 

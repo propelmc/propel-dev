@@ -161,7 +161,7 @@ class WorldSyncHandler(
     }
     data.forEach {
       val place = File(serverRoot, it)
-      keepJars(place, File(unpacked.directory, it))
+      keepDownloads(place, File(unpacked.directory, it))
       move(File(unpacked.directory, it), place)
     }
     if (SyncPaths.BUILD in roots) {
@@ -171,21 +171,24 @@ class WorldSyncHandler(
   }
 
   /**
-   * Of what a plugin has here, only the jars that [sent] has not are kept: those that it downloaded
-   * as the snapshot was made. Another version of it needs others than the last server's had, and
-   * has no network to get them.
+   * What a plugin has here and [sent] has not is kept: it may have downloaded that as the snapshot
+   * was made. Another version of it needs other files than the last server's had, and has no
+   * network to get them.
+   *
+   * But no [settings and databases][STATE]. Where a new version has another place for them, it
+   * takes over the old ones only as long as there are no new ones.
    */
-  private fun keepJars(place: File, sent: File) {
+  private fun keepDownloads(place: File, sent: File) {
     if (!place.isDirectory) return
-    val jars =
+    val downloads =
         Files.walk(place.toPath()).use { files ->
-          files.filter { it.toString().endsWith(".jar") && Files.isRegularFile(it) }.toList()
+          files.filter { Files.isRegularFile(it) && !STATE.matches("${it.fileName}") }.toList()
         }
-    for (jar in jars) {
-      val kept = sent.toPath().resolve(place.toPath().relativize(jar))
+    for (file in downloads) {
+      val kept = sent.toPath().resolve(place.toPath().relativize(file))
       if (Files.exists(kept)) continue
       Files.createDirectories(kept.parent)
-      Files.move(jar, kept)
+      Files.move(file, kept)
     }
   }
 
@@ -511,6 +514,13 @@ class WorldSyncHandler(
   private companion object {
     /** Says which process has the world open, and nothing about the world. */
     val IGNORED = setOf("session.lock")
+
+    /** What plugins keep their settings and their data in, by the end of the file's name. */
+    val STATE =
+        Regex(
+            """.*\.(ya?ml|json|conf|cfg|ini|toml|properties|txt|dat|nbt|(db|sqlite3?|h2)(-.+)?)""",
+            RegexOption.IGNORE_CASE,
+        )
 
     /** The chunks of the other dimensions, in the level or in a world of their own. */
     val LEGACY_DIMENSIONS = mapOf(SyncPaths.NETHER to "DIM-1", SyncPaths.THE_END to "DIM1")

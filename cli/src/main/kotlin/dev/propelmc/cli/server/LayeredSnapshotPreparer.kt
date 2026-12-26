@@ -153,6 +153,7 @@ internal class LayeredSnapshotPreparer(
             name,
             work.layers.devWorld,
             work.layers.waiting,
+            work.order.downloading.toSet(),
         )
       }
 
@@ -218,6 +219,7 @@ internal class LayeredSnapshotPreparer(
           layers.devWorld,
           isLayered = true,
           toInstall = layers.waiting,
+          downloaded = order.downloading.toSet(),
       )
 
   /** What Propel's refusal to start or keep the builder comes to. */

@@ -86,7 +86,13 @@ internal class BaseSnapshots(
         val whole = asWhole.prepare(client, server, onProgress)
         // Once for one that is there already, and whenever somebody has waited for it.
         val reason = attempt.reason?.takeIf { told.add(it) || !whole.snapshot.cached }
-        Prepared(whole.copy(notLayered = reason, toWarm = attempt.toWarm))
+        Prepared(
+            whole.copy(
+                notLayered = reason,
+                notLayeredInFull = attempt.inFull,
+                toWarm = attempt.toWarm,
+            )
+        )
       }
     }
   }
@@ -94,8 +100,12 @@ internal class BaseSnapshots(
   private sealed interface Attempt {
     class Made(val prepared: Prepared) : Attempt
 
-    /** Both as [BaseSnapshot] has them, but for a [reason] that is no news. */
-    class Failed(val reason: String?, val toWarm: SnapshotOrder? = null) : Attempt
+    /** All as [BaseSnapshot] has them, but for a [reason] that is no news. */
+    class Failed(
+        val reason: String?,
+        val inFull: String? = null,
+        val toWarm: SnapshotOrder? = null,
+    ) : Attempt
   }
 
   private fun attempt(
@@ -117,7 +127,8 @@ internal class BaseSnapshots(
       inLayers.prepare(client, work, builder, onProgress)?.let(Attempt::Made)
           ?: Attempt.Failed(NO_LAYER_ZERO, toWarm = work.order)
     } catch (e: LayerException) {
-      Attempt.Failed(remember(work, e))
+      val said = (e.cause as? PropelApiException)?.message
+      Attempt.Failed(remember(work, e), said?.takeIf { it !in e.reason })
     } catch (e: PropelApiException) {
       if (!e.isCapacityExhausted || builder.isBeside) throw e
       Attempt.Failed("there is no room for a server to prepare it in")

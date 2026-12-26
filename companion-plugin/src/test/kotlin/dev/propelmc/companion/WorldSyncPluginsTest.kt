@@ -29,20 +29,34 @@ internal class WorldSyncPluginsTest : WorldSyncTestBase() {
   }
 
   @Test
-  fun `the jars that one downloaded for the snapshot stay beside what is sent`() {
+  fun `what one downloaded for the snapshot stays beside what is sent`() {
     dependenciesWait("Trains")
-    write("plugins/Trains/libs/new.jar", "of this version")
-    write("plugins/Trains/libs/both.jar", "of this version")
-    write("plugins/Trains/data.db", "from the first start")
+    val downloads =
+        listOf("libs/new.jar", "libs/new.pom", "natives/a/lib.so", "cities.mmdb", "tool")
+    for (path in downloads + "libs/both.jar") write("plugins/Trains/$path", "of this version")
 
     push("plugins/Trains/libs/both.jar" to "kept", "plugins/Trains/libs/old.jar" to "kept")
 
-    val libs = file("plugins/Trains/libs").listFiles().orEmpty()
+    val place = file("plugins/Trains")
     assertEquals(
-        mapOf("both.jar" to "kept", "new.jar" to "of this version", "old.jar" to "kept"),
-        libs.associate { it.name to it.readText() },
+        downloads.associateWith { "of this version" } +
+            mapOf("libs/both.jar" to "kept", "libs/old.jar" to "kept"),
+        place.walk().filter { it.isFile }.associate { "${it.relativeTo(place)}" to it.readText() },
     )
-    assertFalse(file("plugins/Trains/data.db").exists())
+  }
+
+  /** It would take a new database for the last server's, and never look for the old one. */
+  @Test
+  fun `the settings and databases that it made there do not`() {
+    dependenciesWait("Trains")
+    val made =
+        listOf("config.yml", "a/lang.JSON", "trains-v2.mv.db", "t.sqlite", "t.db-wal", "x.dat")
+    for (path in made) write("plugins/Trains/$path", "new and empty")
+
+    push("plugins/Trains/trains.mv.db" to "kept")
+
+    val place = file("plugins/Trains")
+    assertEquals(listOf("trains.mv.db"), place.walk().filter { it.isFile }.map { it.name }.toList())
   }
 
   @Test

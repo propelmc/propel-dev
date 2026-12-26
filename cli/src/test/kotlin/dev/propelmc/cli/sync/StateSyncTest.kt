@@ -155,13 +155,15 @@ class StateSyncTest {
   }
 
   @Test
-  fun `a server that has none of what the recipe copies gets it all`() {
+  fun `a plugin whose files the server has not gets all that the recipe copies`() {
     write("dev-world/@plugins/Shop/config.yml", "theirs")
     val files =
         copied("plugins/Shop/config.yml", "declared") +
-            copied("plugins/Trains/trains.yml", "a train")
-    val trains = scope.copy(dependencies = listOf("Trains"))
-    answering({ sync.push(trains, ofRecipe = files, isBare = true) }, pushOk, after = 3)
+            copied("plugins/Trains/trains.yml", "a train") +
+            copied("plugins/Perms/perms.yml", "is there already")
+    val all = scope.copy(dependencies = listOf("Trains", "Perms"))
+    val bare = setOf("Shop", "Trains")
+    answering({ sync.push(all, ofRecipe = files, bare = bare) }, pushOk, after = 3)
     assertEquals(
         mapOf("plugins/Shop/config.yml" to "declared", "plugins/Trains/trains.yml" to "a train"),
         pushed(),

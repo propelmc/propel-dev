@@ -219,12 +219,18 @@ they made is in `plugins/<name>` and `libraries`, and they are loaded late like 
   another layer 0, and whoever gets one has put the very same into it. Neither the dev world nor the state of
   a session is ever in it.
 - If one of them does not run as that start ends, the companion ends Paper with an exit code of 1. Then Propel
-  keeps no snapshot, and `LayerZero.build` throws a `LayerException` that holds for the session only.
+  keeps no snapshot, and `LayerZero.build` throws a `LayerException` that holds for the session only. The companion
+  names whom it was about on the VM's console, as an error of Propel's shows that and not Paper's log. Without
+  such a line it was something else, and Propel's message says what.
 - Whoever cannot start without the project's plugin, or without a file of the project that does not
   download, still has the server built as a whole.
-- What a push brings for a plugin replaces its directory, but for the jars that only the server has
-  (`WorldSyncHandler.keepJars`): the state may be from a version that needed others.
-- `propel dev warm` does not know them, as it takes the jars to tell. It makes the bare layer 0.
+- Layer 0 has the recipe's files for them, unlike those of any other plugin, so nobody sends them again
+  (`BaseSnapshot.downloaded`). A push replaces a plugin's whole directory, and what it downloaded with it.
+- When there is state for one, the push does come. It keeps what only the server has
+  (`WorldSyncHandler.keepDownloads`): the state may be from a version that needed other files. Settings and
+  databases are not kept so: a new version takes over the old ones only if it finds no new ones.
+- `propel dev warm` makes the bare layer 0 all the same, as only the project's build tells who needs its plugin.
+  It says that the session makes another one, if a jar tells of a download or is not here to tell.
 
 What fails at runtime (a plugin that does not enable late, a Propel without checkpoints) throws a
 `LayerException`. In either case the server is **built as a whole**, the user is told why after each such
