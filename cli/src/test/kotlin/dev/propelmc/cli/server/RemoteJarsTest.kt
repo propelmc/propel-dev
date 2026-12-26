@@ -51,6 +51,9 @@ class RemoteJarsTest {
     jars.get(client, recipe, lock)
   }
 
+  /** What a session with `--refresh` goes by. */
+  private fun refresh() = RemoteJars(DevCache(home.resolve("cache")).withoutSnapshots())
+
   private fun remembered(lock: String? = null) = contents { jars.remembered(recipe, lock) }
 
   private fun contents(get: () -> Map<PluginSource.Remote, RemoteJar>?) =
@@ -66,8 +69,35 @@ class RemoteJarsTest {
   fun `gets each jar from Propel once`() {
     assertEquals(all, get())
     assertEquals(1 to 2, resolves() to downloads())
+    host.close()
     assertEquals(all, get())
-    assertEquals(2 to 2, resolves() to downloads(), "what there is, only Propel knows")
+    assertNull(remembered(lock = "another lock may pin another jar"))
+  }
+
+  @Test
+  fun `one that is damaged comes from Propel again`() {
+    get()
+    val jar = Files.list(home.resolve("cache/blobs")).use { it.findFirst().get() }
+    Files.writeString(jar, "half a j")
+    assertEquals(all, get())
+    assertEquals(2 to 3, resolves() to downloads())
+    assertEquals(all, get())
+    assertEquals(2 to 3, resolves() to downloads(), "and is good from then on")
+  }
+
+  @Test
+  fun `a refresh has Propel look once in a session`() {
+    get()
+    host.published["modrinth:luckperms@5.5.71"] = "LuckPerms.jar" to "replaced".toByteArray()
+    assertEquals(all, get())
+    val replaced = all + (luckperms to "LuckPerms.jar: replaced")
+    val refreshed = refresh()
+    host.resolveProblem = Problem("in_use", "somebody prunes")
+    assertThrows(PropelApiException::class.java) { refreshed.get(client, recipe, null) }
+    host.resolveProblem = null
+    repeat(2) { assertEquals(replaced, contents { refreshed.get(client, recipe, null) }) }
+    assertEquals(3, resolves(), "it has not looked before it has an answer")
+    assertEquals(replaced, get(), "and nobody goes back to the old one")
   }
 
   @Test
@@ -118,7 +148,9 @@ class RemoteJarsTest {
   fun `one that cannot be looked up today is what it was yesterday`() {
     get()
     host.resolveProblem = Problem("download_failed", "Modrinth does not answer")
-    assertEquals(all, get())
+    val refreshed = refresh()
+    repeat(2) { assertEquals(all, contents { refreshed.get(client, recipe, null) }) }
+    assertEquals(2, resolves(), "a session waits for Modrinth no second time")
     assertNull(get(lock = "never asked before"))
   }
 
@@ -154,7 +186,7 @@ class RemoteJarsTest {
     val old = home.resolve("cache/blobs/${"0".repeat(64)}.jar")
     Files.writeString(old, "an old version")
     Files.setLastModifiedTime(old, FileTime.fromMillis(0))
-    get()
+    get(lock = "a new one")
     assertFalse(Files.exists(old))
     assertEquals(all, remembered())
   }

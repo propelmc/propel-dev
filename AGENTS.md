@@ -507,7 +507,8 @@ The README has them for the user, under "Switches for trouble".
   does not go keeps no other one. A layer 0 that is being made is broken off. Two sessions in one
   project are refused (`SessionLock`), and so is `propel dev clean` beside one.
 - **Only Propel knows where plugins are published.** The CLI asks it which jars a recipe means and for
-  their bytes, and contacts nobody else.
+  their bytes, and contacts nobody else. It does not ask for jars that are in the cache: a recipe names
+  exact versions. Only `--refresh` does, once in a session.
 - **The cache is never trusted.** `dev-cache` may be deleted, broken or out of date at any
   time, which costs a session time and nothing else. A jar from it is used only if its digest is right,
   and goes after a month if no request that is remembered came to it.

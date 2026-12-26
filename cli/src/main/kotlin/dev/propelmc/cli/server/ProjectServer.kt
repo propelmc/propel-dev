@@ -40,7 +40,7 @@ internal class ProjectServers(private val projectDir: Path, cache: DevCache) {
       onProgress: (BuildProgress) -> Unit = {},
   ): ProjectServer {
     val lock = lockOf(projectDir)
-    val remote = remote(client, recipe, selection, lock, onProgress)
+    val remote = remote(client, recipe, lock, onProgress)
     return ProjectServer(recipe, metadata, selection, lock, jars(remote))
   }
 
@@ -48,19 +48,11 @@ internal class ProjectServers(private val projectDir: Path, cache: DevCache) {
   private fun remote(
       client: PropelClient,
       recipe: PropelToml,
-      selection: ModeSelection,
       lock: String?,
       onProgress: (BuildProgress) -> Unit,
   ): Map<PluginSource.Remote, RemoteJar> {
-    if (recipe.plugins.none { it is PluginSource.Remote }) return emptyMap()
-    if (!RecipeSynthesizer.dependsOnJars(recipe, selection)) {
-      // Then they only tell whether one is the project's own, for which any that were here will do.
-      remoteJars.remembered(recipe, lock)?.let {
-        return it
-      }
-    }
-    onProgress(BuildProgress(RESOLVE, "looking into the plugins"))
-    return remoteJars.get(client, recipe, lock).orEmpty()
+    val onLookup = { onProgress(BuildProgress(RESOLVE, "looking into the plugins")) }
+    return remoteJars.get(client, recipe, lock, onLookup).orEmpty()
   }
 
   /** The same without asking anybody, or null when that does not tell enough. */

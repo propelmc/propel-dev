@@ -445,6 +445,9 @@ session that begins without it has its first server built as a whole again. Any 
 snapshot of its own comes before the work in the background, and nothing is said when that does not work out.
 `--refresh` has both layers made at once.
 
+The jar of a published plugin (`modrinth:` or a URL) is kept on your machine. One that is there is not looked
+up again, so a reload with it needs no internet. `--refresh` looks once whether its author has replaced it.
+
 `propel dev warm` makes the lower layer ahead of time, and is done at once if it is there. In a project
 it goes by `propel.toml`. With `--paper 26.3` it is the server that `propel dev new` gives a project of
 that version, so it needs no project at all. `--paper 26.3#40` asks for a certain build, here and in

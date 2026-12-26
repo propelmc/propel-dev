@@ -308,13 +308,11 @@ class BaseSnapshotPreparerTest {
     assertTrue(request().sentRecipe().files.none { it.dest == list })
     assertTrue(luckperms in request().sentRecipe().plugins)
     prepare(recipe, native)
+    fun lookups() = progress.count { it.msg == "looking into the plugins" }
+    assertEquals(1, lookups())
     prepare(recipe.copy(snapshot = SnapshotSpec(bake = true)))
-    fun asked() = daemon.requests.count { it.path == "/v1/plugins/resolve" }
-    assertEquals(1, asked())
-
-    // Whoever does not start in time would never say it.
-    prepare(recipe.copy(snapshot = SnapshotSpec(bake = true, ready = "log:LuckPerms is up")))
-    assertEquals(2, asked())
+    assertEquals(1, daemon.requests.count { it.path == "/v1/plugins/resolve" })
+    assertEquals(1, lookups(), "nobody waits for anything")
   }
 
   @Test

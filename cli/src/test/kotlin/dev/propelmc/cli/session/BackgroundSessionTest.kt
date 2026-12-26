@@ -5,10 +5,12 @@ import dev.propelmc.cli.commands.Detach
 import dev.propelmc.cli.testing.BrokenSession
 import dev.propelmc.cli.testing.BusySession
 import dev.propelmc.cli.testing.LostSession
+import dev.propelmc.cli.testing.PseudoTerminal
 import dev.propelmc.cli.testing.RecordQuestion
 import dev.propelmc.cli.testing.SessionOfItsOwn
 import dev.propelmc.cli.testing.SessionOfItsOwn.Thing
 import dev.propelmc.cli.testing.StartOfASession
+import dev.propelmc.cli.testing.TerminalQuestion
 import dev.propelmc.cli.testing.cleanedUpAfter
 import dev.propelmc.cli.testing.commandOf
 import dev.propelmc.cli.testing.startMain
@@ -285,6 +287,19 @@ internal class BackgroundSessionTest {
     val own = listOf("dev.propelmc.cli.PropelDevKt", "--detached", "--port", "25570")
     assertEquals(own, command.takeLast(4))
     Class.forName(own.first()).getMethod("main", Array<String>::class.java)
+  }
+
+  /** Or it would unpack JLine's library, and leave it behind when it is killed. */
+  @Test
+  @DisabledOnOs(OS.WINDOWS, disabledReason = "a test cannot open a terminal there")
+  fun `it does not even look for a terminal`() {
+    val own = BackgroundSession.commandFor(emptyList(), path = "")
+    val command = cleanedUpAfter(own.dropLast(1) + TerminalQuestion.javaClass.name)
+    PseudoTerminal().use { terminal ->
+      val asked =
+          ProcessBuilder(command).redirectInput(terminal.file).redirectError(terminal.file).start()
+      assertEquals("false", asked.inputStream.bufferedReader().readText().trim())
+    }
   }
 
   private companion object {

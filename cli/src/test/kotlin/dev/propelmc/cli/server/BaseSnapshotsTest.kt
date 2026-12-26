@@ -143,8 +143,9 @@ class BaseSnapshotsTest {
     val calls = host.calls.size
     val again = prepare()
     assertEquals(
-        listOf("POST /v1/plugins/resolve", "GET /v1/snapshots/${known.idOrName}"),
+        listOf("GET /v1/snapshots/${known.idOrName}"),
         host.calls.drop(calls),
+        "nor is a published plugin looked up again",
     )
     assertNull(again.successor)
     assertTrue(again.base.isRemembered)

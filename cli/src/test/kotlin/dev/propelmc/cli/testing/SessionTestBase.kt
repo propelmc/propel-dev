@@ -12,6 +12,7 @@ import dev.propelmc.cli.server.EmbeddedJars
 import dev.propelmc.cli.session.BackgroundLayerWarmer
 import dev.propelmc.cli.session.PropelDevSession
 import dev.propelmc.cli.session.SessionLimits
+import dev.propelmc.cli.session.SessionRecord
 import dev.propelmc.cli.session.SessionServices
 import dev.propelmc.cli.ui.InteractivePrompts
 import dev.propelmc.cli.ui.RecordingTerminal
@@ -225,6 +226,7 @@ internal abstract class SessionTestBase {
 
   /** Does something and waits until the session is done with it, and [ends] as it should. */
   protected fun <T> round(ends: String, act: () -> T): T {
+    awaitLastRound()
     val before = screen.writes.size
     val toldBefore = timesToldReady()
     val result = act()
@@ -238,6 +240,15 @@ internal abstract class SessionTestBase {
       awaiting("last word to the server") { timesToldReady() > toldBefore }
     }
     return result
+  }
+
+  /** The session says to whoever asks it that a round is over, and only then on the screen. */
+  private fun awaitLastRound() {
+    if (sessions.lastOrNull()?.thread?.isAlive != true) return
+    awaiting("end of the last round on the screen") {
+      val isOver = SessionRecord.read(project)?.working == false
+      !isOver || screen.writes.last().let { WATCHING in it || WAITING in it }
+    }
   }
 
   private fun timesToldReady() = host.events.count { it == "status ready" }
@@ -263,8 +274,9 @@ internal abstract class SessionTestBase {
   /** The files of the state that the server has. */
   protected fun stateOf() = serverHas().keys.filterNot { it.startsWith("build/") }.toSet()
 
+  /** It may be said a moment after somebody was told that the round is over. */
   protected fun assertSaid(text: String) =
-      assertTrue(screen.writes.any { text in it }, "\"$text\" is not in:\n${screen.raw}")
+      awaiting("\"$text\" on the screen") { screen.writes.any { text in it } }
 
   protected fun assertNotSaid(text: String) =
       assertFalse(screen.writes.any { text in it }, "\"$text\" is in:\n${screen.raw}")
