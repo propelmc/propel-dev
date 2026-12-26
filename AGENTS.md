@@ -554,6 +554,8 @@ written by hand are fine for edge cases only.
   and share a cache. `testWarmUp` has another one.
 - The tests, and the programs that they start, have `cli/build/test-home` for `PROPEL_HOME`, so that none
   writes into the developer's own.
+- A test that takes five minutes has failed, with the stack of where it stands. In `cli`, each runs in a
+  thread of its own for that. The companion's can't, as MockBukkit takes any other thread for a wrong one.
 - `PluginJarFixtures` writes plugin jars, down to classes that name an address.
 - `SessionOfItsOwn` is a session in a real process, for `BackgroundSessionTest`. `commandOf` starts one such.
 - `StateTransferLoopbackTest` runs the CLI's real client against the companion's real server. For it

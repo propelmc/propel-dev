@@ -39,6 +39,8 @@ tasks.test {
   useJUnitPlatform { excludeTags(live) }
   // Not the one of whoever runs them, also for the programs that they start.
   environment("PROPEL_HOME", layout.buildDirectory.dir("test-home").get().asFile.path)
+  // Not every hang can be interrupted: a read from a terminal can't.
+  systemProperty("junit.jupiter.execution.timeout.thread.mode.default", "SEPARATE_THREAD")
 }
 
 // The tests that need a real Propel: they build a snapshot and start servers on this machine, with
