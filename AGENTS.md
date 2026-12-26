@@ -557,6 +557,9 @@ written by hand are fine for edge cases only.
   and share a cache. `testWarmUp` has another one.
 - The tests, and the programs that they start, have `cli/build/test-home` for `PROPEL_HOME`, so that none
   writes into the developer's own.
+- A program that a test starts has a temporary folder that goes with the tests (`commandOf`, or
+  `cleanedUpAfter` for the real one), as one that is killed removes nothing. The companion's tests have
+  one under `build/`, as its folder for plugins stays on purpose.
 - A test that takes five minutes has failed, with the stack of where it stands. In `cli`, each runs in a
   thread of its own for that. The companion's can't, as MockBukkit takes any other thread for a wrong one.
 - `PluginJarFixtures` writes plugin jars, down to classes that name an address.

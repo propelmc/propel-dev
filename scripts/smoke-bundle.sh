@@ -24,9 +24,11 @@ done
 # A link onto the PATH, as a user would make one, must lead to the archive's own bin/.
 ln -s "$install/bin/propel-dev" "$work/tools/propel-dev"
 
-# Java has the user's home from the system, whatever HOME says.
+# Java has the user's home from the system, whatever HOME says; a Mac's has it from CFFIXED_USER_HOME.
+# JNA unpacks its library below that, or on Linux into XDG_CACHE_HOME.
 run() {
-  env -i HOME="$work/home" PROPEL_HOME="$work/propel-home" PATH="$work/tools" TERM=dumb LANG=C.UTF-8 "$@"
+  env -i HOME="$work/home" CFFIXED_USER_HOME="$work/home" XDG_CACHE_HOME="$work/caches" \
+    PROPEL_HOME="$work/propel-home" PATH="$work/tools" TERM=dumb LANG=C.UTF-8 "$@"
 }
 
 if run sh -c 'command -v java' > /dev/null; then

@@ -46,6 +46,9 @@ for (version in otherPapers) {
   tasks.test { jvmArgumentProviders += PaperApi(version, files(api)) }
 }
 
+// The folder that the companion keeps other plugins in stays there after a server's end.
+tasks.test { systemProperty("java.io.tmpdir", temporaryDir.path) }
+
 // Papers before 1.20.5 look into each plugin's classes with a library that knows Java 17's and none
 // newer, and log an error for every single one.
 tasks.compileKotlin {

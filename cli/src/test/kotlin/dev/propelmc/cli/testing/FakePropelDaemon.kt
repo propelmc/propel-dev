@@ -116,9 +116,9 @@ private constructor(
       return FakePropelDaemon(server, PropelTarget.Tcp("127.0.0.1", port), answer)
     }
 
-    /** In the system's temporary directory: a socket's path has to be short. */
+    /** In the temporary directory, and with a short name: a socket's path has to be short. */
     fun unix(answer: (Request) -> Reply): FakePropelDaemon {
-      val socket: Path = Files.createTempFile("propel", ".sock")
+      val socket: Path = Files.createTempFile("p", ".sock")
       Files.delete(socket)
       val server = ServerSocketChannel.open(StandardProtocolFamily.UNIX)
       server.bind(UnixDomainSocketAddress.of(socket))
