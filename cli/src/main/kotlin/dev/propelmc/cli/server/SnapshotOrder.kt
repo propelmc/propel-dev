@@ -20,6 +20,8 @@ internal class SnapshotOrder(
     private val blobs: List<LocalInputs.Named>,
     /** For whoever lists the snapshots: by its beginning, it is Propel Dev's. */
     private val name: String,
+    /** The names of the plugins that start in it once, only to download what they need. */
+    val downloading: List<String> = emptyList(),
 ) {
   /**
    * Another one for whatever can change about the snapshot on this side: the recipe, the lock and
@@ -46,7 +48,8 @@ internal class SnapshotOrder(
 
     /**
      * For [recipe], which names the companion and the agent by where [RecipeSynthesizer] says that
-     * they are. [provided] has whatever else is no file in the project.
+     * they are. [provided] has whatever else is no file in the project, and [downloading] is as in
+     * the order.
      */
     fun of(
         projectDir: Path,
@@ -55,6 +58,7 @@ internal class SnapshotOrder(
         companion: ByteArray,
         agent: ByteArray,
         provided: Map<String, RequestBody> = emptyMap(),
+        downloading: List<String> = emptyList(),
     ): SnapshotOrder {
       val embedded =
           mapOf(
@@ -70,7 +74,7 @@ internal class SnapshotOrder(
               origin = PropelToml.FILE_NAME,
               inputs = local.inputs,
           )
-      return SnapshotOrder(request, local.blobs, nameOf(recipe, local.inputs))
+      return SnapshotOrder(request, local.blobs, nameOf(recipe, local.inputs), downloading)
     }
 
     /**

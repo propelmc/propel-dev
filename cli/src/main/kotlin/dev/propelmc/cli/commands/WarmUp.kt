@@ -91,6 +91,9 @@ internal class WarmUp(
       if (result.alreadyWarm) success("The snapshot is there already")
       else success("Snapshot ready", formatDurationMs(System.currentTimeMillis() - began))
       result.snapshot.joinWarning?.let(::warning)
+      if (warmer.mayDownload(recipe, lock)) {
+        status("If a plugin downloads what it needs, 'propel dev' makes another snapshot for that")
+      }
     }
   }
 

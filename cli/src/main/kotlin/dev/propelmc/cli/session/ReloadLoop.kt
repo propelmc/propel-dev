@@ -460,7 +460,10 @@ internal class ReloadLoop(
         if (snapshot.snapshot.cached) "Snapshot found" else "Snapshot built",
         since(began),
     )
-    snapshot.notLayered?.let { "Built as a whole: $it".lines().forEach(ui::status) }
+    snapshot.notLayered?.let { reason ->
+      "Built as a whole: $reason".lines().forEach(ui::status)
+      snapshot.notLayeredInFull?.takeIf { ui.verbose }?.let { ui.status("Propel said: $it") }
+    }
     if (!snapshot.snapshot.cached) notices.built(next)
     // Also of one that was there already: whoever joins a server from it waits just as long.
     snapshot.snapshot.joinWarning?.takeIf(joinWarnings::add)?.let(ui::warning)

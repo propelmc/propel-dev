@@ -1,6 +1,7 @@
 package dev.propelmc.cli.server
 
 import dev.propelmc.cli.config.LayerPlanner
+import dev.propelmc.cli.config.PluginStarts
 import dev.propelmc.cli.config.ProjectJars
 import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.RecipeSynthesizer
@@ -18,9 +19,9 @@ internal class WarmRefusedException(message: String, val isAboutEula: Boolean = 
  * project has at all. It is the very one that a session with this recipe will look for.
  */
 internal class LayerZeroWarmer(
-    projectDir: Path,
+    private val projectDir: Path,
     embedded: EmbeddedJars,
-    cache: DevCache,
+    private val cache: DevCache,
     tuning: SnapshotTuning,
 ) {
   private val synthesizer = RecipeSynthesizer(ProjectJars(projectDir.toFile()), tuning)
@@ -36,6 +37,15 @@ internal class LayerZeroWarmer(
       throw WarmRefusedException("the Minecraft EULA is not accepted", isAboutEula = true)
     }
     return layerZero.order(synthesizer.layerZero(recipe), lock)
+  }
+
+  /**
+   * Whether a plugin of [recipe] may download what it needs. Then a session takes another layer 0,
+   * which can be told only once the project's plugin is built.
+   */
+  fun mayDownload(recipe: PropelToml, lock: String?): Boolean {
+    val published = RemoteJars(cache).remembered(recipe, lock).orEmpty()
+    return PluginStarts(ProjectJars(projectDir.toFile(), published)).mayDownload(recipe)
   }
 
   fun warm(

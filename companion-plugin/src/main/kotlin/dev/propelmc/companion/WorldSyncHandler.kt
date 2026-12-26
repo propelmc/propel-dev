@@ -159,11 +159,37 @@ class WorldSyncHandler(
     for ((name, place) in players) {
       move(File(unpacked.directory, "${SyncPaths.PLAYERS}/$name"), place)
     }
-    data.forEach { move(File(unpacked.directory, it), File(serverRoot, it)) }
+    data.forEach {
+      val place = File(serverRoot, it)
+      keepDownloads(place, File(unpacked.directory, it))
+      move(File(unpacked.directory, it), place)
+    }
     if (SyncPaths.BUILD in roots) {
       move(File(unpacked.directory, SyncPaths.BUILD), File(state, SyncPaths.BUILD))
     }
     shared += roots
+  }
+
+  /**
+   * What a plugin has here and [sent] has not is kept: it may have downloaded that as the snapshot
+   * was made. Another version of it needs other files than the last server's had, and has no
+   * network to get them.
+   *
+   * But no [settings and databases][STATE]. Where a new version has another place for them, it
+   * takes over the old ones only as long as there are no new ones.
+   */
+  private fun keepDownloads(place: File, sent: File) {
+    if (!place.isDirectory) return
+    val downloads =
+        Files.walk(place.toPath()).use { files ->
+          files.filter { Files.isRegularFile(it) && !STATE.matches("${it.fileName}") }.toList()
+        }
+    for (file in downloads) {
+      val kept = sent.toPath().resolve(place.toPath().relativize(file))
+      if (Files.exists(kept)) continue
+      Files.createDirectories(kept.parent)
+      Files.move(file, kept)
+    }
   }
 
   private fun placeWorld(name: String, files: File, place: File, dimensions: List<String>) {
@@ -488,6 +514,13 @@ class WorldSyncHandler(
   private companion object {
     /** Says which process has the world open, and nothing about the world. */
     val IGNORED = setOf("session.lock")
+
+    /** What plugins keep their settings and their data in, by the end of the file's name. */
+    val STATE =
+        Regex(
+            """.*\.(ya?ml|json|conf|cfg|ini|toml|properties|txt|dat|nbt|(db|sqlite3?|h2)(-.+)?)""",
+            RegexOption.IGNORE_CASE,
+        )
 
     /** The chunks of the other dimensions, in the level or in a world of their own. */
     val LEGACY_DIMENSIONS = mapOf(SyncPaths.NETHER to "DIM-1", SyncPaths.THE_END to "DIM1")

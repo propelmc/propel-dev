@@ -29,6 +29,37 @@ internal class WorldSyncPluginsTest : WorldSyncTestBase() {
   }
 
   @Test
+  fun `what one downloaded for the snapshot stays beside what is sent`() {
+    dependenciesWait("Trains")
+    val downloads =
+        listOf("libs/new.jar", "libs/new.pom", "natives/a/lib.so", "cities.mmdb", "tool")
+    for (path in downloads + "libs/both.jar") write("plugins/Trains/$path", "of this version")
+
+    push("plugins/Trains/libs/both.jar" to "kept", "plugins/Trains/libs/old.jar" to "kept")
+
+    val place = file("plugins/Trains")
+    assertEquals(
+        downloads.associateWith { "of this version" } +
+            mapOf("libs/both.jar" to "kept", "libs/old.jar" to "kept"),
+        place.walk().filter { it.isFile }.associate { "${it.relativeTo(place)}" to it.readText() },
+    )
+  }
+
+  /** It would take a new database for the last server's, and never look for the old one. */
+  @Test
+  fun `the settings and databases that it made there do not`() {
+    dependenciesWait("Trains")
+    val made =
+        listOf("config.yml", "a/lang.JSON", "trains-v2.mv.db", "t.sqlite", "t.db-wal", "x.dat")
+    for (path in made) write("plugins/Trains/$path", "new and empty")
+
+    push("plugins/Trains/trains.mv.db" to "kept")
+
+    val place = file("plugins/Trains")
+    assertEquals(listOf("trains.mv.db"), place.walk().filter { it.isFile }.map { it.name }.toList())
+  }
+
+  @Test
   fun `one that is not among them gets no files, and neither does one that runs`() {
     dependenciesWait("Trains")
     assertTrue(push("plugins/Chat/a.yml" to "a").message!!.contains("no place for"))

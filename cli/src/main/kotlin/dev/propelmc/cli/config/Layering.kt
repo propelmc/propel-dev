@@ -10,6 +10,10 @@ sealed interface Layering {
   class Layers(
       /** The server that Paper starts as. Every project with the same one shares it. */
       val server: PropelToml,
+      /**
+       * Who starts in [server] once before its snapshot, to download, as of a [PluginStart.Twice].
+       */
+      val downloading: List<PluginJar>,
       val devWorld: DevWorld,
       /** What is loaded into it before the project's snapshot is taken, in this order. */
       val staying: List<PluginJar>,
@@ -49,8 +53,10 @@ internal object LayerPlanner {
   fun place(recipe: PropelToml, ownPlugin: String, start: PluginStart): Placement {
     val split =
         when (start) {
-          is PluginStart.Twice -> return Placement.Refused(start.reason)
           is PluginStart.Once -> start.split
+          is PluginStart.Twice ->
+              start.split?.takeIf { start.downloading.isNotEmpty() }
+                  ?: return Placement.Refused(start.reason)
         }
     (ofServer(recipe) ?: ofAny(split) ?: ofStaying(recipe, split.staying))?.let {
       return Placement.Refused(it)
@@ -76,9 +82,16 @@ internal object LayerPlanner {
         "${recipe.server.software} cannot load a plugin late"
       } else PluginStarts.neededBy(recipe) ?: ofServer(recipe)
 
-  /** What goes into layer 0 of what [recipe] copies. */
-  fun filesOfServer(recipe: PropelToml): List<FileCopy> =
-      recipe.files.filterNot { it.isIn("plugins") }.sortedBy { it.dest }
+  /**
+   * What goes into layer 0 of what [recipe] copies. A plugin that is [downloading] has its files
+   * there, as they may say what it needs.
+   */
+  fun filesOfServer(recipe: PropelToml, downloading: List<PluginJar>): List<FileCopy> =
+      recipe.files
+          .filter { file ->
+            !file.isIn("plugins") || downloading.any { file.isIn("plugins/${it.descriptor.name}") }
+          }
+          .sortedBy { it.dest }
 
   /** Why [recipe] describes no server that other projects could have as well. */
   private fun ofServer(recipe: PropelToml): String? =

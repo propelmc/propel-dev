@@ -49,6 +49,9 @@ class WaitingPlugin(
  * once more for the snapshot. As the first one stops, [setAside] moves them. All it has to go by is
  * the [PROJECT] file.
  *
+ * A server that is to know no project may have that first start as well, for the plugins of a
+ * [DOWNLOADING] list. They are [taken out][removeDownloading] of it, and only what they made stays.
+ *
  * A server with neither file is one in native mode, where all data is there from the start, or one
  * that has no plugins yet.
  *
@@ -58,6 +61,10 @@ class Dependencies(
     private val server: Server,
     private val logger: Logger,
     private val directory: File,
+    /** Of the virtual machine. All that Propel shows of a first start that failed is on it. */
+    private val console: File = File("/dev/console"),
+    /** Ends the server at once, as only a crash would. */
+    private val exit: (code: Int) -> Unit = Runtime.getRuntime()::halt,
 ) {
 
   /** Their names in the order they load in. Each is one directory's name. */
@@ -89,6 +96,7 @@ class Dependencies(
 
   private val list = File(directory, LIST)
   private val project = File(directory, PROJECT)
+  private val downloading = File(directory, DOWNLOADING)
   private val late = LatePlugins(server, logger)
   private val spark = BundledSpark(server)
 
@@ -154,6 +162,7 @@ class Dependencies(
    * Paper would next, and it will not find them.
    */
   fun setAside(companion: Plugin) {
+    if (downloading.isFile) return removeDownloading(companion)
     if (!project.isFile || list.exists()) return
     val leaving = leaving(companion)
     if (leaving.isEmpty()) return
@@ -168,6 +177,40 @@ class Dependencies(
       }
     } catch (e: IOException) {
       logger.log(Level.WARNING, "Could not set ${leaving.joinToString { it.second.name }} aside", e)
+    }
+  }
+
+  /**
+   * The next start is without the jars that are listed. If one of the plugins did not come up, it
+   * may not have got what it needs, and then nobody may start from this server. Only its exit code
+   * tells Propel so, and its [console] tells the CLI who it was. Whether they run by now says
+   * nothing: Paper may have stopped them already.
+   */
+  private fun removeDownloading(companion: Plugin) {
+    try {
+      val installed = InstalledPlugins(server).find(except = companion)
+      val notRun = installed.map { it.node.name }.filterNot(::cameUp)
+      if (notRun.isNotEmpty()) {
+        for (name in notRun) {
+          logger.severe(DID_NOT_RUN + name)
+          if (console.canWrite()) console.appendText("$DID_NOT_RUN$name\n")
+        }
+        return exit(FAILED)
+      }
+      val jars = GSON.fromJson(downloading.readText(), Array<String>::class.java).orEmpty()
+      // Or it would be there in every server that is to know no project.
+      installed
+          .find { it.jar != null && it.jar.name !in jars }
+          ?.let { throw IOException("${it.jar} is not among those to take out") }
+      val running = installed.mapNotNull { it.plugin }.toSet()
+      server.pluginManager.plugins
+          .filter { it in running }
+          .asReversed()
+          .forEach(server.pluginManager::disablePlugin)
+      (jars.map(::inPlugins) + downloading).forEach { Files.delete(it.toPath()) }
+    } catch (@Suppress("TooGenericExceptionCaught") e: Exception) { // Whatever it is.
+      logger.log(Level.SEVERE, "Nobody can start from this server", e)
+      exit(FAILED)
     }
   }
 
@@ -330,6 +373,14 @@ class Dependencies(
 
     /** Likewise, of its `RecipeSynthesizer.PROJECT_NAME`: the developer's [PluginNode]. */
     private const val PROJECT = "project.json"
+
+    /** Likewise, of its `RecipeSynthesizer.DOWNLOADING_NAME`: the names of jars in `plugins`. */
+    private const val DOWNLOADING = "downloading.json"
+    private const val FAILED = 1
+
+    /** The name follows, and ends the line. Mirror of the CLI's `LayerZero.DID_NOT_RUN`. */
+    private const val DID_NOT_RUN =
+        "Nobody can start from this server, as this plugin did not run in it: "
     private val GSON = Gson()
   }
 }
