@@ -14,7 +14,16 @@ internal sealed interface PluginStart {
    * The server has to start once before: to tell who they are, or to have one ready for its late
    * start. [reason] is for the user, and may have a second line on what to do about it.
    */
-  class Twice(val reason: String, override val split: PluginSplit?) : PluginStart
+  class Twice(
+      val reason: String,
+      override val split: PluginSplit?,
+      /**
+       * Those that download what they need, and whoever they do not start without, by file name.
+       * They can do so in a server that has nothing else of the project's. Empty where it takes the
+       * project's own server.
+       */
+      val downloading: List<PluginJar> = emptyList(),
+  ) : PluginStart
 }
 
 /** Reads from the jars how the plugins of a recipe start. */
@@ -29,8 +38,16 @@ internal class PluginStarts(private val jars: LocalJars) {
     if (split == null) {
       return PluginStart.Twice("it takes a server to tell which plugins there are", split = null)
     }
-    return needsFirstStart(recipe, split)?.let { PluginStart.Twice(it, split) }
-        ?: PluginStart.Once(split)
+    needsTranslation(recipe, split)?.let {
+      return PluginStart.Twice(translating(it), split)
+    }
+    val all = split.staying + split.waitingJars
+    val downloading = if (lacksNetwork(recipe)) all.filter(jars::downloads) else emptyList()
+    return if (downloading.isEmpty()) PluginStart.Once(split)
+    else {
+      val reason = downloading(downloading.first(), isAnyLocal(all))
+      PluginStart.Twice(reason, split, withNeeded(downloading, all, metadata.descriptor))
+    }
   }
 
   /** Null where the jars do not tell. Not all of them may be here. */
@@ -40,17 +57,24 @@ internal class PluginStarts(private val jars: LocalJars) {
     return PluginClassifier.split(plugins, metadata.descriptor)
   }
 
-  private fun needsFirstStart(recipe: PropelToml, split: PluginSplit): String? {
-    if (translates(recipe.server)) {
-      split.waitingJars
-          .find { !it.descriptor.isMojangMapped }
-          ?.let {
-            return translating(it)
-          }
-    }
-    if (!lacksNetwork(recipe)) return null
-    val all = split.staying + split.waitingJars
-    return all.find(jars::downloads)?.let { downloading(it, isAnyLocal(all)) }
+  private fun needsTranslation(recipe: PropelToml, split: PluginSplit): PluginJar? =
+      if (translates(recipe.server)) split.waitingJars.find { !it.descriptor.isMojangMapped }
+      else null
+
+  /**
+   * [downloading], and whoever of [all] they do not start without. Nobody where that is the
+   * [project]'s plugin or a file here, whose every change would take one more such start.
+   */
+  private fun withNeeded(
+      downloading: List<PluginJar>,
+      all: List<PluginJar>,
+      project: PluginDescriptor,
+  ): List<PluginJar> {
+    val needed =
+        PluginGraph(all.map { it.descriptor }, project).neededBy(downloading.map { it.descriptor })
+    val jars = all.filter { it.descriptor in needed }
+    val isAlone = project !in needed && !isAnyLocal(jars - downloading.toSet())
+    return if (isAlone) jars.sortedBy { it.fileName } else emptyList()
   }
 
   companion object {

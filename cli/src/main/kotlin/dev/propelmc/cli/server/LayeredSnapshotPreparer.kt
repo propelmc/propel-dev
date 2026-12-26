@@ -82,8 +82,9 @@ internal class SnapshotLookup {
 
 /**
  * Makes the base snapshot in two layers:
- * - **Layer 0** is a server with the companion and nothing else. Propel builds it once for all
- *   projects with the same server, which is the one time that Paper starts.
+ * - **Layer 0** is a server with the companion and nothing else that runs. Propel builds it once
+ *   for all projects with the same server, which is the one time that Paper starts, or the two
+ *   times where a plugin has to download something first.
  * - **Layer 1** is a server from layer 0 in which the companion has loaded the project's other
  *   plugins, as a checkpoint. A project without any does without.
  *
@@ -108,7 +109,7 @@ internal class LayeredSnapshotPreparer(
    * [LocalInputException] when a file that the recipe names cannot be used.
    */
   inner class Work(val layers: Layering.Layers, lock: String?) {
-    val order = layerZero.order(layers.server, lock)
+    val order = layerZero.order(layers.server, lock, layers.downloading)
 
     private val inputs = LocalInputs(projectDir)
 

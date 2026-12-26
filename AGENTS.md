@@ -181,7 +181,7 @@ In dynamic mode the snapshot is made in two layers:
   has the server set up its support for materials from before 1.13 (`LegacyMaterials`), and the player
   leaves when that is done. The first plugin that wants one would otherwise wait for it in each reload.
   Its id is in `SnapshotIdCache`, so a session that finds it there asks Propel only whether it still
-  has it.
+  has it. It has one more start where a plugin downloads (see below).
 - **Layer 1** is a server from layer 0 in which the companion has loaded the plugins that don't wait,
   with their files (`installPlugins`), as a checkpoint. Its name, `dev-l1-<hash>`, says all that is in
   it, so whoever knows layer 0 can ask for it by name. Without such plugins and files there is none,
@@ -196,7 +196,8 @@ gone, so that all of them can be used is checked as the snapshot is prepared.
 
 - a `[snapshot]` with `warmup`, `ready`, `settle`, `prep`, `bake = true` or `layers = false`;
 - a server jar of the project's own, and JVM arguments that name a file in `plugins/`;
-- whatever takes a first start (see below), and files in `plugins/update/`;
+- whatever takes a first start with all of the project's plugins (see below), and files in
+  `plugins/update/`;
 - beside plugins that don't wait, a `permissions.yml` or `help.yml`, which Paper reads after them;
 - a plugin that only a starting server can load.
 
@@ -206,6 +207,24 @@ without the former, unless it has a `bootstrapper` or a `loader` (`BOOT_ONLY`, i
 `depend` that Paper would not insist on (`forBukkit`). The copy's manifest says that it has Mojang's names
 where it says nothing: Paper knows that of its own plugins, but would translate one of Bukkit's. Those with
 `load: STARTUP` hear of the worlds before the others are enabled, as when Paper starts.
+
+**Plugins that download** what they need as they start get it in layer 0 (`PluginStart.Twice.downloading`),
+as only Propel's bake has a network. It starts with them, whoever they `depend` on and the recipe's files for
+them, which may say what they need, and with nothing else of the project's: a jar that somebody builds must
+not have Paper started again with each change. As that start ends, the companion takes them out by the
+`downloading.json` list (`Dependencies.removeDownloading`). The next one is that of a bare server where what
+they made is in `plugins/<name>` and `libraries`, and they are loaded late like any other.
+
+- The key is all that goes in, by content: their jars, those files and the list. So a new version makes
+  another layer 0, and whoever gets one has put the very same into it. Neither the dev world nor the state of
+  a session is ever in it.
+- If one of them does not run as that start ends, the companion ends Paper with an exit code of 1. Then Propel
+  keeps no snapshot, and `LayerZero.build` throws a `LayerException` that holds for the session only.
+- Whoever cannot start without the project's plugin, or without a file of the project that does not
+  download, still has the server built as a whole.
+- What a push brings for a plugin replaces its directory, but for the jars that only the server has
+  (`WorldSyncHandler.keepJars`): the state may be from a version that needed others.
+- `propel dev warm` does not know them, as it takes the jars to tell. It makes the bare layer 0.
 
 What fails at runtime (a plugin that does not enable late, a Propel without checkpoints) throws a
 `LayerException`. In either case the server is **built as a whole**, the user is told why after each such
@@ -338,7 +357,7 @@ The jars that wait get there in one of three ways:
     `seed_files`;
   - published plugins, when the daemon cannot resolve them;
   - any plugin that downloads its libraries as it starts, unless the servers have `egress = "nat"`:
-    only Propel's bake has a network. `StartupDownloads` finds those by the addresses in their classes,
+    only Propel's bake has a network. In layers that start is layer 0's. `StartupDownloads` finds those by the addresses in their classes,
     which is a guess. `bake = false` in the recipe overrules it. What a plugin comes up without, such
     as Minecraft's client for BKCommonLib, is no reason: whoever wants it says `bake = true`;
   - a waiting plugin without Mojang's names on Paper 1.20.5 to 1.21.x, which would translate it again
