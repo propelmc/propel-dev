@@ -85,12 +85,19 @@ internal class ServerLineTest : SessionTestBase() {
           "[12:00:03 INFO]: Done (3.4s)!",
       )
 
+  /** What it says of the start as well, but may only come to once it is restored. */
+  private val late =
+      listOf(
+          "[12:00:08 WARN]: Failed to connect",
+          "com.mojang.authlib.exceptions.MinecraftClientException: Failed to read from https://…",
+      )
+
   private fun beginNatively(verbose: Boolean = false, problem: String? = null) {
     write("build/libs/shop-1.0.jar", "a jar")
     host.behavior = FakeCompanion.Behavior(logged = start, loadProblem = problem)
     ui.verbose = verbose
     round(if (problem == null) WATCHING else WAITING) { begin(RequestedMode.NATIVE) }
-    host.live!!.log("[12:00:09 INFO]: somebody joined")
+    (late + "[12:00:09 INFO]: somebody joined").forEach(host.live!!::log)
     awaiting("line of the running server") { screen.writes.any { "somebody joined" in it } }
   }
 
@@ -100,9 +107,8 @@ internal class ServerLineTest : SessionTestBase() {
     for (own in listOf("Enabling Shop", "Is it up to date?", "no money", "shop-1.0.jar")) {
       assertSaid(own)
     }
-    for (other in listOf("Starting minecraft", "version list", "fill.papermc.io", "Done (")) {
-      assertNotSaid(other)
-    }
+    val others = listOf("Starting minecraft", "version list", "fill.papermc.io", "Done (")
+    (others + "Failed to connect" + "com.mojang").forEach(::assertNotSaid)
     assertTrue(lines().last().endsWith("#278 · 2.0 GiB, 4 CPUs"), "all of it is Propel's default")
   }
 
@@ -127,7 +133,8 @@ internal class ServerLineTest : SessionTestBase() {
   @Test
   fun `with -v, all of it is shown`() {
     beginNatively(verbose = true)
-    for (other in listOf("Starting minecraft", "fill.papermc.io", "Done (")) assertSaid(other)
+    listOf("Starting minecraft", "fill.papermc.io", "Done (").forEach(::assertSaid)
+    listOf("Failed to connect", "com.mojang").forEach(::assertSaid)
   }
 
   @Test

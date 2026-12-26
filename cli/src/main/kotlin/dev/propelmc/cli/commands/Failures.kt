@@ -25,7 +25,7 @@ import java.io.IOException
  * is one of Propel's error codes, or of the few that only its modules have, and decides the exit
  * code ([ExitCodes]). A program gets all of it as JSON, with the [details] for it.
  */
-internal class CommandFailed(
+internal open class CommandFailed(
     val code: String,
     override val message: String,
     val hints: List<String> = emptyList(),

@@ -19,16 +19,17 @@ internal class KotlinRunOnceTest {
           .orEmpty()
           .map { checkNotNull(Fingerprints.parse(it.readBytes())) }
 
-  /** What alone leads to each method, by its name. */
+  /** What alone leads to the methods of each name, as two classes can have the same one. */
   private val onlyFrom =
       CallGraph(classes, name).let { graph ->
         classes
             .flatMap { type -> type.methods.map { it.name to graph.onlyFrom(type.name, it) } }
-            .toMap()
+            .groupBy({ it.first }, { it.second })
+            .mapValues { it.value.toSet() }
       }
 
   private fun check(from: String?, vararg methods: String) =
-      assertEquals(methods.associateWith { from }, onlyFrom.filterKeys(methods::contains))
+      assertEquals(methods.associateWith { setOf(from) }, onlyFrom.filterKeys(methods::contains))
 
   @Test
   fun `objects, default arguments and lambdas`() {
@@ -40,7 +41,8 @@ internal class KotlinRunOnceTest {
 
   @Test
   fun `a companion's method, which @JvmStatic only marks for the compiler`() {
-    check("onEnable", "register")
+    // Kotlin calls the companion's. The other one is for Java, and nobody calls that here.
+    assertEquals(setOf("onEnable", null), onlyFrom["register"])
   }
 
   @Test

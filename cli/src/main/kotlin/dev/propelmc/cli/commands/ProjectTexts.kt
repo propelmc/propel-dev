@@ -83,18 +83,30 @@ internal object ProjectTexts {
       |regular expression for a line of the answer. Without it, only that the plugin starts is checked. Repeat
       |`--exec` and `--expect` for more commands on the same server.
       |
-      |If `propel dev` runs in this directory, it builds and loads each save by itself. Ask that server:
+      |For several changes in a row, `propel dev` keeps one server, and builds and loads each save by itself:
       |
       |```bash
-      |propel dev exec "${spec.command}" --expect "$IS_RUNNING" --json
+      |propel dev --detach --timeout 90s --json  # returns once the server is ready
+      |propel dev exec "${spec.command}" --expect "$IS_RUNNING" --json  # waits for the last save to be loaded
       |```
       |
-      |- **Exit codes** of both: 0 passed, 10 the expected answer didn't come, 11 the server failed, 12 the build or
-      |  the plugin failed, 13 Propel's runtime doesn't answer or has no room, 14 a wrong argument or setting, or
-      |  Propel Box isn't installed (`propel install box`).
+      |- `--detach` is fine if one runs already, such as the user's in a terminal: it waits for that one. `started`
+      |  in its answer, or in the `details` of its error, is `true` if this call has started the session. When you
+      |  are done, run `propel dev stop` only if one of your calls has: otherwise you end the user's session.
+      |- With exit code 10 the time is over, but the session goes on: `propel dev status --timeout 90s` waits for it
+      |  again, and for the last save as well. The first start may take a minute or more.
+      |- `propel dev reload` takes a fresh server. With `--fresh-world` it **deletes the dev world**, which nothing
+      |  brings back: ask the user first. `propel dev logs --tail 50` shows what the server has logged.
+      |
+      |For all of these:
+      |
+      |- **Exit codes:** 0 passed, 10 the expected answer didn't come or the time was over, 11 the server failed,
+      |  12 the build or the plugin failed, 13 Propel's runtime doesn't answer or has no room, or a `propel dev`
+      |  with other options runs here, 14 a wrong argument or setting, no `propel dev` runs here, or Propel Box
+      |  isn't installed (`propel install box`).
       |- **Minecraft's EULA:** no server starts without `eula = true` in `propel.toml`. If it isn't there, ask the
       |  user. Never accept it yourself, there or with `--eula`.
-      |- **Errors** with `--json`: `propel run` has them in its report on stdout, `propel dev exec` prints them on
+      |- **Errors** with `--json`: `propel run` has them in its report on stdout, `propel dev` prints them on
       |  stderr.
       |- **`onEnable()`** runs once for `propel run`, while the server's snapshot is made. Later runs with the same
       |  jar start from there.

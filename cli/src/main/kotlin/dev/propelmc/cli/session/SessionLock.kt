@@ -12,6 +12,17 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption.CREATE
 import java.nio.file.StandardOpenOption.WRITE
 
+/** What a second session in [projectDir] ends with. */
+internal class AlreadyRuns(projectDir: File) :
+    CommandFailed(
+        PropelApiException.IN_USE,
+        "Another 'propel dev' is running in this project" +
+            SessionRecord.read(projectDir)?.address?.let { ", at $it" }.orEmpty(),
+        listOf(
+            "'propel dev logs -f' shows what it says. If it is yours, 'propel dev stop' ends it"
+        ),
+    )
+
 /** Keeps a project to one session at a time. The system lets go of it however the session ends. */
 internal class SessionLock private constructor(private val channel: FileChannel) : AutoCloseable {
   override fun close() = channel.close()
@@ -42,14 +53,6 @@ internal class SessionLock private constructor(private val channel: FileChannel)
       lock.close()
       return false
     }
-
-    /** What a second session ends with. */
-    fun alreadyRuns() =
-        CommandFailed(
-            PropelApiException.IN_USE,
-            "Another 'propel dev' is running in this project",
-            listOf("Stop it first: both would write the same dev world"),
-        )
 
     private fun fileIn(projectDir: File): Path =
         File(projectDir, CleanCommand.STATE_DIR).toPath().resolve(FILE)

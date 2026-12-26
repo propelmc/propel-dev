@@ -92,6 +92,28 @@ class DevStateTest {
     assertEquals(3, built.files.size)
   }
 
+  @Test
+  fun `what is to start over is left out as if it were gone`() {
+    val kept = ".propel/native"
+    write("$kept/dev-world/world/level.dat")
+    write("$kept/dev-world/@plugins/Shop/data.yml")
+    write("$kept/dev-world/@plugins/Trains/data.yml")
+    write("$kept/ops.json", "[]")
+    write("dev/plugins/Trains/data.yml")
+    val trains = ifMissing("plugins/Trains/data.yml")
+    val seeded = recipe.copy(files = listOf(trains))
+    val ops = FileCopy("$kept/ops.json", "ops.json")
+    val shop = FileCopy("$kept/dev-world/@plugins/Shop/data.yml", "plugins/Shop/data.yml")
+    val state = state(ReloadMode.NATIVE)
+
+    val withoutData = state.builtInto(seeded, without = StartOver.DEPENDENCIES)
+    assertEquals("$kept/dev-world/world", withoutData.world)
+    assertEquals(setOf(trains, shop, ops), withoutData.files.toSet())
+    val withoutAll = state.builtInto(seeded, without = StartOver.EVERYTHING)
+    assertEquals("seed", withoutAll.world)
+    assertEquals(setOf(trains, ops), withoutAll.files.toSet())
+  }
+
   private fun ifMissing(dest: String) = FileCopy("dev/$dest", dest, ifMissing = true)
 
   @Test

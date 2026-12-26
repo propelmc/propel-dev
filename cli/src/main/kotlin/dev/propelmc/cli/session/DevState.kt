@@ -69,12 +69,12 @@ internal class DevState(
 
   /**
    * [recipe] with this state in it, for a server that starts with it. Whose files win is told by
-   * [mergedWith].
+   * [mergedWith]. [without] leaves out what is to start over, as if it were gone already.
    */
-  fun builtInto(recipe: PropelToml): PropelToml {
+  fun builtInto(recipe: PropelToml, without: StartOver = StartOver.NOTHING): PropelToml {
     if (mode != ReloadMode.NATIVE) return recipe
-    val level = store.worldDir(world.name)
-    val kept = keptFiles(emptyList())
+    val level = store.worldDir(world.name).takeIf { without < StartOver.EVERYTHING }
+    val kept = keptFiles(emptyList(), without)
     // Whoever deletes one of these hears of it now, and not with the next reset.
     val inputs = LocalInputs(projectDir)
     recipe.files.filter { it.givesWayTo(kept) }.forEach { inputs.pathOf(it) }
@@ -83,7 +83,7 @@ internal class DevState(
           it
         }
     return recipe.copy(
-        world = if (store.hasWorld(world.name)) relative(level) else recipe.world,
+        world = level?.takeIf { store.hasWorld(world.name) }?.let(::relative) ?: recipe.world,
         files = files.values.toList(),
     )
   }
@@ -102,12 +102,21 @@ internal class DevState(
    * What of this state is a file of the server under the same path, so that the recipe may copy it
    * too: not the world, which has names of its own here. Natively it is the data of all plugins.
    */
-  private fun keptFiles(dependencies: Collection<String>): Map<String, Path> {
-    val others = if (mode == ReloadMode.NATIVE) store.pluginsWithData() else dependencies
+  private fun keptFiles(
+      dependencies: Collection<String>,
+      without: StartOver = StartOver.NOTHING,
+  ): Map<String, Path> {
+    val isAll = mode == ReloadMode.NATIVE && without == StartOver.NOTHING
+    val others = if (isAll) store.pluginsWithData() else dependencies
     return store.files(scopeWith(others)).filterKeys {
-      it == SyncPaths.OPS || it.startsWith("${SyncPaths.PLUGINS}/")
+      it == SyncPaths.OPS ||
+          without < StartOver.EVERYTHING && it.startsWith("${SyncPaths.PLUGINS}/")
     }
   }
+
+  /** The names of the world and of the plugins that there is anything of. */
+  fun whatIsThere(): Set<String> =
+      store.pluginsWithData() + listOfNotNull(world.name.takeIf(store::hasWorld))
 
   private fun relative(file: Path): String =
       projectDir.relativize(file).invariantSeparatorsPathString

@@ -76,7 +76,7 @@ internal class OtherPluginsDataTest : SessionTestBase() {
     serverWith("ops.json", "[]")
     round(WATCHING) { press('d') }
     assertSaid("Shop keeps its own data, so these are not copied again: config.yml (if_missing)")
-    assertSaid("r + Enter starts that over as well, and the world")
+    assertSaid("r + Enter or 'propel dev reload --fresh-world' starts that over as well")
     assertEquals("edited in the game", serverHas()["plugins/Shop/config.yml"])
   }
 
@@ -151,7 +151,9 @@ internal class OtherPluginsDataTest : SessionTestBase() {
         )
     round(WAITING) { press('s') }
     assertSaid("Shop did not load: $problem")
-    assertSaid("If its data is the reason, d + Enter starts it over")
+    assertSaid(
+        "If its data is the reason, d + Enter or 'propel dev reload --fresh-data' starts it over"
+    )
     assertSaid("Not running: Trains (IllegalStateException: no tracks)")
 
     host.behavior = FakeCompanion.Behavior(dependencies = trains)

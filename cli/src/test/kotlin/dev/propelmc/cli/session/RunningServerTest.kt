@@ -109,7 +109,7 @@ internal class RunningServerTest : SessionTestBase() {
     ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { nobodyAccepts ->
       SessionRecord.Keeper(project, ui, nobodyAccepts.localPort).write(SessionRecord(server = "x"))
       val e = refusal {
-        RunningServer(project, answerMs = 100, connect = host::client)
+        RunningServer(project, session = RunningSession(project, 100), connect = host::client)
             .exec(ExecRequest("list", null, 5_000))
       }
       assertTrue("does not answer" in e.problem.message)
@@ -498,24 +498,25 @@ internal class RunningServerTest : SessionTestBase() {
     File(project, ".propel/${SessionRecord.FILE}/in-the-way").mkdirs()
     beginAndWatch()
     round(WATCHING) { save(body = 2) }
-    assertEquals(1, timesSaid("'propel dev exec' gets no answer from this session"))
+    assertEquals(1, timesSaid("Other commands get no answer from this session"))
   }
 
   @Test
-  fun `a record that can neither be written nor removed is not believed`() {
+  fun `a record that can neither be written nor emptied is not believed`() {
     beginAndSleep()
     val directory = file(".propel")
     val before = record()
-    assertTrue(directory.setWritable(false))
+    val places = listOf(directory, File(directory, SessionRecord.FILE))
+    places.forEach { assertTrue(it.setWritable(false)) }
     try {
       assumeFalse(Files.isWritable(directory.toPath()), "nothing is forbidden to this user")
       save(body = 2)
       assertTrue("does not answer" in refusal { exec("list") }.problem.message)
       assertEquals(before, record(), "it still has the old one")
       assertFalse("exec list" in host.events)
-      assertSaid("'propel dev exec' gets no answer from this session")
+      assertSaid("Other commands get no answer from this session")
     } finally {
-      directory.setWritable(true)
+      places.forEach { it.setWritable(true) }
     }
     save(body = 3)
     assertEquals(listOf("ins_1 ran list"), exec("list").lines, "it can be written again")

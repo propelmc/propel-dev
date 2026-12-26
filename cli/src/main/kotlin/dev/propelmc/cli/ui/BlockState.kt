@@ -18,6 +18,9 @@ import dev.propelmc.cli.ui.RenderOp.WriteLine
  * before the extraction:
  * - PERSIST blocks commit their lines to the scrollback when [endBlock] is called.
  * - TRANSIENT blocks (the dev-server "Watching for changes..." footer) are erased silently.
+ *
+ * Without a terminal nothing can be drawn again, so there the lines of the former are written as
+ * they come, and those of the latter never.
  */
 internal class BlockState(
     private val isTty: Boolean,
@@ -68,9 +71,10 @@ internal class BlockState(
    * clear silently.
    */
   fun endBlock(): List<RenderOp> {
+    if (!isTty) return discardBlock() // Its lines are written already.
     if (!blockActive && blockLines.isEmpty()) return emptyList()
     val ops = mutableListOf<RenderOp>()
-    if (isTty && displayedLineCount > 0) {
+    if (displayedLineCount > 0) {
       ops += ClearFooter(displayedLineCount)
       displayedLineCount = 0
     }
@@ -115,8 +119,8 @@ internal class BlockState(
 
   /**
    * Adds [text] to the active block. In TTY mode the pinned footer is redrawn so the buffered lines
-   * stay visible; in non-TTY mode the lines are held until [endBlock] flushes them. Calls outside
-   * any block scroll-commit directly.
+   * stay visible; in non-TTY mode the lines are written at once. Calls outside any block
+   * scroll-commit directly.
    *
    * If [text] contains embedded newlines, each line is added/written separately. Otherwise the
    * pinned-footer math (`displayedLineCount`) would underestimate the visible row count and
@@ -127,9 +131,18 @@ internal class BlockState(
     val lines = splitForEmit(text)
     if (blockActive) {
       blockLines.addAll(lines)
-      return if (isTty) redraw() else emptyList()
+      return if (isTty) redraw() else written(lines)
     }
     return lines.map { WriteLine(it) }
+  }
+
+  /** The [lines] of a block where there is no terminal, apart from what stands before them. */
+  private fun written(lines: List<String>): List<RenderOp> {
+    if (currentBlockType == BlockType.TRANSIENT) return emptyList()
+    val separator = if (needsSeparator) listOf(WriteLine()) else emptyList()
+    needsSeparator = false
+    hasLogOutput = false
+    return separator + lines.map { WriteLine(it) }
   }
 
   /**
@@ -162,7 +175,7 @@ internal class BlockState(
       needsSeparator = true
       ops += redraw()
     } else {
-      if (!hasLogOutput && needsSeparator) {
+      if (!hasLogOutput && (needsSeparator || blockLines.isNotEmpty())) {
         ops += WriteLine()
         needsSeparator = false
       }
@@ -279,6 +292,8 @@ internal class BlockState(
   }
 
   private fun resetBlock() {
+    val isWritten = !isTty && currentBlockType == BlockType.PERSIST && blockLines.isNotEmpty()
+    if (isWritten) needsSeparator = true
     blockLines.clear()
     spinnerMessage = null
     spinnerSubstatus = null
@@ -293,9 +308,6 @@ internal class BlockState(
     /** Default terminal width used when no provider is supplied (tests, non-TTY paths). */
     const val DEFAULT_WIDTH = 80
 
-    /** Strips ANSI escape sequences so width math counts visible characters only. */
-    private val ANSI_ESCAPE = Regex("\u001b\\[[0-9;?]*[a-zA-Z]")
-
     /**
      * Computes the number of physical terminal rows a logical line will occupy when rendered via
      * `println` at [width] columns. ANSI escape sequences are stripped (they don't consume visible
@@ -305,7 +317,7 @@ internal class BlockState(
      */
     internal fun visualRows(text: String, width: Int): Int {
       if (width <= 0) return 1
-      val visibleLength = ANSI_ESCAPE.replace(text, "").length
+      val visibleLength = Ansi.strip(text).length
       if (visibleLength == 0) return 1
       return (visibleLength + width - 1) / width
     }

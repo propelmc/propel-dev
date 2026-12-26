@@ -34,6 +34,8 @@ internal class FakeCompanion(
       val pushProblem: String? = null,
       val installProblem: String? = null,
       val pullProblem: String? = null,
+      /** What happens while the server puts its files together. */
+      val duringPull: () -> Unit = {},
       /** The message type that ends the server, or that it leaves without an answer. */
       val diesOn: String? = null,
       val ignores: String? = null,
@@ -219,6 +221,7 @@ internal class FakeCompanion(
    * missing. [isNative] servers started with everything. The build is not given back.
    */
   private fun give(out: FakeCompanionSocket, request: PullDeltaRequest) {
+    behavior.duringPull()
     out.reply("filesDelta", request.requestId, behavior.pullProblem) {
       add("skipped", gson.toJsonTree(behavior.skipped))
       add("lost", gson.toJsonTree(behavior.lost))

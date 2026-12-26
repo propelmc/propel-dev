@@ -49,9 +49,12 @@ class CleanCommandTest : RenderTestBase() {
   }
 
   @Test
-  fun `neither is what each build makes again`() {
+  fun `neither is what each build or session makes again`() {
     write(".propel/build.log", "BUILD SUCCESSFUL")
     write(".propel/propel-dev.init.gradle", "script")
+    write(".propel/session.log", "Ready")
+    write(".propel/session.log.1", "Starting")
+    write(".propel/session.1.log", "Ready")
     val (cmd, t) = newCommand()
     assertEquals(0, cmd.exitCode("--yes"))
     assertTrue(t.writes.any { it.contains("Nothing to clean") })
@@ -79,6 +82,15 @@ class CleanCommandTest : RenderTestBase() {
         "Deleted seed-world.sha256",
         "Clean.",
     )
+  }
+
+  @Test
+  fun `what a program that was killed has asked a session for is none of the user's`() {
+    write(".propel/session.fresh-world.1", "")
+    val (cmd, t) = newCommand()
+    assertEquals(0, cmd.exitCode("--yes"))
+    t.assertEmittedInOrder("Nothing to clean")
+    assertFalse("fresh-world" in t.raw, t.raw)
   }
 
   @Test
@@ -118,7 +130,7 @@ class CleanCommandTest : RenderTestBase() {
     SessionLock.take(canonicalTempDir)!!.use {
       val (cmd, t) = newCommand()
       assertEquals(13, cmd.exitCode("--all", "--yes"))
-      t.assertEmittedInOrder("A 'propel dev' is running in this project", "r + Enter")
+      t.assertEmittedInOrder("A 'propel dev' is running in this project", "reload --fresh-world")
       t.assertViewClosed()
     }
     assertTrue(file(".propel/dev-world/region/r.0.0.mca").isFile)

@@ -94,10 +94,13 @@ logic in `buildSrc/`.
     says where to play and on what (`serverLine`), whenever that is not as it was.
     `ServerPorts` is where the server is on this machine: Propel picks the numbers that it forwards to,
     so `--port` and each of the recipe's `network.ports` have a `PortRelay` that outlives the servers.
-    `SessionRecord` (`.propel/session.json`) tells `propel dev exec`, another process, which server
-    has the plugin, whether a round is under way and why the last one failed (`Problems`), and
-    `LookRequests` has the session look for changes first, once for all who wait; `RunningServer` is
-    that side of both.
+    `SessionRecord` (`.propel/session.json`) tells other processes, such as `propel dev exec`, which server
+    has the plugin, whether a round is under way and why the last one failed (`Problems`).
+    `LookRequests` has the session look for changes first, once for all who wait, and `SessionRequest`
+    is what else it can be asked for: a file in `.propel/`, and then a look. `RunningSession` is that side
+    of all three, and `RunningServer` what `exec` adds to it. `SessionLog` (`.propel/session.log`) has all
+    that a session prints. `BackgroundSession` starts one as a program of its own, for `--detach`, and
+    `SessionOptions` tells whether the one that runs already will do.
   - `server/`: `BaseSnapshots` comes to the snapshot every server of a session starts from:
     `LayeredSnapshotPreparer` makes it in layers, `BaseSnapshotPreparer` as a whole.
     `LayerZero` is the one place that asks for layer 0, looks for it and remembers it, and
@@ -116,7 +119,8 @@ logic in `buildSrc/`.
     whoever cannot wait (`lookNow`). A sibling or such a jar is only known once a build has used it, so
     what is older than the beginning of that build is no change.
   - `ui/`, `commands/`: terminal output, the Clikt commands. `DevCommand` is the root (`propel dev`),
-    with `new`, `init`, `clean`, `exec`, `warm` and `help` below it. All of them are a `PropelCommand`, which
+    with `new`, `init`, `clean`, `exec`, `warm` and `help` below it, and `status`, `reload`, `stop` and `logs`
+    (`SessionCommands`) for the session that runs, wherever it was started. All of them are a `PropelCommand`, which
     has the options that every module takes and ends a command that comes to nothing: whoever cannot go
     on throws a `CommandFailed` with one of Propel's error codes, and `ExitCodes` has the exit code for each.
     `failureOf` is how an error of Propel's gets there, by its class and error code alone, never its words.
@@ -417,9 +421,33 @@ The README has them for the user, under "Switches for trouble".
   certain. It asks the session to look at the files, and whatever that finds is in the record as work
   to do before the answer goes out. After each round it asks again. So whoever puts something into the
   session's `events` writes the record under the same lock, and a round that ends without the newest
-  code on a server says so through `Problems`, not to the terminal alone. What made a round fail has to
+  code on a server says so through `Problems`, not to the terminal alone. `status --wait` and `reload` keep
+  to the same. What made a round fail has to
   make the next one fail too, for as long as it is there (`ProjectRecipe.mustReload`). A file that can
   change the plugin is watched, or named in the README as one that is not.
+- **Only who may write to the project has its session do something.** The loopback port is open to every user
+  of the machine and to any page in a browser, so all that a connection to it brings about is a look at the
+  files. A new request needs its file in `SessionRequest`, never a word on the port.
+- **`propel dev --detach` leaves a session that is ready, or none,** or with `timeout` one that will be either.
+  Whoever is told that it failed has nothing to stop. The session in the background ends by itself when its
+  first round comes to nothing, and its error and exit code are the command's. Whoever asks later finds the
+  reason in the record that it leaves (`start_problem`). Of several at once, one starts the session and the
+  others wait for it: they never end one that they did not start, and each is told whether it did
+  (`started`), so that no script ends the session that somebody has open in a terminal.
+- **A request to a session is done or refused, never taken for another one.** `ask` has made sure that the
+  session took its file. A round deals with all that came at once, and the one that takes the most away wins.
+- **A request counts for as long as somebody waits for it, and for nothing later.** `reload --fresh-world`
+  deletes a world. So its program holds a lock on the request's file, which the system lets go of however the
+  program ends. The session asks for that when it takes the file and once more when the world is about to go:
+  after everything that takes long, and right before the old server does (`StateKeeper.startOver`). So
+  natively, the snapshot is made as if the world were gone (`Plan.without`), and is made again if nobody waits
+  any more. No clock tells it, as that may jump, and a session may be suspended for hours. By the time that a
+  session is at rest, whoever asked has the answer: what did not start over by then is kept, and said to be
+  (`kept`). That holds for the keys and for `propel dev --fresh-world` as well.
+- **Of a world only what is certain is said.** A session whose world is saved deletes its record as it ends,
+  and nothing else ever does: who cannot write to it empties it, and so does `--detach` before it starts the
+  next one. So `stop` says "saved" only without the file, and "not known" for all that it cannot read there.
+  What was started over before a round failed is not said to be kept, but to be gone (`started_over`).
 - **One load per server**, of the plugin and of each that waits for it. There is no unload, and there
   must not be one.
 - **What the JVM holds in the snapshot is the same in every server restored from it.** Think of this
@@ -472,7 +500,9 @@ The README has them for the user, under "Switches for trouble".
 ## Terminal output
 
 Everything printed goes through `TerminalUI`, and to stderr. Only what a command was asked for goes to
-stdout, by `data(…)`: the lines of `exec`, the answer of `--doctor`. Spacing comes from scopes, not from blank lines:
+stdout, by `data(…)`: the lines of `exec` and `logs`, the answer of `--doctor`. A session has a copy of each
+line in its log (`copyTo`). Where there is no terminal, a line is printed as it comes, and nothing that
+moves or is drawn again. Spacing comes from scopes, not from blank lines:
 
 - `ui.block { … }` is one group of output. Its receiver is the `TerminalUI`, so `success(…)`,
   `info(…)`, `status(…)`, `warning(…)` and `error(…)` need no prefix. It closes itself, also on an
@@ -520,6 +550,7 @@ written by hand are fine for edge cases only.
   default `SessionServices`, or warm with the default `WarmUp`: they reach the developer's own Propel,
   and the cache in their home. `testWarmUp` has another one.
 - `PluginJarFixtures` writes plugin jars, down to classes that name an address.
+- `SessionOfItsOwn` is a session in a real process, for `BackgroundSessionTest`. `commandOf` starts one such.
 - `StateTransferLoopbackTest` runs the CLI's real client against the companion's real server. For it
   alone the companion's *tests* depend on `:cli`, and for `AgentAccessTest` on `:agent`.
 - A test that needs a port takes `freePort()`: on macOS, binding port 0 on every address can yield

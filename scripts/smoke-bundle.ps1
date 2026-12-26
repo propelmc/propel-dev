@@ -1,8 +1,9 @@
 # Runs a Windows release archive (cli/build/dist/propel-dev-*.zip) the way a user without Java
 # would: no JAVA_HOME, and a PATH of Windows' own directories, which hold no `java`. It has to print
 # its version, its help and answer `--doctor --json` from its bundled runtime, from a directory with
-# a space in its name, as a user's home may have. smoke-bundle.sh does the same, and more, for the
-# .tar.gz of Linux and macOS.
+# a space in its name, as a user's home may have, and start a session in the background, which gets no
+# further than a Propel that isn't there. smoke-bundle.sh does the same, and more, for the .tar.gz of
+# Linux and macOS.
 #
 #   scripts/smoke-bundle.ps1 ARCHIVE [VERSION]
 param(
@@ -44,7 +45,22 @@ try {
   $jars = $checks | Where-Object id -eq 'dev.jars'
   if ($jars.status -ne 'pass') { throw "smoke: the embedded jars are broken: $($jars.summary)" }
 
+  Push-Location $work
+  try {
+    $null | & $launcher new smoke --author Smoke
+    Set-Location smoke
+    $env:PROPEL_HOST = 'http://127.0.0.1:9'
+    $env:PROPEL_API_TOKEN = 'smoke'
+    $said = (& $launcher --detach --eula --json 2>&1 | ForEach-Object { "$_" }) -join "`n"
+  } finally { Pop-Location }
+  Write-Output $said
+  if ($LASTEXITCODE -ne 13 -or -not $said.Contains('"daemon_unreachable"')) {
+    throw "smoke: --detach ended with $LASTEXITCODE"
+  }
+
   Write-Output "smoke: $Archive runs without Java"
 } finally {
   Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
 }
+# Without this it would end with the last exit code from above, which is the 13 of --detach.
+exit 0

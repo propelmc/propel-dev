@@ -75,7 +75,8 @@ internal class ReloadLoop(
   private val notices = PluginNotices(ui, host::split, host::logOf)
   private val news = ServerNews(ui, host, notices)
   private val problems = Problems(ui)
-  private val states =
+  /** What the next server gets of the world and the data, and what starts over. */
+  val states =
       StateKeeper(
           ui,
           host,
@@ -98,17 +99,13 @@ internal class ReloadLoop(
     get() = problems.last
 
   /** When the round began that brought the code to the server that runs there. */
-  var codeFrom: Long? = null
-    private set
+  private var codeFrom: Long? = null
 
   /**
    * What [server] runs on, or the last one did. Null when something that is in it has changed
    * since, or when nothing is certain about it because a server from it failed to start.
    */
   private var base: Base? = null
-
-  /** The last server has crashed, and none has taken its place. */
-  private var hasCrashed = false
 
   private val lane = InstantLane(ui, options.instant)
   private val baseline = BaselineTracker()
@@ -135,7 +132,7 @@ internal class ReloadLoop(
     if (isFirstRound && options.parallelStart) planner.foresee()?.let(host::startEarly)
     val compiled = compile(current, began) ?: return@round PhaseEnd.Waiting
     val next = planner.plan(compiled)
-    if (current != null && !changes.force) {
+    if (current != null && !changes.force && !states.isToStartOver) {
       patch(current, next, began)?.let {
         return@round it
       }
@@ -147,24 +144,19 @@ internal class ReloadLoop(
   val dependencies: List<String>
     get() = states.dependencies.orEmpty()
 
-  /** The id of the server, if the plugin runs on it. */
-  val playable: String?
-    get() = server?.takeIf { it.isPluginRunning }?.id
-
-  /** Throws [what] of the state away, and has a fresh server begin without it. */
-  fun startOver(what: StartOver, changes: Changes): PhaseEnd = round { began ->
-    take(changes)
-    val current = liveServer()
-    // Without a server, whichever comes next is the one that was meant.
-    if (current == null) states.startOverWithout(what)
-    val compiled = compile(current, began) ?: return@round PhaseEnd.Waiting
-    states.startOverWithout(what)
-    try {
-      update(current, planner.plan(compiled), began)
-    } finally {
-      // It did not come to it, so everything stays until somebody asks again.
-      if (current != null && server === current) states.keepEverything()
-    }
+  /** What the last round has come to, for others. It has a server only if the plugin runs there. */
+  fun record(): SessionRecord {
+    val playable = server?.takeIf { it.isPluginRunning } ?: return SessionRecord(problem = problem)
+    return SessionRecord(
+        server = playable.id,
+        codeFrom = codeFrom,
+        problem = problem,
+        address = host.ports.addressOf(playable).toString(),
+        ports =
+            host.ports.extra
+                .map { SessionRecord.Port(it.number, it.address.toString()) }
+                .takeIf { it.isNotEmpty() },
+    )
   }
 
   private fun take(changes: Changes) {
@@ -272,16 +264,14 @@ internal class ReloadLoop(
   /** The round that follows when the server was not well. */
   fun reportCrash(): PhaseEnd {
     problems.say(PropelApiException.GUEST_CRASHED, "The server stopped unexpectedly")
-    drop(server)
-    hasCrashed = true
-    ui.status("What changed in the world since the last reload is lost")
-    ui.status("The next save starts a new server, and so does ${Key.SWAP.howTo}")
+    dropCrashed()
+    ui.status("The next save starts a new server, and so does ${Key.SWAP.howToAnywhere}")
     return PhaseEnd.Waiting
   }
 
   /**
-   * Saves the world and ends the server. False when the world could not be saved, also as the
-   * server has crashed.
+   * Saves the world and ends the server. False when the world could not be saved, also as the last
+   * server had crashed or did not give it.
    */
   fun close(): Boolean {
     host.warmer.cancel()
@@ -289,7 +279,7 @@ internal class ReloadLoop(
     server = null
     if (current == null) {
       host.killAll()
-      return !hasCrashed
+      return !states.isWorldLost
     }
     var saved = StateKeeper.Saved.LOST
     ui.block {
@@ -346,12 +336,19 @@ internal class ReloadLoop(
 
   // ── Servers ─────────────────────────────────────────────────────────
 
-  /** The server, if it is there. Forgets one that is not. */
+  /** The server, if it is there. A round may come before [reportCrash] can say that it is not. */
   private fun liveServer(): DevServer? {
     val current = server ?: return null
     if (isThere(current)) return current
-    drop(current)
+    ui.warning("The server has stopped unexpectedly")
+    dropCrashed()
     return null
+  }
+
+  private fun dropCrashed() {
+    drop(server)
+    states.isWorldLost = true
+    ui.status("What changed in the world since the last reload is lost")
   }
 
   private fun isThere(current: DevServer) = current.seemsUp || host.recover(current)
@@ -393,8 +390,8 @@ internal class ReloadLoop(
    */
   private fun replace(made: Base?, delivery: Delivery): PhaseEnd {
     val next = delivery.plan
-    if (next.isNative && !states.handOver(server, next)) return PhaseEnd.Waiting
-    val snapshot = made?.snapshot ?: prepareBeside(server, next)
+    if (next.isNative && !states.makeReady(server, next)) return PhaseEnd.Waiting
+    val snapshot = made?.snapshot ?: prepareBeside(server, next.without(states.leaving))
     val current = server
     val isFromIt = snapshot != null && current?.base?.isSameAs(snapshot) == true
     return if (isFromIt && !next.isNative) swap(current, snapshot, delivery)
@@ -407,7 +404,12 @@ internal class ReloadLoop(
    */
   private fun startFrom(found: BaseSnapshot?, isReused: Boolean, delivery: Delivery): PhaseEnd {
     val next = delivery.plan
-    if (!next.isNative && !states.handOver(server, next)) return PhaseEnd.Waiting
+    if (next.isNative) {
+      if (!states.startOver(server, next)) {
+        ui.status("Nobody waits for that any more, so the next snapshot has all that there is")
+        return replace(null, delivery)
+      }
+    } else if (!states.handOver(server, next)) return PhaseEnd.Waiting
     base = null
     if (server != null || found == null) drop(server)
     val snapshot = found ?: prepareAlone(next)
@@ -470,7 +472,7 @@ internal class ReloadLoop(
   /** Makes [fresh] the server, and brings it what it takes to play there. */
   private fun serve(fresh: DevServer, made: Base, delivery: Delivery): PhaseEnd {
     server = fresh
-    hasCrashed = false
+    states.isWorldLost = false
     fresh.base = made.snapshot
     base = made
     val plan = delivery.plan

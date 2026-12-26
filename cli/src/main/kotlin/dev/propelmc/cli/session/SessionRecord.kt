@@ -6,17 +6,25 @@ import com.google.gson.JsonParseException
 import dev.propelmc.cli.commands.CleanCommand
 import dev.propelmc.cli.propel.PropelApiException
 import dev.propelmc.cli.ui.TerminalUI
+import dev.propelmc.cli.util.ProcessIds
+import dev.propelmc.cli.util.formatAge
 import dev.propelmc.cli.util.replaceFile
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption.CREATE
+import java.nio.file.StandardOpenOption.TRUNCATE_EXISTING
+import java.nio.file.StandardOpenOption.WRITE
 
 /**
  * What a running session tells other programs about itself, in `.propel/session.json`. `propel dev
  * exec` finds the server with it: by its name alone it could not tell the session's from one that a
- * snapshot is being made in, nor what runs there. One that a killed session left behind says
- * nothing: whether there is a session is for the [SessionLock] to say.
+ * snapshot is being made in, nor what runs there. Whether there is a session is for the
+ * [SessionLock] to say: one that could not save its world leaves its record behind, with the
+ * [problem], one in the background that never was ready does with the [startProblem], or with both,
+ * and so does one that was killed. **Only one whose world is saved leaves no file.** An empty one
+ * says nothing at all, as when the disk was full. **Its keys are in Propel's module contract.**
  */
 internal data class SessionRecord(
     /** Whether there is something to do or being done that may change all that follows. */
@@ -27,39 +35,115 @@ internal data class SessionRecord(
     val codeFrom: Long? = null,
     /** Why the server, if there is one, may not have what was last saved. Null when it has. */
     val problem: RoundProblem? = null,
+    /** Where players join the [server]. */
+    val address: String? = null,
+    /** Where the others of its ports are that the project names, or null without any. */
+    val ports: List<Port>? = null,
     /** Where the session takes [LookRequests]. */
     val port: Int? = null,
+    /** The session's own process. */
+    val pid: Long? = null,
+    /**
+     * When that began, in milliseconds since 1970. It tells the process from another one with the
+     * same [pid], as in a container, or later.
+     */
+    val pidSince: Long? = null,
+    /** What it is at while it is [working], once there is something to say of that. */
+    val doing: String? = null,
+    /** What it was started with ([SessionOptions]). */
+    val options: Map<String, String>? = null,
+    /**
+     * Why the session has ended before it was ready. Whoever has started it may not have waited.
+     */
+    val startProblem: RoundProblem? = null,
+    /**
+     * What was to start over with the last round and was [kept][StartOver.called]: no other server
+     * came, or nobody waited for that any more.
+     */
+    val kept: String? = null,
+    /**
+     * With a [trouble]: what was started over before the last round failed, called as in [kept].
+     */
+    val startedOver: String? = null,
 ) {
+  /** One of the server's ports by its [number] there, and its [address] on this machine. */
+  data class Port(val number: Int, val address: String)
+
+  fun isOfSameSession(other: SessionRecord?) = pid == other?.pid && pidSince == other?.pidSince
+
+  /** Why a session at rest does not have what was last saved on a server. Null when it has. */
+  val trouble: RoundProblem?
+    get() = problem ?: NOTHING_RUNS.takeIf { server == null }
+
+  /** What there still is with a [problem], for the user. */
+  fun whatIsLeft(): String {
+    val left =
+        if (server == null) "The next save starts another server"
+        else "The server still runs the code from ${ageOfCode()}"
+    return listOfNotNull(
+            left,
+            startedOver?.let(::saidOfNew),
+            kept?.let { "The $it was kept: ask again once that is put right" },
+        )
+        .joinToString(". ")
+  }
+
+  /** How long ago the build began that runs. */
+  fun ageOfCode(): String = "${formatAge(System.currentTimeMillis() - (codeFrom ?: 0))} ago"
+
   /** Keeps the record of the session in [projectDir], and removes it at the end. */
   class Keeper(
       projectDir: File,
       private val ui: TerminalUI,
-      private val port: Int,
+      port: Int,
+      private var options: Map<String, String>? = null,
       private val replace: (target: Path, write: (Path) -> Unit) -> Unit = ::replaceFile,
   ) : AutoCloseable {
     private val file = fileIn(projectDir)
-    private var hasFailed = false
+    private val own = ProcessHandle.current()
+    private val always =
+        SessionRecord(port = port, pid = own.pid(), pidSince = ProcessIds.beganAt(own))
+    private var hasWarned = false
 
-    /** Whether the file has what was last [write]n. If not, nobody is to be sent to read it. */
+    /** Why the file does not have what was last [write]n, or null when it does. */
     @Volatile
-    var isTrue = false
+    var failure: IOException? = null
       private set
 
+    /** If not, nobody is to be sent to read it. */
+    val isTrue: Boolean
+      get() = failure == null
+
     fun write(record: SessionRecord) {
+      if (!record.working) options = options?.let(SessionOptions::afterTheStart)
       try {
-        patiently { replace(file) { Files.writeString(it, gson.toJson(record.copy(port = port))) } }
-        isTrue = true
+        val text =
+            gson.toJson(
+                record.copy(
+                    port = always.port,
+                    pid = always.pid,
+                    pidSince = always.pidSince,
+                    options = options,
+                )
+            )
+        patiently { replace(file) { Files.writeString(it, text) } }
+        failure = null
       } catch (e: IOException) {
-        isTrue = false
-        // The session can do without. The last record must not stand for this one.
-        close()
-        if (!hasFailed) {
+        failure = e
+        // The session can do without. The last record must not stand for this one, and none at all
+        // would say that the world is saved.
+        try {
+          patiently { empty(file) }
+        } catch (_: IOException) {
+          // Then it still says what the session was at before.
+        }
+        if (!hasWarned) {
           ui.warning(
-              "'propel dev exec' gets no answer from this session, " +
+              "Other commands get no answer from this session, " +
                   "as .propel cannot be written to: ${e.message}"
           )
         }
-        hasFailed = true
+        hasWarned = true
       }
     }
 
@@ -70,6 +154,38 @@ internal data class SessionRecord(
         // Nobody reads it once the lock is gone.
       }
     }
+  }
+
+  companion object {
+    const val FILE = "session.json"
+    val NOTHING_RUNS =
+        RoundProblem(RoundProblem.PLUGIN_FAILED, "The plugin is not running on any server")
+    private const val ATTEMPTS = 10
+    private const val PAUSE_MS = 10L
+    private val gson =
+        GsonBuilder().setFieldNamingPolicy(FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES).create()
+
+    private fun fileIn(projectDir: File): Path =
+        File(projectDir, CleanCommand.STATE_DIR).toPath().resolve(FILE)
+
+    /** The [what] that a round has deleted, for the user. */
+    fun saidOfNew(what: String) = "The $what was started over"
+
+    /**
+     * Has nobody take what the last session has left for the next one's, for whoever holds the
+     * [SessionLock]. The file stays: somebody may just be about to see what has become of that one.
+     */
+    fun clear(projectDir: File) {
+      val file = fileIn(projectDir)
+      if (Files.exists(file)) patiently { empty(file) }
+    }
+
+    /** That needs no room on a full disk, unlike another content. */
+    private fun empty(file: Path) =
+        Files.newOutputStream(file, CREATE, TRUNCATE_EXISTING, WRITE).close()
+
+    /** Whether a session has left anything: one whose world is saved has not. */
+    fun isThere(projectDir: File): Boolean = Files.exists(fileIn(projectDir))
 
     /** Windows replaces and deletes no file that somebody is just reading. */
     private fun patiently(work: () -> Unit) {
@@ -82,17 +198,6 @@ internal data class SessionRecord(
       }
       work()
     }
-  }
-
-  companion object {
-    const val FILE = "session.json"
-    private const val ATTEMPTS = 10
-    private const val PAUSE_MS = 10L
-    private val gson =
-        GsonBuilder().setFieldNamingPolicy(FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES).create()
-
-    private fun fileIn(projectDir: File): Path =
-        File(projectDir, CleanCommand.STATE_DIR).toPath().resolve(FILE)
 
     /** Null when there is none, or none that can be read just now. */
     fun read(projectDir: File): SessionRecord? =
@@ -115,11 +220,29 @@ internal data class RoundProblem(
     val message: String = "",
     val lines: List<String> = emptyList(),
 ) {
+  val isAboutTheWorld: Boolean
+    get() = code == FLUSH_FAILED
+
   companion object {
     /** The build itself, before anything reached a server. */
     const val BUILD_FAILED = "build_failed"
     const val PLUGIN_FAILED = "plugin_failed"
     const val FLUSH_FAILED = "flush_failed"
+
+    /** For a session that has ended and has no more to say of its world. */
+    val WORLD_LOST =
+        RoundProblem(
+            FLUSH_FAILED,
+            "The session has ended, but what changed in its world since the last reload is lost",
+        )
+
+    /** For one that has left no word of it, as with a full disk, or whose word is gone already. */
+    val WORLD_UNKNOWN =
+        RoundProblem(
+            FLUSH_FAILED,
+            "The session has ended, but whether its world was saved is not known",
+            listOf("Its terminal or 'propel dev logs' may tell. Look whether the disk is full"),
+        )
   }
 }
 

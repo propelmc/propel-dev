@@ -203,7 +203,7 @@ internal class ReloadLoopTest : SessionTestBase() {
     host.behavior = FakeCompanion.Behavior(worldProblem = "it is from a newer version")
     round(WAITING) { begin() }
     assertSaid("did not load: it is from a newer version")
-    assertSaid("r + Enter starts it over")
+    assertSaid("r + Enter or 'propel dev reload --fresh-world' starts it over")
   }
 
   @Test
@@ -281,6 +281,34 @@ internal class ReloadLoopTest : SessionTestBase() {
     assertEquals("a house", serverHas()["world/region/r.0.0.mca"])
   }
 
+  /** Only that reload was meant, and not whichever comes once the mistake is found. */
+  @Test
+  fun `r with a build error throws nothing away later, either, where no server runs`() {
+    beginAndWatch()
+    serverWith("world/region/r.0.0.mca", "a house")
+    round(WATCHING) { save(1, "added") }
+    round(WAITING) { host.live!!.end() }
+    gradle.compiles = false
+    round(WAITING) { press('r') }
+    assertSaid(
+        "The world was kept. r + Enter or 'propel dev reload --fresh-world' starts it over " +
+            "once this is put right"
+    )
+    gradle.compiles = true
+    round(WATCHING) { save(1, "fixed") }
+    assertEquals("a house", serverHas()["world/region/r.0.0.mca"])
+  }
+
+  @Test
+  fun `each key has Gradle read its scripts again`() {
+    beginAndWatch()
+    for (key in "sdr") {
+      gradle.calls.clear()
+      round(WATCHING) { press(key) }
+      assertEquals("close", gradle.calls.first(), "$key")
+    }
+  }
+
   @Test
   fun `r without a server starts one with a new world`() {
     beginAndWatch()
@@ -318,8 +346,6 @@ internal class ReloadLoopTest : SessionTestBase() {
   fun `a recipe that Propel would refuse is explained, and the server goes on`() {
     beginAndWatch()
     val server = host.live
-    // What the server is told gets there on its own time.
-    awaiting("the first word to the server") { "status ready" in host.events }
     eventsOf(WAITING) { write("propel.toml", RECIPE + "[wrong]\na = 1\n") }
     awaiting("word to the server") { host.events.isNotEmpty() }
     assertEquals(listOf("status error"), host.events.toList())

@@ -193,7 +193,7 @@ class DevCommandTest : RenderTestBase() {
 
     SessionLock.take(canonicalTempDir).use { assertEquals(13, cmd.exitCode("--refresh")) }
 
-    t.assertEmittedInOrder("Another 'propel dev' is running in this project", "Stop it first")
+    t.assertEmittedInOrder("Another 'propel dev' is running in this project", "'propel dev stop'")
     assertEquals(before, file("propel.toml").readText())
     assertTrue(sessions.isEmpty())
   }

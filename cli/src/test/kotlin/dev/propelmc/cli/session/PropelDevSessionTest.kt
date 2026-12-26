@@ -103,6 +103,17 @@ internal class PropelDevSessionTest : SessionTestBase() {
   }
 
   @Test
+  fun `--fresh-world is for the first build, and one that fails keeps the world`() {
+    beginAndWatch().also { serverWith("world/region/r.0.0.mca", "a house") }.stop()
+    gradle.compiles = false
+    round(WAITING) { begin(freshWorld = true) }
+    assertSaid("The world was kept. r + Enter or")
+    gradle.compiles = true
+    round(WATCHING) { save(1, "fixed") }
+    assertEquals("a house", serverHas()["world/region/r.0.0.mca"])
+  }
+
+  @Test
   fun `a seed world is copied, and the developer hears when it has changed since`() {
     write("propel.toml", RECIPE + "[world]\npath = \"seed\"\n")
     write("seed/level.dat", "a seed")
@@ -164,7 +175,11 @@ internal class PropelDevSessionTest : SessionTestBase() {
     beginAndWatch()
     val second = begin()
     second.thread.join(5_000)
-    assertTrue("Another 'propel dev'" in second.failure!!.message!!)
+    val refusal = second.failure as CommandFailed
+    val address = checkNotNull(SessionRecord.read(project)?.address)
+    assertEquals("Another 'propel dev' is running in this project, at $address", refusal.message)
+    assertTrue("'propel dev logs -f'" in refusal.hints.single(), "${refusal.hints}")
+    assertEquals("in_use", refusal.code)
     assertEquals("in_use", (second.failure as CommandFailed).code)
     assertTrue(host.live!!.isUp, "the first one goes on")
   }
@@ -196,14 +211,127 @@ internal class PropelDevSessionTest : SessionTestBase() {
   }
 
   @Test
-  fun `without a terminal, it is said once that there are no keys, and what else there is`() {
+  fun `without a terminal, it is said once what there is in place of the keys`() {
     round(WATCHING) { begin(isTty = false) }
     assertNotSaid("s + Enter")
-    assertSaid("There is no terminal here, and so no keys: save a file to reload")
-    assertSaid("start with --fresh-world")
-    val once = timesSaid("no terminal here")
+    assertSaid("No keys here: 'propel dev reload' takes a fresh server, 'propel dev stop' ends all")
+    assertSaid("'propel dev reload --fresh-world' starts the world and all data over")
+    val once = timesSaid("No keys here")
     round(WATCHING) { save(1, "added") }
-    assertEquals(once, timesSaid("no terminal here"))
+    assertEquals(once, timesSaid("No keys here"))
+    running().stop()
+  }
+
+  @Test
+  fun `one in the background ends when its first round comes to nothing, and later ones do not`() {
+    gradle.compiles = false
+    val failure = failureOf { begin(isTty = false, inBackground = true) }
+    assertEquals("build_failed", failure.code)
+    assertEquals(
+        "Nothing runs in the background now. Put that right and start it again",
+        failure.hints.single(),
+    )
+    assertNotSaid("No keys here")
+    assertFalse(SessionLock.isHeld(project))
+    val left = SessionRecord.read(project)
+    assertEquals("build_failed", left?.startProblem?.code)
+    assertNull(left?.problem)
+
+    gradle.compiles = true
+    host.behavior = FakeCompanion.Behavior(loadProblem = "no shop today")
+    assertEquals("plugin_failed", failureOf { begin(isTty = false, inBackground = true) }.code)
+    assertNull(host.live)
+    assertEquals("plugin_failed", SessionRecord.read(project)?.startProblem?.code)
+
+    host.behavior = FakeCompanion.Behavior()
+    round(WATCHING) { begin(isTty = false, inBackground = true) }
+    assertNull(SessionRecord.read(project)?.startProblem)
+    gradle.compiles = false
+    round(WAITING) { save(1, "added") }
+    assertTrue(SessionLock.isHeld(project))
+  }
+
+  /** The watcher only tells of a save once it is over, and "ready" is for all that was saved. */
+  @Test
+  fun `one in the background is not ready before the last save of its start is on the server`() {
+    host.buildGate = CountDownLatch(1)
+    begin(isTty = false, debounceMs = 60_000, inBackground = true)
+    awaiting("a snapshot") { SessionRecord.read(project)?.doing == "Preparing the snapshot" }
+    save(1, "added")
+    host.buildGate.countDown()
+    awaiting("a session at rest") { SessionRecord.read(project)?.working == false }
+    assertSaid("Change detected: src/main/java/Shop.java")
+    assertNull(SessionRecord.read(project)?.trouble)
+  }
+
+  @Test
+  fun `one in the background that nobody could hear of ends`() {
+    write(".propel/session.json/in-the-way", "")
+    val failure = failureOf { begin(isTty = false, inBackground = true) }
+    assertEquals("internal", failure.code)
+    assertTrue("Cannot write to .propel: " in failure.message, failure.message)
+    assertNotSaid("Build succeeded")
+
+    file(".propel/session.json").deleteRecursively()
+    host.buildGate = CountDownLatch(1)
+    val session = begin(isTty = false, inBackground = true)
+    awaiting("a snapshot") { SessionRecord.read(project)?.doing == "Preparing the snapshot" }
+    file(".propel/session.json").delete()
+    write(".propel/session.json/in-the-way", "")
+    host.buildGate.countDown()
+    session.thread.join(patienceMs)
+    assertEquals("internal", (session.failure as? CommandFailed)?.code)
+    assertNull(host.live)
+
+    round(WATCHING) { begin(isTty = false) } // Its terminal says it all.
+    assertSaid("Other commands get no answer from this session")
+  }
+
+  @Test
+  fun `one in the background that fails after its world has started over says that`() {
+    gradle.compiles = false
+    failureOf { begin(isTty = false, inBackground = true, freshWorld = true) }
+    val build = SessionRecord.read(project)?.startProblem?.lines.orEmpty()
+    assertTrue(build.none { "started over" in it }, "$build")
+    gradle.compiles = true
+    host.behavior = FakeCompanion.Behavior(loadProblem = "no shop today")
+    val failure = failureOf { begin(isTty = false, inBackground = true, freshWorld = true) }
+    assertTrue("The world was started over" in failure.toJson(), failure.toJson())
+    val left = SessionRecord.read(project)?.startProblem?.lines
+    assertEquals("The world was started over", left?.last())
+  }
+
+  @Test
+  fun `why one never was ready is left behind only where nobody may have heard it`() {
+    val nowhere = { throw CommandFailed("daemon_unreachable", "nobody there", listOf("Look")) }
+    failureOf { begin(isTty = false, propel = nowhere) }
+    assertNull(SessionRecord.read(project), "it was said in the terminal")
+    failureOf { begin(isTty = false, inBackground = true, propel = nowhere) }
+    val problem = RoundProblem("daemon_unreachable", "nobody there", listOf("Look"))
+    assertEquals(problem, SessionRecord.read(project)?.startProblem)
+
+    host.buildGate = CountDownLatch(1)
+    val running = begin(isTty = false, inBackground = true)
+    awaiting("a session") { SessionRecord.read(project)?.doing == "Preparing the snapshot" }
+    running.stop()
+    assertNull(SessionRecord.read(project), "it was ended")
+  }
+
+  /** The first build was fine, and one that a save has begun meanwhile is not. */
+  @Test
+  fun `one that never was ready can still lose its world, and says both`() {
+    host.behavior = FakeCompanion.Behavior(ignores = "pullDelta")
+    host.buildGate = CountDownLatch(1)
+    val session = begin(isTty = false, inBackground = true)
+    awaiting("a snapshot") { SessionRecord.read(project)?.doing == "Preparing the snapshot" }
+    gradle.compiles = false
+    save(1, "added")
+    host.buildGate.countDown()
+    session.thread.join(patienceMs)
+    assertEquals("build_failed", (session.failure as? CommandFailed)?.code)
+    val left = SessionRecord.read(project)
+    assertEquals("build_failed", left?.startProblem?.code)
+    assertEquals("flush_failed", left?.problem?.code)
   }
 
   @Test

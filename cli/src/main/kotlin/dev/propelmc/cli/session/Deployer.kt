@@ -112,7 +112,7 @@ internal class Deployer(
           else
               Failure(
                   "The world '${state.world.name}' did not load: ${result.report.message}",
-                  "${Key.RESET_WORLD.howTo} starts it over",
+                  "${Key.RESET_WORLD.howToAnywhere} starts it over",
               )
       WorldWaitResult.TimedOut -> worldTimedOut()
       WorldWaitResult.ServerExited -> GONE
@@ -150,7 +150,7 @@ internal class Deployer(
         }
     val failed = (result as? LoadWaitResult.Failed)?.report?.failedDependency
     val hint = failed?.let {
-      "If its data is the reason, ${Key.RESET_DEPENDENCIES.howTo} starts it over"
+      "If its data is the reason, ${Key.RESET_DEPENDENCIES.howToAnywhere} starts it over"
     }
     return Failure(problem, hint ?: loadFailureHint(result))
   }

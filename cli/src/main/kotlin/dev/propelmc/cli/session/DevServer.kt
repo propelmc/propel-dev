@@ -96,6 +96,7 @@ internal class ServerLog(
     plugin: ProjectMetadata? = null,
     startEnd: Long = 0,
 ) : AutoCloseable {
+  private val running = RunningLog(::print)
   private val start = plugin?.let { StartLog(it, startEnd, ::show) }
   @Volatile private var next: Long? = if (start == null) null else 0
   private var stream: LogStream = open()
@@ -115,7 +116,9 @@ internal class ServerLog(
         start?.add(line) ?: show(line.text)
       }
 
-  private fun show(line: String) {
+  private fun show(line: String) = if (ui.verbose) print(line) else running.add(line)
+
+  private fun print(line: String) {
     if (!isAboutTheCompanion(line)) ui.serverLog(formatServerLine(line))
   }
 
@@ -127,5 +130,6 @@ internal class ServerLog(
   override fun close() {
     stream.close()
     start?.close()
+    running.close()
   }
 }

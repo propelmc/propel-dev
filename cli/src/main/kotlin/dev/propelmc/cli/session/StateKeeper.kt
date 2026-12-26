@@ -13,12 +13,15 @@ import dev.propelmc.cli.world.SyncScope
 import java.io.IOException
 
 /** What the next server does not get from the one before it. Each includes those before it. */
-internal enum class StartOver {
+internal enum class StartOver(
+    /** What that is called where the session tells others what it has [SessionRecord.kept]. */
+    val called: String? = null,
+) {
   NOTHING,
 
   /** The data of the plugins that start with the project's. The world and its own data stay. */
-  DEPENDENCIES,
-  EVERYTHING,
+  DEPENDENCIES("data"),
+  EVERYTHING("world"),
 }
 
 /**
@@ -33,15 +36,30 @@ internal class StateKeeper(
     private val problems: Problems,
     startOver: StartOver,
 ) {
-  /** What the next server begins without. Holds until the state has been made ready for one. */
-  var startOver = startOver
-    private set
+  /** Somebody wants [what] to start over, if [isWanted] still says so when it is about to go. */
+  private class Wish(val what: StartOver, val isWanted: () -> Boolean)
+
+  private val wishes = mutableListOf(Wish(startOver) { true })
+
+  /** Whether the last server is gone with what changed there, and no other one has come since. */
+  var isWorldLost = false
+
+  /** Whether anything is to start over, which takes another server. */
+  val isToStartOver: Boolean
+    get() = wishes.any { it.what != StartOver.NOTHING }
 
   /**
    * The plugins whose data is kept beside that of the project's, by what the last server was given
    * or has told. Null before that.
    */
   var dependencies: List<String>? = null
+
+  /** What the next server begins without, by [makeReady]. It is still there until [startOver]. */
+  var leaving = StartOver.NOTHING
+    private set
+
+  /** What has gone with [startOver] since the session was last at rest. */
+  private var gone = StartOver.NOTHING
 
   /** What has come of the state of a server that is to go. */
   enum class Saved {
@@ -53,18 +71,42 @@ internal class StateKeeper(
     LOST,
   }
 
-  /** Has the next server begin without [what], and without what it was already to begin without. */
-  fun startOverWithout(what: StartOver) {
-    startOver = maxOf(startOver, what)
+  /**
+   * Has the next server begin without [what], and without what it was already to begin without. If
+   * none comes, that ends with [settle].
+   */
+  fun startOverWithout(what: StartOver, isWanted: () -> Boolean) {
+    wishes += Wish(what, isWanted)
   }
 
-  /** The next server begins with everything after all. */
-  fun keepEverything() {
-    startOver = StartOver.NOTHING
+  /** What has become of all that was to start over: it was [kept], or has [startedOver]. */
+  class Outcome(val kept: StartOver, val startedOver: StartOver)
+
+  /**
+   * Whatever was to start over and has not stays. **A wish to delete something is for the reload
+   * that it was made for**, and never comes true with a later one that nobody thinks of it for.
+   */
+  fun settle(): Outcome {
+    val kept = wishes.maxOfOrNull { it.what }?.takeIf { it > gone } ?: StartOver.NOTHING
+    return Outcome(kept, startedOver = gone).also {
+      wishes.clear()
+      gone = StartOver.NOTHING
+    }
   }
+
+  /** What somebody still wants to start over. Without the companion, no server is given any. */
+  private fun wanted(next: Plan): StartOver =
+      wishes.filter { next.hasCompanion && it.isWanted() }.maxOfOrNull { it.what }
+          ?: StartOver.NOTHING
 
   /** The state whose world has been made ready in this session. */
   private var prepared: DevState? = null
+
+  /** [makeReady] and [startOver] in one, for a server that takes the place of [current] now. */
+  fun handOver(current: DevServer?, next: Plan): Boolean {
+    do if (!makeReady(current, next)) return false while (!startOver(current, next))
+    return true
+  }
 
   /**
    * Makes the state ready for [next], with what [current] has now unless it starts over. False when
@@ -73,19 +115,42 @@ internal class StateKeeper(
    * [current] keeps its state until it goes, also when the world starts over. A server for [next]
    * may never come, and then what happens on [current] from here on is worth saving.
    */
-  fun handOver(current: DevServer?, next: Plan): Boolean {
-    val newWorld = startOver == StartOver.EVERYTHING
+  fun makeReady(current: DevServer?, next: Plan): Boolean {
+    leaving = wanted(next)
+    val newWorld = leaving == StartOver.EVERYTHING
     val isReady = !next.hasCompanion || !newWorld && next.state.isSameWorldAs(prepared)
     // Before the plugin is stopped or a world thrown away for a seed that is not there.
     if (!isReady) next.state.requireSeed()
-    if (current != null && !newWorld && save(current, limits.saveMs, next) == Saved.NOT_YET) {
+    if (newWorld) return true
+    if (current != null && save(current, limits.saveMs, next) == Saved.NOT_YET) {
       sayItStays(current)
       return false
     }
-    if (!isReady) prepare(next.state)
-    // Without the companion a server is given nothing, and nothing has to go.
-    if (startOver == StartOver.DEPENDENCIES && next.hasCompanion) forgetDependencies(next)
-    keepEverything()
+    if (!isReady) prepare(next.state, DevState::prepare)
+    leaving = wanted(next) // To save the world can take a while.
+    return true
+  }
+
+  /**
+   * Deletes what the server for [next] begins without: right before [current] goes, as then nobody
+   * gets it back. False when nobody waits for that any more. Nothing is deleted then, and the
+   * server needs what [makeReady] says now.
+   */
+  fun startOver(current: DevServer?, next: Plan): Boolean {
+    if (wanted(next) < leaving) return false
+    if (leaving != StartOver.NOTHING) {
+      val before = next.state.whatIsThere()
+      try {
+        if (leaving == StartOver.EVERYTHING) prepare(next.state, DevState::reset)
+        else forgetDependencies(next)
+      } catch (e: IOException) {
+        // As long as [current] goes on it has all of that, and the next reload saves it.
+        if (current == null && next.state.whatIsThere() != before) gone = maxOf(gone, leaving)
+        throw e
+      }
+      gone = maxOf(gone, leaving)
+    }
+    wishes.removeAll { it.what <= leaving || !next.hasCompanion }
     return true
   }
 
@@ -95,8 +160,9 @@ internal class StateKeeper(
           else "The server goes on as it is"
       )
 
-  private fun prepare(state: DevState) {
-    val found = if (startOver == StartOver.EVERYTHING) state.reset() else state.prepare()
+  private fun prepare(state: DevState, how: DevState.() -> SeedWorldTracker.State) {
+    prepared = null
+    val found = state.how()
     prepared = state
     when (found) {
       SeedWorldTracker.State.SEEDED ->
@@ -104,8 +170,8 @@ internal class StateKeeper(
       SeedWorldTracker.State.NEW -> ui.success("World '${state.world.name}' starts fresh")
       SeedWorldTracker.State.DRIFTED ->
           ui.warning(
-              "Seed world in propel.toml changed. ${Key.RESET_WORLD.howTo} starts the dev world " +
-                  "over from it"
+              "Seed world in propel.toml changed. ${Key.RESET_WORLD.howToAnywhere} starts " +
+                  "the dev world over from it"
           )
       SeedWorldTracker.State.KEPT -> {}
     }
@@ -125,7 +191,7 @@ internal class StateKeeper(
         "$plugin keeps its own data, so these are not copied again: " +
             "${kept.joinToString { it.src }} (if_missing)"
     )
-    ui.status("${Key.RESET_WORLD.howTo} starts that over as well, and the world")
+    ui.status("${Key.RESET_WORLD.howToAnywhere} starts that over as well, and the world")
   }
 
   /**
@@ -175,6 +241,7 @@ internal class StateKeeper(
       TransferResult.TimedOut,
       TransferResult.ServerExited -> {
         ui.warning("The server did not save its world. What changed since the last reload is lost")
+        isWorldLost = true
         return Saved.LOST
       }
     }

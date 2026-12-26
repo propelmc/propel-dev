@@ -71,6 +71,9 @@ class AnsiTerminal : Terminal {
     out.flush()
   }
 
+  override val isDataRead: Boolean
+    get() = !out.checkError()
+
   override fun flush() {
     screen.flush()
   }

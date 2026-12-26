@@ -189,4 +189,44 @@ internal class StartLogTest {
     startLog(end = 0).addAll()
     assertEquals(lines, told)
   }
+
+  // ── Once it runs ────────────────────────────────────────────────────
+
+  /** What is shown of [log] once the server runs, line by line and at the end. */
+  private fun shownLater(log: String): List<String> {
+    told.clear()
+    RunningLog(told::add).use { running -> log.trimIndent().lines().forEach(running::add) }
+    return told.toList()
+  }
+
+  @Test
+  fun `that it gets to none of Mojang's addresses is not shown later either`() {
+    val trace =
+        """
+        [12:00:03 WARN]: Failed to connect
+        com.mojang.authlib.exceptions.MinecraftClientException: Failed to read from https://…
+        	at com.mojang.authlib.minecraft.client.MinecraftClient.get(MinecraftClient.java:65)
+        Caused by: java.net.UnknownHostException: discovery.minecraftservices.com
+        	... 9 more
+        """
+            .trimIndent()
+    assertEquals(emptyList<String>(), shownLater(trace))
+    assertEquals(lines, shownLater("${lines[0]}\n${lines[1]}\n$trace\n${lines[2]}"))
+    assertEquals(lines.take(1), shownLater("$trace\n$trace\n${lines[0]}"))
+  }
+
+  @Test
+  fun `another one that finds no connection is shown, with all below it and in its place`() {
+    for (log in
+        listOf(
+            "[12:00:03 WARN]: Failed to connect\njava.net.ConnectException: Connection refused",
+            "[12:00:03 WARN]: Failed to connect\n[12:00:03 WARN]: Failed to connect",
+            "[12:00:03 WARN]: Failed to connect\n[12:00:04 INFO]: somebody joined",
+            "[12:00:03 WARN]: Failed to connect",
+            "[12:00:03 ERROR]: [Harbour] Failed to connect\ncom.mojang.authlib.Boom: no",
+            "[12:00:03 ERROR]: [Harbour] It has none\ncom.mojang.authlib.Boom: no\n\tat a.B.c()",
+        )) {
+      assertEquals(log.lines(), shownLater(log))
+    }
+  }
 }

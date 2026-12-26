@@ -29,8 +29,10 @@ class PluginLoadTest {
 
   @Test
   fun `each way to fail points somewhere else`() {
-    assertTrue(failed("NoClassDefFoundError").contains("server's log"))
-    assertTrue(loadFailureHint(LoadWaitResult.TimedOut)!!.contains("never reported back"))
-    assertTrue(loadFailureHint(LoadWaitResult.ServerExited)!!.contains("crashed"))
+    val hints = listOf(LoadWaitResult.TimedOut, LoadWaitResult.ServerExited).map(::loadFailureHint)
+    assertTrue(failed("NoClassDefFoundError").contains("whole error is in the log"))
+    assertTrue(hints[0]!!.contains("never reported back"))
+    assertTrue(hints[1]!!.contains("crashed"))
+    assertTrue((hints + failed("x")).all { "'propel dev logs'" in it!! }, "$hints")
   }
 }

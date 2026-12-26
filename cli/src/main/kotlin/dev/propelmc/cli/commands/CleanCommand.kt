@@ -7,9 +7,10 @@ import dev.propelmc.cli.gradle.GradleBridge
 import dev.propelmc.cli.propel.PropelApiException
 import dev.propelmc.cli.propel.PropelEnvironment
 import dev.propelmc.cli.session.DevState
-import dev.propelmc.cli.session.Key
 import dev.propelmc.cli.session.SessionLock
+import dev.propelmc.cli.session.SessionLog
 import dev.propelmc.cli.session.SessionRecord
+import dev.propelmc.cli.session.SessionRequest
 import dev.propelmc.cli.ui.InteractivePrompts
 import dev.propelmc.cli.ui.PromptCancelledException
 import dev.propelmc.cli.ui.TerminalUI
@@ -54,7 +55,10 @@ internal class CleanCommand(
       throw CommandFailed(
           PropelApiException.IN_USE,
           "A 'propel dev' is running in this project",
-          listOf("Stop it first, or press ${Key.RESET_WORLD.howTo} there to start the world over"),
+          listOf(
+              "End it first with 'propel dev stop'. " +
+                  "'propel dev reload --fresh-world' starts its world over"
+          ),
       )
     }
     lock.use { work() }
@@ -64,9 +68,8 @@ internal class CleanCommand(
     withoutSession {} // Before the user is asked about what cannot be done.
     // The lock stays: whoever waits for it would have another file than whoever comes after. The
     // record is none of the user's, and a session that was killed may have left it. Neither are
-    // those that each build makes again.
-    val unnamed = if (all) SESSION_FILES else SESSION_FILES + GradleBridge.FILES
-    val present = stateDir.listFiles().orEmpty().filter { it.name !in unnamed }
+    // those that each build or session makes again.
+    val present = stateDir.list().orEmpty().filterNot(::isUnnamed).map { File(stateDir, it) }
     val (doomed, kept) =
         present
             .flatMap { if (all || it.name != DevState.NATIVE_DIR) listOf(it) else contentsOf(it) }
@@ -106,6 +109,11 @@ internal class CleanCommand(
     }
     if (!prompts.confirm("Are you sure?")) throw PromptCancelledException()
   }
+
+  private fun isUnnamed(name: String): Boolean =
+      name in SESSION_FILES ||
+          SessionRequest.of(name) != null ||
+          !all && (name in GradleBridge.FILES || SessionLog.isOne(name))
 
   private fun contentsOf(directory: File): List<File> = directory.listFiles().orEmpty().toList()
 

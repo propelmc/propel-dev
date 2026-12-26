@@ -127,10 +127,7 @@ internal abstract class SessionTestBase {
   protected fun file(path: String) = File(project, path)
 
   protected fun write(path: String, text: String): File =
-      file(path).apply {
-        parentFile.mkdirs()
-        writeText(text)
-      }
+      file(path).apply { writeAtOnce(text.toByteArray()) }
 
   /** What a save does: Gradle has new output, and the watcher a changed file. */
   protected fun save(body: Int, vararg methods: String) {
@@ -180,6 +177,7 @@ internal abstract class SessionTestBase {
       smartCold: Boolean = false,
       debounceMs: Long = 0,
       eula: Boolean = false,
+      inBackground: Boolean = false,
       recipe: PropelToml? = PropelTomlReader.readProject(project),
       propel: () -> PropelClient = host::client,
   ): Running {
@@ -197,12 +195,15 @@ internal abstract class SessionTestBase {
             layered = layered,
             refreshBase = refreshBase,
             smartCold = smartCold,
+            inBackground = inBackground,
         )
     keyboard = Keyboard()
     val cache = DevCache(cacheDir)
     val services = SessionServices(gradle, { propel() }, embedded, limits, cache, tuning)
     val prompts = InteractivePrompts(RecordingTerminal(isTty, scriptedReader = keyboard))
-    return Running(PropelDevSession(options, ui, prompts, services)).also { sessions += it }
+    lateinit var session: PropelDevSession
+    session = PropelDevSession(options, ui, prompts, services) { session.stop() }
+    return Running(session).also { sessions += it }
   }
 
   /** The last session that began. */
@@ -225,14 +226,21 @@ internal abstract class SessionTestBase {
   /** Does something and waits until the session is done with it, and [ends] as it should. */
   protected fun <T> round(ends: String, act: () -> T): T {
     val before = screen.writes.size
+    val toldBefore = timesToldReady()
     val result = act()
     awaiting("a round that ends with \"$ends\"") {
       screen.writes.drop(before).any { WATCHING in it || WAITING in it }
     }
     val last = screen.writes.drop(before).first { WATCHING in it || WAITING in it }
     assertTrue(ends in last, "ended with \"$last\":\n${screen.raw}")
+    // What the server is told last gets there on its own time.
+    if (ends == WATCHING && host.live?.companion != null) {
+      awaiting("last word to the server") { timesToldReady() > toldBefore }
+    }
     return result
   }
+
+  private fun timesToldReady() = host.events.count { it == "status ready" }
 
   /** Forgets the events so far, does something, and returns the events of the round it starts. */
   protected fun eventsOf(ends: String = WATCHING, act: () -> Unit): List<String> {
