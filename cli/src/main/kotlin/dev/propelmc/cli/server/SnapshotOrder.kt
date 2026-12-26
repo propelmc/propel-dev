@@ -88,8 +88,8 @@ internal class SnapshotOrder(
     }
 
     /**
-     * Without what only says something here. Propel refuses `[dev]`, and up to 0.2.0 `if_missing`,
-     * which is about the data that a server has from the one before it.
+     * Without what only says something here, and what older ones refuse: up to 0.3.1 `[dev]`, and
+     * up to 0.2.0 `if_missing`, which is about the data that a server has from the one before it.
      */
     private fun withoutOurs(recipe: PropelToml) =
         recipe.copy(dev = DevSpec(), files = recipe.files.map { it.copy(ifMissing = null) })
