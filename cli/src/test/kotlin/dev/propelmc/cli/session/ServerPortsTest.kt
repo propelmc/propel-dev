@@ -144,7 +144,7 @@ class ServerPortsTest {
     ports = ports(game)
     val web = web()
     val address = address(web.localPort)
-    val problem = "Port $number is where players join (--port), so the server's is at $address"
+    val problem = "Port $number is where players join, so the server's is at $address"
     assertEquals(listOf(ExtraPort(number, address, problem)), lead(number to web.localPort))
     assertEquals(address(GAME_HERE), game.target)
   }

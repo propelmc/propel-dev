@@ -49,6 +49,7 @@ try {
   try {
     $null | & $launcher new smoke --author Smoke
     Set-Location smoke
+    $env:PROPEL_HOME = Join-Path $work 'propel-home'
     $env:PROPEL_HOST = 'http://127.0.0.1:9'
     $env:PROPEL_API_TOKEN = 'smoke'
     $said = (& $launcher --detach --eula --json 2>&1 | ForEach-Object { "$_" }) -join "`n"
@@ -57,6 +58,7 @@ try {
   if ($LASTEXITCODE -ne 13 -or -not $said.Contains('"daemon_unreachable"')) {
     throw "smoke: --detach ended with $LASTEXITCODE"
   }
+  if (-not (Test-Path (Join-Path $work 'propel-home\dev-cache'))) { throw 'smoke: the session kept its cache elsewhere' }
 
   Write-Output "smoke: $Archive runs without Java"
 } finally {

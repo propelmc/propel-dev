@@ -20,6 +20,7 @@ data class PropelToml(
     val java: JavaSpec = JavaSpec(),
     val network: NetworkSpec = NetworkSpec(),
     val snapshot: SnapshotSpec = SnapshotSpec(),
+    val dev: DevSpec = DevSpec(),
 ) {
   /** The world directory's name (`level-name`), with Propel's default applied. */
   val levelName: String
@@ -155,6 +156,12 @@ data class SnapshotSpec(
      */
     val bake: Boolean? = null,
 )
+
+/**
+ * `[dev]`: what `propel dev` would otherwise be told each time, by the options of the same name. It
+ * is this program's alone. Propel refuses the table, so it is never sent there.
+ */
+data class DevSpec(val port: Long? = null, val mode: RequestedMode? = null)
 
 /** A console line to run before the snapshot, and the output to wait for. */
 data class Warmup(

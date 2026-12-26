@@ -4,6 +4,7 @@ import dev.propelmc.cli.Versions
 import dev.propelmc.cli.commands.CleanCommand
 import dev.propelmc.cli.commands.StarterRecipe
 import dev.propelmc.cli.commands.withEula
+import dev.propelmc.cli.config.DevSpec
 import dev.propelmc.cli.config.ProjectJars
 import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.PropelTomlException
@@ -48,7 +49,7 @@ internal object EulaRecord {
  */
 internal class ProjectRecipe(
     private val projectDir: File,
-    initial: PropelToml?,
+    private val initial: PropelToml?,
     /** Whether the user has accepted the Minecraft EULA for the session, whatever the file says. */
     private val isAccepted: Boolean = false,
     private val read: (File) -> PropelToml? = PropelTomlReader::readProject,
@@ -219,6 +220,10 @@ internal class ProjectRecipe(
               ServerSource.Managed(paperOf(metadata) ?: Versions.PAPER_UNNAMED),
               eula = true,
           )
+
+  /** Whether `[dev]` says something else than as the session began, which goes by that. */
+  val hasOtherDev: Boolean
+    get() = (declared?.dev ?: DevSpec()) != (initial?.dev ?: DevSpec())
 
   /** Whether nothing says for which Paper the plugin is, so that [effective] has the default. */
   fun isGuess(metadata: ProjectMetadata) = declared == null && paperOf(metadata) == null

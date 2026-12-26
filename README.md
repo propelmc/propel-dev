@@ -97,6 +97,19 @@ in the same way, with the exit code 143.
 | `--debounce DUR`  | how long the files have to be quiet before a build (`300ms`)             |
 | `--eula`          | accept the Minecraft EULA, without a question                            |
 
+`propel.toml` can have the port and the mode, so that nobody has to type them each time:
+
+```toml
+[dev]
+port = 25580
+mode = "native"
+```
+
+An option wins over the file, also `--mode auto`. If something else has the port, such as a session in another
+checkout of the project, Propel picks one; only with `--port` does the session fail. A session goes by what the
+table says as it starts, and tells you when that changes. The table is for `propel dev` alone: the server doesn't
+know it.
+
 Scoreboards, command storage and maps start over with every fresh server, except in native mode. The
 dev world is loaded under its own name there, after an empty default world: a plugin that takes
 `getWorlds()[0]` for the one that players are in needs `--mode native`. Folia and Fabric only run
@@ -464,7 +477,8 @@ network, or is to have what it can do without, set `bake = true` under `[snapsho
 that on Paper before 1.20.5. With `egress = "nat"` it also spares each fresh server the download.
 
 `dev-cache` in `propel`'s directory (`PROPEL_HOME`, else `~/.propel`, or `%LOCALAPPDATA%\propel` on Windows) has copies of the plugins that were downloaded. What has not been needed for a
-month goes by itself, and all of it can be deleted at any time.
+month goes by itself, and all of it can be deleted at any time. It also lists the projects that a session runs
+in.
 
 ### Switches for trouble
 

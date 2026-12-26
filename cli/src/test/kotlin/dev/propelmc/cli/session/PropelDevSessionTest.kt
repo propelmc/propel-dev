@@ -143,6 +143,40 @@ internal class PropelDevSessionTest : SessionTestBase() {
     }
   }
 
+  @Test
+  fun `the port that propel_toml has is where they join, too, and --port wins over it`() {
+    val (kept, typed) = freePort() to freePort()
+    write("propel.toml", "$RECIPE[dev]\nport = $kept\n")
+    beginAndWatch().stop()
+    assertSaid("127.0.0.1:$kept")
+    beginAndWatch(port = typed)
+    val session = checkNotNull(SessionRecord.read(project))
+    assertEquals("127.0.0.1:$typed", session.address)
+    assertEquals("$typed", session.options?.get("--port"))
+  }
+
+  @Test
+  fun `where another checkout has the port of propel_toml, Propel picks one`() {
+    ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { taken ->
+      val port = taken.localPort
+      write("propel.toml", "$RECIPE[dev]\nport = $port\n")
+      beginAndWatch()
+      assertSaid("Port $port cannot be used: Address already in use. Propel picks another one")
+      val session = checkNotNull(SessionRecord.read(project))
+      assertTrue(session.address != null && session.address != "127.0.0.1:$port", "$session")
+      assertEquals(null, session.options?.get("--port"), "nobody is told that it has that")
+    }
+  }
+
+  @Test
+  fun `whoever asks for the port of propel_toml gets the session that has it`() {
+    val port = freePort()
+    write("propel.toml", "$RECIPE[dev]\nport = $port\n")
+    beginAndWatch()
+    val options = SessionRecord.read(project)?.options
+    assertEquals(emptyList<String>(), SessionOptions.missing(mapOf("--port" to "$port"), options))
+  }
+
   // ── What cannot begin ───────────────────────────────────────────────
 
   private fun failureOf(begin: () -> Running): CommandFailed {

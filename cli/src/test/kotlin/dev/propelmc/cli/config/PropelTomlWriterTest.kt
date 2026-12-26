@@ -93,6 +93,7 @@ class PropelTomlWriterTest {
                     warmupJoin = false,
                     bake = true,
                 ),
+            dev = DevSpec(25580, RequestedMode.NATIVE),
         )
     )
   }

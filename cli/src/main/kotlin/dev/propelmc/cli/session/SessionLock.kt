@@ -54,6 +54,15 @@ internal class SessionLock private constructor(private val channel: FileChannel)
       return false
     }
 
+    /**
+     * Has [work] done while no session can begin in [projectDir]. Not where one runs, nor where
+     * none ever has or the folder is away: nothing is made there.
+     */
+    fun whileFree(projectDir: File, work: () -> Unit) {
+      val file = fileIn(projectDir)
+      if (Files.exists(file)) tryTake(file)?.use { work() }
+    }
+
     private fun fileIn(projectDir: File): Path =
         File(projectDir, CleanCommand.STATE_DIR).toPath().resolve(FILE)
 

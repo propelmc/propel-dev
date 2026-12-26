@@ -2,6 +2,7 @@ package dev.propelmc.cli.server
 
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import dev.propelmc.cli.config.DevSpec
 import dev.propelmc.cli.config.DevWorld
 import dev.propelmc.cli.config.FileCopy
 import dev.propelmc.cli.config.ModeSelection
@@ -10,6 +11,7 @@ import dev.propelmc.cli.config.PluginSource
 import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.PropelTomlReader
 import dev.propelmc.cli.config.ReloadMode
+import dev.propelmc.cli.config.RequestedMode
 import dev.propelmc.cli.config.ServerSource
 import dev.propelmc.cli.config.ServerSpec
 import dev.propelmc.cli.config.SnapshotSpec
@@ -216,6 +218,14 @@ class BaseSnapshotPreparerTest {
     assertEquals(name, nameOf(ServerSource.Managed("26.3", build = 273)))
     assertEquals(name, nameOf(ServerSource.Managed("26.3", loader = "0.20.1")))
     assertEquals(name, nameOf(ServerSource.Managed("26.3"), lock = "version = 1\n"))
+  }
+
+  @Test
+  fun `what is for sessions alone never gets to Propel, and another port has the same snapshot`() {
+    prepare()
+    prepare(recipe.copy(dev = DevSpec(25580, RequestedMode.NATIVE)))
+    val asked = daemon.requests.filter { it.path == "/v1/snapshots" }.map { it.text }
+    assertEquals(listOf(asked[0], asked[0]), asked)
   }
 
   private fun nameOf(source: ServerSource, lock: String? = null): String {

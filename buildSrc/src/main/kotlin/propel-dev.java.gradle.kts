@@ -13,3 +13,6 @@ tasks.withType<Test> {
   // Disable ANSI colors in test output so visual regression assertions read as plain text.
   environment("NO_COLOR", "1")
 }
+
+// One that hangs fails, and says where. The longest takes some seconds.
+tasks.test { systemProperty("junit.jupiter.execution.timeout.default", "5 m") }

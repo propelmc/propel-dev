@@ -77,7 +77,7 @@ internal class ExtraPortsTest : SessionTestBase() {
     recipeWith(number)
     beginAndWatch(port = number)
     assertReachable(behind = host.live!!.gamePort)
-    assertSaid("Port $number is where players join (--port)")
+    assertSaid("Port $number is where players join")
   }
 
   @Test

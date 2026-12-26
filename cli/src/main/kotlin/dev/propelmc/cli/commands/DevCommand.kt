@@ -50,7 +50,10 @@ internal data class DevOptions(
     val mode: RequestedMode,
     val freshWorld: Boolean,
     val instant: Boolean,
-    /** The host port players join on, or null to let Propel pick one. */
+    /**
+     * The host port that players are to join on, or null without a word on the command line. One
+     * under `[dev]` in the [recipe] is only tried.
+     */
     val port: Int?,
     val debounceMs: Long,
     /** Whether the user has accepted the Minecraft EULA on the command line. */
@@ -125,7 +128,10 @@ internal class DevCommand(
           )
           .flag()
   private val port by
-      option("--port", help = "Port to join the server on (default: one Propel picks)")
+      option(
+              "--port",
+              help = "Port to join the server on (default: [dev] in propel.toml, else any)",
+          )
           .int()
           .restrictTo(1..MAX_PORT)
   private val debounce by
@@ -134,8 +140,7 @@ internal class DevCommand(
           .check({ "${HumanDuration(it)} is too long, 1m is the most" }) { it <= MAX_DEBOUNCE_MS }
   private val mode by
       option("--mode", help = "native makes the plugin part of the server's own startup")
-          .enum<RequestedMode> { it.name.lowercase() }
-          .default(RequestedMode.AUTO)
+          .enum<RequestedMode>(key = RequestedMode::toString)
   private val eula by eulaOption()
 
   init {
@@ -228,7 +233,7 @@ internal class DevCommand(
       DevOptions(
           projectDir = projectDir,
           recipe = recipe,
-          mode = mode,
+          mode = mode ?: recipe?.dev?.mode ?: RequestedMode.AUTO,
           freshWorld = freshWorld,
           instant = !noInstant,
           port = port,

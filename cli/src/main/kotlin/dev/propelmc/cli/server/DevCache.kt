@@ -37,6 +37,9 @@ internal class DevCache(
   /** What no upper layer can be made of, and why not. */
   val layerProblems = LayerProblemCache(directory.resolve("layers.json"), trustsSnapshots)
 
+  /** Where the sessions are listed that run. */
+  val sessions: Path = directory.resolve("sessions")
+
   /** Which jars a request came to. */
   val resolvedPlugins = ResolvedPluginCache(directory.resolve("plugins.json"))
 

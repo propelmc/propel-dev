@@ -1,5 +1,6 @@
 package dev.propelmc.cli.server
 
+import dev.propelmc.cli.config.DevSpec
 import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.PropelTomlWriter
 import dev.propelmc.cli.config.RecipeSynthesizer
@@ -63,7 +64,7 @@ internal class SnapshotOrder(
       val local = LocalInputs(projectDir, embedded + provided).collect(recipe)
       val request =
           CreateSnapshotRequest(
-              recipe = PropelTomlWriter.write(withoutIfMissing(recipe)),
+              recipe = PropelTomlWriter.write(withoutOurs(recipe)),
               lock = lock,
               locked = false,
               origin = PropelToml.FILE_NAME,
@@ -82,15 +83,15 @@ internal class SnapshotOrder(
       val unpinned =
           if (source is ServerSource.Managed) source.copy(build = null, loader = null) else source
       val server = recipe.server.copy(source = unpinned)
-      val text = PropelTomlWriter.write(withoutIfMissing(recipe.copy(server = server)))
+      val text = PropelTomlWriter.write(withoutOurs(recipe.copy(server = server)))
       return "dev-${digestOf(listOf(text, inputs)).take(NAME_CHARS)}"
     }
 
     /**
-     * Propel starts every server from an empty directory, so the key says nothing there. Up to
-     * 0.2.0 it refuses it.
+     * Without what only says something here, and what older ones refuse: up to 0.3.1 `[dev]`, and
+     * up to 0.2.0 `if_missing`, which is about the data that a server has from the one before it.
      */
-    private fun withoutIfMissing(recipe: PropelToml) =
-        recipe.copy(files = recipe.files.map { it.copy(ifMissing = null) })
+    private fun withoutOurs(recipe: PropelToml) =
+        recipe.copy(dev = DevSpec(), files = recipe.files.map { it.copy(ifMissing = null) })
   }
 }

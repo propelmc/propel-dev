@@ -53,7 +53,9 @@ logic in `buildSrc/`.
   - `config/`: `PropelToml` and its strict reader and writer, and `RecipeSynthesizer`, which turns
     a project's recipe into the one the base snapshot is built from, or into layers. **Mirrors Propel's
     `docs/recipe.md` and `recipe.rs`**: a new recipe field there needs one here, in the model, the
-    reader, the writer and, if it has rules, `PropelTomlRules`. `PluginJar`, `PluginGraph`
+    reader, the writer and, if it has rules, `PropelTomlRules`. What only says something here (`[dev]`,
+    `if_missing`) stays here, as an older Propel refuses it (up to 0.3.1 and 0.2.0): `SnapshotOrder` leaves
+    it out, and Box has to do so, too. `PluginJar`, `PluginGraph`
     and `PluginClassifier` read from the plugins' jars which of them have to wait for their data and
     when they start, `PluginStart` whether the
     server has to start twice for them, and `Layering` whether it can do without them at first.
@@ -99,7 +101,8 @@ logic in `buildSrc/`.
     `LookRequests` has the session look for changes first, once for all who wait, and `SessionRequest`
     is what else it can be asked for: a file in `.propel/`, and then a look. `RunningSession` is that side
     of all three, and `RunningServer` what `exec` adds to it. `SessionLog` (`.propel/session.log`) has all
-    that a session prints. `BackgroundSession` starts one as a program of its own, for `--detach`, and
+    that a session prints. `SessionIndex` lists the projects with a session in `dev-cache/sessions`, for
+    `propel status`. `BackgroundSession` starts one as a program of its own, for `--detach`, and
     `SessionOptions` tells whether the one that runs already will do.
   - `server/`: `BaseSnapshots` comes to the snapshot every server of a session starts from:
     `LayeredSnapshotPreparer` makes it in layers, `BaseSnapshotPreparer` as a whole.
@@ -548,7 +551,11 @@ written by hand are fine for edge cases only.
   and `features` is what it offers (`likeGvisor()`: no checkpoints). `room` is for how many
   servers it has memory. No unit test may start a session with the
   default `SessionServices`, or warm with the default `WarmUp`: they reach the developer's own Propel,
-  and the cache in their home. `testWarmUp` has another one.
+  and share a cache. `testWarmUp` has another one.
+- The tests, and the programs that they start, have `cli/build/test-home` for `PROPEL_HOME`, so that none
+  writes into the developer's own.
+- A test that takes five minutes has failed, with the stack of where it stands. In `cli`, each runs in a
+  thread of its own for that. The companion's can't, as MockBukkit takes any other thread for a wrong one.
 - `PluginJarFixtures` writes plugin jars, down to classes that name an address.
 - `SessionOfItsOwn` is a session in a real process, for `BackgroundSessionTest`. `commandOf` starts one such.
 - `StateTransferLoopbackTest` runs the CLI's real client against the companion's real server. For it

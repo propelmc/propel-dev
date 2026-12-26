@@ -5,6 +5,7 @@ import dev.propelmc.cli.gradle.MetadataResult
 import dev.propelmc.cli.testing.FakeCompanion
 import dev.propelmc.cli.testing.FakePropelHost.Problem
 import dev.propelmc.cli.testing.SessionTestBase
+import dev.propelmc.cli.testing.freePort
 import dev.propelmc.cli.testing.writeJar
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -389,6 +390,26 @@ internal class ReloadLoopTest : SessionTestBase() {
     beginAndWatch()
     val events = eventsOf { write("propel.toml", "# a word\n$RECIPE") }
     assertTrue("reset" in events && "kill" !in events, "$events")
+  }
+
+  @Test
+  fun `another port or mode is for the next session, which is said once`() {
+    val withPort = "$RECIPE[dev]\nport = ${freePort()}\n"
+    write("propel.toml", withPort)
+    beginAndWatch()
+    val notice = "[dev] in propel.toml has changed. That counts from the next 'propel dev' on"
+    eventsOf { write("propel.toml", "# a word\n$withPort") }
+    assertNotSaid(notice)
+
+    val events = eventsOf { write("propel.toml", RECIPE) }
+    assertTrue("reset" in events && "kill" !in events, "it needs no other snapshot: $events")
+    assertSaid(notice)
+    val once = timesSaid(notice)
+    eventsOf { save(body = 2) }
+    eventsOf { write("propel.toml", withPort) }
+    assertEquals(once, timesSaid(notice))
+    eventsOf { write("propel.toml", "$RECIPE[dev]\nmode = \"native\"\n") }
+    assertTrue(timesSaid(notice) > once)
   }
 
   @Test

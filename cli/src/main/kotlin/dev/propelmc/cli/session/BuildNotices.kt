@@ -15,7 +15,7 @@ internal class BuildNotices(private val ui: TerminalUI, private val recipe: Proj
   private var said = emptySet<String>()
 
   fun about(build: ProjectMetadata) {
-    val now = listOfNotNull(guess(build), missing(build), otherNames(build))
+    val now = listOfNotNull(guess(build), missing(build), otherNames(build), otherDev())
     for (notice in now.filter { it.what !in said }) {
       ui.warning(notice.what)
       notice.hints.forEach(ui::status)
@@ -46,4 +46,9 @@ internal class BuildNotices(private val ui: TerminalUI, private val recipe: Proj
         "Propel Dev loads your classes with Mojang's names, which Paper only has since 1.20.5",
     )
   }
+
+  /** Players are at the port that there is, and what is kept is of the one mode. */
+  private fun otherDev() =
+      if (!recipe.hasOtherDev) null
+      else Notice("[dev] in propel.toml has changed. That counts from the next 'propel dev' on")
 }

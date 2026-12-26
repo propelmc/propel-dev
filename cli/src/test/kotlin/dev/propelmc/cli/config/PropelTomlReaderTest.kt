@@ -151,7 +151,7 @@ class PropelTomlReaderTest {
   fun `an unknown key is refused in every table`() {
     refused("${server}oops = 1\n", "server.oops (line 4)", "unknown key", "eula")
     refused("oops = 1\n$server", "oops (line 1)", "unknown key")
-    for (table in listOf("vm", "java", "network", "snapshot")) {
+    for (table in listOf("vm", "java", "network", "snapshot", "dev")) {
       refused("$server[$table]\noops = 1\n", "$table.oops", "unknown key")
     }
     refused("$server[world]\npath = \"w\"\noops = 1\n", "world.oops")
@@ -179,6 +179,19 @@ class PropelTomlReaderTest {
         "server.properties.motd",
         "must be a string",
     )
+  }
+
+  @Test
+  fun `what is always the same for a session`() {
+    fun dev(text: String) = PropelTomlReader.read("$server[dev]\n$text").dev
+    assertEquals(DevSpec(25580, RequestedMode.NATIVE), dev("port = 25580\nmode = \"native\"\n"))
+    assertEquals(DevSpec(mode = RequestedMode.AUTO), dev("mode = \"auto\"\n"))
+    assertEquals(DevSpec(), PropelTomlReader.read(server).dev)
+    refused("$server[dev]\nmode = \"hot\"\n", "dev.mode (line 5): \"hot\" is not auto or native")
+    refused("$server[dev]\nport = \"1\"\n", "dev.port (line 5): must be an integer")
+    for (port in listOf(0, -1, 65536)) {
+      refused("$server[dev]\nport = $port\n", "dev.port: $port is not a port")
+    }
   }
 
   @Test

@@ -2,6 +2,7 @@ package dev.propelmc.cli.commands
 
 import dev.propelmc.cli.config.RequestedMode
 import dev.propelmc.cli.propel.PropelUnreachableException
+import dev.propelmc.cli.server.DevCache
 import dev.propelmc.cli.server.EmbeddedJars
 import dev.propelmc.cli.session.EulaRecord
 import dev.propelmc.cli.session.SessionLock
@@ -100,6 +101,15 @@ class DevCommandTest : RenderTestBase() {
     assertEquals(0, options.debounceMs)
     assertEquals(RequestedMode.NATIVE, options.mode)
     assertFalse(options.layered)
+  }
+
+  @Test
+  fun `propel_toml has the mode, and the option wins over it`() {
+    writeRecipe()
+    file("propel.toml").appendText("[dev]\nmode = \"native\"\n")
+    newCommand().first.exitCode()
+    newCommand().first.exitCode("--mode", "auto")
+    assertEquals(listOf(RequestedMode.NATIVE, RequestedMode.AUTO), sessions.map { it.mode })
   }
 
   @Test
@@ -339,6 +349,7 @@ class DevCommandTest : RenderTestBase() {
             FakeGradleBridge(canonicalTempDir, ui),
             { throw PropelUnreachableException("Propel is not set up") },
             EmbeddedJars(ByteArray(0), ByteArray(0)),
+            cache = DevCache(home.toPath().resolve("cache")),
         )
 
     val failure =
