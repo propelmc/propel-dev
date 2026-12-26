@@ -103,6 +103,17 @@ internal class PropelDevSessionTest : SessionTestBase() {
   }
 
   @Test
+  fun `--fresh-world is for the first build, and one that fails keeps the world`() {
+    beginAndWatch().also { serverWith("world/region/r.0.0.mca", "a house") }.stop()
+    gradle.compiles = false
+    round(WAITING) { begin(freshWorld = true) }
+    assertSaid("The world was kept. r + Enter or")
+    gradle.compiles = true
+    round(WATCHING) { save(1, "fixed") }
+    assertEquals("a house", serverHas()["world/region/r.0.0.mca"])
+  }
+
+  @Test
   fun `a seed world is copied, and the developer hears when it has changed since`() {
     write("propel.toml", RECIPE + "[world]\npath = \"seed\"\n")
     write("seed/level.dat", "a seed")

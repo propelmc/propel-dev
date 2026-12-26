@@ -185,6 +185,32 @@ internal class BackgroundSessionTest {
     assertFalse(SessionLock.isHeld(project))
   }
 
+  /** Nothing in the program that is killed has a chance to take its request back. */
+  @Test
+  @DisabledOnOs(OS.WINDOWS, disabledReason = "it has no such signals")
+  fun `what was asked of a suspended one is over with whoever has asked`() {
+    val pid = checkNotNull(start(command(Thing.GO_WELL)).session?.pid)
+    fun signal(name: String, to: Long) = ProcessBuilder("kill", "-$name", "$to").start().waitFor()
+    fun requests() =
+        File(project, ".propel").list().orEmpty().filter { SessionRequest.of(it) != null }
+    signal("STOP", pid)
+    val ask = BackgroundSession.commandFor(listOf("reload", "--fresh-world"))
+    val client = ProcessBuilder(ask).directory(project).start()
+    while (requests().isEmpty()) {
+      assertTrue(client.isAlive, "it waits for an answer")
+      Thread.sleep(20)
+    }
+    client.toHandle().destroyForcibly()
+    assertTrue(client.waitFor(PATIENCE_S, TimeUnit.SECONDS))
+    assertEquals(1, requests().size)
+    signal("CONT", pid)
+    val session = RunningSession(project).ready()
+    assertEquals(emptyList<String>(), requests())
+    assertNull(session.kept)
+    val log = File(project, ".propel/session.log").readText()
+    assertFalse("Starting the world over" in log, log)
+  }
+
   @Test
   fun `one that ends by itself has its own exit code`() {
     File(project, "propel.toml").writeText("[server]\ntype = \"paper@26.3\"\neula = true\n")

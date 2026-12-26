@@ -37,7 +37,7 @@ class SessionCommandsTest : RenderTestBase() {
   private val answers = mutableMapOf<SessionRequest, () -> Unit>()
 
   private fun looked(): Boolean {
-    answers.forEach { (request, answer) -> if (request.take(canonicalTempDir)) answer() }
+    SessionRequest.takeAll(canonicalTempDir).forEach { it.use { answers[it.request]?.invoke() } }
     return true
   }
 

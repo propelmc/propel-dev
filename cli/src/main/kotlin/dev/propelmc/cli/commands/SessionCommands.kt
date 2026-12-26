@@ -172,7 +172,11 @@ internal class SessionState(
         session.working ->
             listOf("Working: the server does not have what was last saved yet") +
                 session.doing?.let { listOf("  $it") }.orEmpty()
-        trouble == null -> listOf("Ready: the server has the code from ${session.ageOfCode()}")
+        trouble == null ->
+            listOf("Ready: the server has the code from ${session.ageOfCode()}") +
+                session.kept
+                    ?.let { listOf("The $it was kept, as nobody waited any more") }
+                    .orEmpty()
         else ->
             listOf("Not ready: ${trouble.message}") +
                 CommandFailed.lastOf(trouble.lines).map { "  $it" } +
@@ -191,6 +195,7 @@ internal class SessionState(
         session.ports?.let { add("ports", portsOf(it)) }
         session.codeFrom?.let { addProperty("code_from", it) }
         trouble?.let { add("problem", jsonOf(it)) }
+        session.kept?.let { addProperty("kept", it) }
         session.pid?.let { addProperty("pid", it) }
         isNew?.let { addProperty(STARTED, it) }
       }

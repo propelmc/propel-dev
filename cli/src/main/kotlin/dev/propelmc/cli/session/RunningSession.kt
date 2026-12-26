@@ -88,24 +88,35 @@ internal class RunningSession(
    * The session at rest, on a server with all that was saved before. Throws if it has none, or none
    * within [limit].
    */
-  fun ready(limit: TimeLimit = TimeLimit()): SessionRecord {
-    val session = atRest(limit)
+  fun ready(limit: TimeLimit = TimeLimit()): SessionRecord = onServer(atRest(limit), limit)
+
+  private fun onServer(session: SessionRecord, limit: TimeLimit): SessionRecord {
     if (session.working) throw NoServerException.stillWorking(session, limit)
     throw NoServerException(session.trouble ?: return session, session.whatIsLeft())
   }
 
-  /** Has it take a fresh server, and returns once that is [ready]. */
+  /**
+   * Has it take a fresh server, and returns once that is [ready]. If this is broken off before, the
+   * session goes on without starting anything over. It does that when [limit] is over, as whoever
+   * has set one was told so.
+   */
   fun reload(
       how: SessionRequest = SessionRequest.RELOAD,
       limit: TimeLimit = TimeLimit(),
   ): SessionRecord {
-    ask(how)
-    return ready(limit)
+    requireSession()
+    how.leave(projectDir).use { request ->
+      ask(request)
+      val session = atRest(limit)
+      if (session.working) request.leaveToSession()
+      return onServer(session, limit)
+    }
   }
 
   /** Ends it, and returns once it has ended: null, or why its world is not saved. */
   fun stop(): RoundProblem? {
-    val asked = ask(SessionRequest.STOP)
+    requireSession()
+    val asked = SessionRequest.STOP.leave(projectDir).use(::ask)
     if (!until(END_MS) { !SessionLock.isHeld(projectDir) }) {
       throw NoServerException.silentSession(asked.pid)
     }
@@ -120,21 +131,17 @@ internal class RunningSession(
   }
 
   /** The session knows of it once this returns, which is what it said before. */
-  private fun ask(request: SessionRequest): SessionRecord {
+  private fun ask(request: SessionRequest.Left): SessionRecord {
     var asked: SessionRecord? = null
     try {
       return ofSession {
-        // Again only for another one, as one that begins takes away what it finds.
-        if (it.pid != asked?.pid) request.leave(projectDir)
         asked = it
         // One of an older version looks as well, and leaves what it doesn't know.
-        it.takeIf { hasLooked(it) && !request.isLeft(projectDir) }
+        it.takeIf { hasLooked(it) && request.isTaken }
       }
     } catch (e: NoServerException) {
-      // Not left there: it would be for the next session, or for this one much later.
-      val isTaken = !request.take(projectDir)
       // One that ends may be gone before it can answer.
-      return asked?.takeIf { isTaken } ?: throw e
+      return asked?.takeIf { !request.takeBack() } ?: throw e
     }
   }
 
@@ -151,13 +158,17 @@ internal class RunningSession(
   private fun ofSession(ask: (SessionRecord) -> SessionRecord?): SessionRecord {
     var answer: SessionRecord? = null
     until(NEWS_MS) {
-      if (!SessionLock.isHeld(projectDir)) {
-        throw NoServerException.noSession(SessionRecord.read(projectDir))
-      }
+      requireSession()
       answer = SessionRecord.read(projectDir)?.let(ask)
       answer != null
     }
     return answer ?: throw NoServerException.silentSession(SessionRecord.read(projectDir)?.pid)
+  }
+
+  private fun requireSession() {
+    if (!SessionLock.isHeld(projectDir)) {
+      throw NoServerException.noSession(SessionRecord.read(projectDir))
+    }
   }
 
   /** Waits until [isDone], for [limitMs] at the most. False when it is not. */

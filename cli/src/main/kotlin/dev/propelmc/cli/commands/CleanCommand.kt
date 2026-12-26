@@ -70,7 +70,10 @@ internal class CleanCommand(
     // record is none of the user's, and a session that was killed may have left it. Neither are
     // those that each build or session makes again.
     val unnamed = if (all) SESSION_FILES else SESSION_FILES + GradleBridge.FILES + SessionLog.FILES
-    val present = stateDir.listFiles().orEmpty().filter { it.name !in unnamed }
+    val present =
+        stateDir.listFiles().orEmpty().filter {
+          it.name !in unnamed && SessionRequest.of(it.name) == null
+        }
     val (doomed, kept) =
         present
             .flatMap { if (all || it.name != DevState.NATIVE_DIR) listOf(it) else contentsOf(it) }
@@ -154,7 +157,7 @@ internal class CleanCommand(
     /** A project's local, uncommitted state. */
     const val STATE_DIR = ".propel"
 
-    private val SESSION_FILES = setOf(SessionLock.FILE, SessionRecord.FILE) + SessionRequest.FILES
+    private val SESSION_FILES = setOf(SessionLock.FILE, SessionRecord.FILE)
 
     /** A mode's dev world and the digest of its seed. The native mode has a directory for its. */
     private val WORLD_STATE = setOf(DevWorldStore.DIRECTORY, SeedWorldTracker.DIGEST_FILE)

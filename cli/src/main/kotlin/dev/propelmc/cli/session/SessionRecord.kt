@@ -46,6 +46,11 @@ internal data class SessionRecord(
      * Why the session has ended before it was ready. Whoever has started it may not have waited.
      */
     val startProblem: RoundProblem? = null,
+    /**
+     * What was to start over with the last round and was [kept][StartOver.called]: no other server
+     * came, or nobody waited for that any more.
+     */
+    val kept: String? = null,
 ) {
   /** One of the server's ports by its [number] there, and its [address] on this machine. */
   data class Port(val number: Int, val address: String)
@@ -55,9 +60,12 @@ internal data class SessionRecord(
     get() = problem ?: NOTHING_RUNS.takeIf { server == null }
 
   /** What there still is with a [problem], for the user. */
-  fun whatIsLeft(): String =
-      if (server == null) "The next save starts another server"
-      else "The server still runs the code from ${ageOfCode()}"
+  fun whatIsLeft(): String {
+    val left =
+        if (server == null) "The next save starts another server"
+        else "The server still runs the code from ${ageOfCode()}"
+    return if (kept == null) left else "$left. The $kept was kept: ask again once that is put right"
+  }
 
   /** How long ago the build began that runs. */
   fun ageOfCode(): String = "${formatAge(System.currentTimeMillis() - (codeFrom ?: 0))} ago"

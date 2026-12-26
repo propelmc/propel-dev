@@ -75,7 +75,8 @@ internal class ReloadLoop(
   private val notices = PluginNotices(ui, host::split, host::logOf)
   private val news = ServerNews(ui, host, notices)
   private val problems = Problems(ui)
-  private val states =
+  /** What the next server gets of the world and the data, and what starts over. */
+  val states =
       StateKeeper(
           ui,
           host,
@@ -134,7 +135,7 @@ internal class ReloadLoop(
     if (isFirstRound && options.parallelStart) planner.foresee()?.let(host::startEarly)
     val compiled = compile(current, began) ?: return@round PhaseEnd.Waiting
     val next = planner.plan(compiled)
-    if (current != null && !changes.force) {
+    if (current != null && !changes.force && !states.isToStartOver) {
       patch(current, next, began)?.let {
         return@round it
       }
@@ -159,22 +160,6 @@ internal class ReloadLoop(
                 .map { SessionRecord.Port(it.number, it.address.toString()) }
                 .takeIf { it.isNotEmpty() },
     )
-  }
-
-  /** Throws [what] of the state away, and has a fresh server begin without it. */
-  fun startOver(what: StartOver, changes: Changes): PhaseEnd = round { began ->
-    take(changes)
-    val current = liveServer()
-    // Without a server, whichever comes next is the one that was meant.
-    if (current == null) states.startOverWithout(what)
-    val compiled = compile(current, began) ?: return@round PhaseEnd.Waiting
-    states.startOverWithout(what)
-    try {
-      update(current, planner.plan(compiled), began)
-    } finally {
-      // It did not come to it, so everything stays until somebody asks again.
-      if (current != null && server === current) states.keepEverything()
-    }
   }
 
   private fun take(changes: Changes) {

@@ -4,10 +4,15 @@ import java.io.IOException
 import org.jline.utils.NonBlockingReader
 
 /** What a key does in a running session. */
-internal enum class Key(val letter: Char, private val command: String) {
+internal enum class Key(
+    val letter: Char,
+    private val command: String,
+    /** What the next server begins without. It is a fresh one with each of them. */
+    val startsOver: StartOver = StartOver.NOTHING,
+) {
   SWAP('s', "propel dev reload"),
-  RESET_DEPENDENCIES('d', "propel dev reload --fresh-data"),
-  RESET_WORLD('r', "propel dev reload --fresh-world");
+  RESET_DEPENDENCIES('d', "propel dev reload --fresh-data", StartOver.DEPENDENCIES),
+  RESET_WORLD('r', "propel dev reload --fresh-world", StartOver.EVERYTHING);
 
   /** What to press, for the user. */
   val howTo: String

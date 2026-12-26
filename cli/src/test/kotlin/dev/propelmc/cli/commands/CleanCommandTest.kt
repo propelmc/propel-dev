@@ -84,6 +84,15 @@ class CleanCommandTest : RenderTestBase() {
   }
 
   @Test
+  fun `what a program that was killed has asked a session for is none of the user's`() {
+    write(".propel/session.fresh-world.1", "")
+    val (cmd, t) = newCommand()
+    assertEquals(0, cmd.exitCode("--yes"))
+    t.assertEmittedInOrder("Nothing to clean")
+    assertFalse("fresh-world" in t.raw, t.raw)
+  }
+
+  @Test
   fun `the world of native mode is a dev world too`() {
     write(".propel/native/dev-world/world/level.dat", "level")
     write(".propel/native/seed-world.sha256", "abc")

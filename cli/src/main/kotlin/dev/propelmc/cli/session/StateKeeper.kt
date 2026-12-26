@@ -13,12 +13,15 @@ import dev.propelmc.cli.world.SyncScope
 import java.io.IOException
 
 /** What the next server does not get from the one before it. Each includes those before it. */
-internal enum class StartOver {
+internal enum class StartOver(
+    /** What that is called where the session tells others what it has [SessionRecord.kept]. */
+    val called: String? = null,
+) {
   NOTHING,
 
   /** The data of the plugins that start with the project's. The world and its own data stay. */
-  DEPENDENCIES,
-  EVERYTHING,
+  DEPENDENCIES("data"),
+  EVERYTHING("world"),
 }
 
 /**
@@ -33,9 +36,14 @@ internal class StateKeeper(
     private val problems: Problems,
     startOver: StartOver,
 ) {
-  /** What the next server begins without. Holds until the state has been made ready for one. */
-  var startOver = startOver
-    private set
+  /** Somebody wants [what] to start over, if [isWanted] still says so when it is about to go. */
+  private class Wish(val what: StartOver, val isWanted: () -> Boolean)
+
+  private val wishes = mutableListOf(Wish(startOver) { true })
+
+  /** Whether anything is to start over, which takes another server. */
+  val isToStartOver: Boolean
+    get() = wishes.any { it.what != StartOver.NOTHING }
 
   /**
    * The plugins whose data is kept beside that of the project's, by what the last server was given
@@ -53,14 +61,23 @@ internal class StateKeeper(
     LOST,
   }
 
-  /** Has the next server begin without [what], and without what it was already to begin without. */
-  fun startOverWithout(what: StartOver) {
-    startOver = maxOf(startOver, what)
+  /**
+   * Has the next server begin without [what], and without what it was already to begin without. If
+   * none comes, that ends with [keepTheRest].
+   */
+  fun startOverWithout(what: StartOver, isWanted: () -> Boolean) {
+    wishes += Wish(what, isWanted)
   }
 
-  /** The next server begins with everything after all. */
-  fun keepEverything() {
-    startOver = StartOver.NOTHING
+  /**
+   * Whatever was to start over and has not stays, which is what this returns. **A wish to delete
+   * something is for the reload that it was made for**, and never comes true with a later one that
+   * nobody thinks of it for.
+   */
+  fun keepTheRest(): StartOver {
+    val kept = wishes.maxOfOrNull { it.what } ?: StartOver.NOTHING
+    wishes.clear()
+    return kept
   }
 
   /** The state whose world has been made ready in this session. */
@@ -74,6 +91,7 @@ internal class StateKeeper(
    * may never come, and then what happens on [current] from here on is worth saving.
    */
   fun handOver(current: DevServer?, next: Plan): Boolean {
+    val startOver = wishes.filter { it.isWanted() }.maxOfOrNull { it.what } ?: StartOver.NOTHING
     val newWorld = startOver == StartOver.EVERYTHING
     val isReady = !next.hasCompanion || !newWorld && next.state.isSameWorldAs(prepared)
     // Before the plugin is stopped or a world thrown away for a seed that is not there.
@@ -82,10 +100,10 @@ internal class StateKeeper(
       sayItStays(current)
       return false
     }
-    if (!isReady) prepare(next.state)
+    if (!isReady) prepare(next.state, newWorld)
     // Without the companion a server is given nothing, and nothing has to go.
     if (startOver == StartOver.DEPENDENCIES && next.hasCompanion) forgetDependencies(next)
-    keepEverything()
+    wishes.removeAll { it.what <= startOver || !next.hasCompanion }
     return true
   }
 
@@ -95,8 +113,8 @@ internal class StateKeeper(
           else "The server goes on as it is"
       )
 
-  private fun prepare(state: DevState) {
-    val found = if (startOver == StartOver.EVERYTHING) state.reset() else state.prepare()
+  private fun prepare(state: DevState, newWorld: Boolean) {
+    val found = if (newWorld) state.reset() else state.prepare()
     prepared = state
     when (found) {
       SeedWorldTracker.State.SEEDED ->

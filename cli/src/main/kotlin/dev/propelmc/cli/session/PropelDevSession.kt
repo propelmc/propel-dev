@@ -50,13 +50,19 @@ internal class PropelDevSession(
   private sealed interface Event {
     class Saved(val paths: List<String>) : Event
 
-    class Pressed(val key: Key) : Event
+    /** A key, or the same by a [request] from elsewhere. */
+    class Pressed(val key: Key, val request: SessionRequest.Taken? = null) : Event {
+      fun isWanted() = request?.isWanted ?: true
+    }
   }
 
   /**
    * What has yet to be dealt with. Whoever adds to it or finds it empty says so in the [record].
    */
   private val events = LinkedBlockingQueue<Event>()
+
+  /** What is being dealt with of it, until the session is at rest. */
+  private val taken = mutableListOf<SessionRequest.Taken>()
   private val recipe = ProjectRecipe(options.projectDir, options.recipe, options.eula)
 
   private val watcher =
@@ -228,7 +234,7 @@ internal class PropelDevSession(
         // "Ready" is for all that was saved until then, and what the watcher finds a moment later
         // is still part of the start.
         if (!goesOn) watcher.lookNow()
-        sayDone()
+        sayDone(loop)
       }
     }
   }
@@ -239,15 +245,34 @@ internal class PropelDevSession(
         record?.write(SessionRecord(working = true, doing = step))
       }
 
-  /** Nothing is left to do, unless something has happened meanwhile. */
-  private fun sayDone() =
-      synchronized(events) {
-        if (events.isEmpty()) {
+  /**
+   * Nothing is left to do, unless something has happened meanwhile. Whoever has asked for something
+   * is answered with this, so nothing is deleted for them any more.
+   */
+  private fun sayDone(loop: ReloadLoop) {
+    val kept =
+        synchronized(events) {
+          if (events.isNotEmpty()) return
+          val kept = loop.states.keepTheRest()
+          if (kept != StartOver.NOTHING) latest = latest.copy(kept = kept.called)
           record?.write(latest)
           requireRecord()
           goesOn = true
+          kept
         }
-      }
+    taken.forEach(AutoCloseable::close)
+    taken.clear()
+    sayKept(kept)
+  }
+
+  private fun sayKept(kept: StartOver) {
+    val key = Key.entries.find { it.startsOver == kept && it != Key.SWAP } ?: return
+    ui.status(
+        if (latest.trouble == null) "The ${kept.called} was kept, as nobody waited any more"
+        else
+            "The ${kept.called} was kept. ${key.howToAnywhere} starts it over once this is put right"
+    )
+  }
 
   /** Whoever waits for one in the background to be ready would not hear of it. */
   private fun requireRecord() {
@@ -272,28 +297,22 @@ internal class PropelDevSession(
     }
     val batch = mutableListOf(first).also { events.drainTo(it) }
     val paths = batch.filterIsInstance<Event.Saved>().flatMap { it.paths }.toSet()
-    val keys = batch.filterIsInstance<Event.Pressed>().map { it.key }.toSet()
+    val pressed = batch.filterIsInstance<Event.Pressed>()
+    taken += pressed.mapNotNull { it.request }
     val sorted = recipe.sort(paths)
     val news = sorted.news
-    if (keys.isEmpty() && news.isEmpty()) return sayDone()
+    if (pressed.isEmpty() && news.isEmpty()) return sayDone(loop)
 
-    val changes = Changes(news, sorted.changesServer, force = Key.SWAP in keys)
+    for (one in pressed) loop.states.startOverWithout(one.key.startsOver, one::isWanted)
     round(loop) {
       if (news.isNotEmpty()) change("Change detected: ${shownPaths(options.projectDir, news)}")
-      when {
-        Key.RESET_WORLD in keys -> {
-          change("Starting the world over")
-          loop.startOver(StartOver.EVERYTHING, changes)
-        }
-        Key.RESET_DEPENDENCIES in keys -> {
-          change("New data for the plugins that start with yours")
-          loop.startOver(StartOver.DEPENDENCIES, changes)
-        }
-        else -> {
-          if (changes.force) change("Reloading on a fresh server")
-          loop.reload(changes)
-        }
+      when (pressed.maxOfOrNull { it.key.startsOver }) {
+        StartOver.EVERYTHING -> change("Starting the world over")
+        StartOver.DEPENDENCIES -> change("New data for the plugins that start with yours")
+        StartOver.NOTHING -> change("Reloading on a fresh server")
+        null -> Unit
       }
+      loop.reload(Changes(news, sorted.changesServer, force = pressed.isNotEmpty()))
     }
   }
 
@@ -305,7 +324,6 @@ internal class PropelDevSession(
     try {
       val held = SessionLock.take(project) ?: throw AlreadyRuns(project)
       held.closedAtTheEnd()
-      SessionRequest.entries.forEach { it.take(project) } // Was for one that is gone.
       ui.copyTo(SessionLog(project)::add)
     } catch (e: IOException) {
       throw CommandFailed(INTERNAL, "Cannot write to .propel: ${e.message}").because(e)
@@ -341,10 +359,10 @@ internal class PropelDevSession(
   /** For another command, which hears nothing if the record is not to be trusted. */
   private fun look(): Boolean {
     watcher.lookNow()
-    val project = options.projectDir
-    for (request in SessionRequest.entries.filter { it.take(project) }) {
-      if (request.key != null) happened(Event.Pressed(request.key))
-      else {
+    for (one in SessionRequest.takeAll(options.projectDir)) {
+      val key = one.request.key
+      if (key != null) happened(Event.Pressed(key, one))
+      else if (!isAskedToEnd) {
         isAskedToEnd = true
         Thread(endProgram, "session-stop-asked").apply { isDaemon = true }.start()
       }

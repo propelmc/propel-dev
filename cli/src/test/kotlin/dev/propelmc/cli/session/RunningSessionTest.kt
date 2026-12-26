@@ -25,7 +25,13 @@ internal class RunningSessionTest : SessionTestBase() {
 
   private fun refusal(act: () -> Unit) = assertThrows(NoServerException::class.java, act)
 
-  private fun requests() = file(".propel").list().orEmpty().filter { it in SessionRequest.FILES }
+  private fun requests() = file(".propel").list().orEmpty().filter { SessionRequest.of(it) != null }
+
+  private fun takeStop() =
+      assertEquals(
+          listOf(SessionRequest.STOP),
+          SessionRequest.takeAll(project).onEach { it.close() }.map { it.request },
+      )
 
   /** The program ends once its session has. */
   private fun <T> meanwhile(ask: RunningSession.() -> T): CompletableFuture<T> =
@@ -108,13 +114,12 @@ internal class RunningSessionTest : SessionTestBase() {
   @Test
   fun `of several reloads at once, the one that takes the most away is not lost`() {
     beginWithData()
-    SessionRequest.RELOAD.leave(project)
-    SessionRequest.FRESH_DATA.leave(project)
-    val answers =
-        listOf(SessionRequest.FRESH_WORLD, SessionRequest.RELOAD, SessionRequest.FRESH_DATA).map {
-          meanwhile { reload(it) }
-        }
-    for (answer in answers) assertNull(answer.soon().trouble)
+    val kinds = listOf(SessionRequest.FRESH_WORLD, SessionRequest.RELOAD, SessionRequest.FRESH_DATA)
+    val answers = (kinds + kinds).map { meanwhile { reload(it) } }
+    for (answer in answers) {
+      assertNull(answer.soon().trouble)
+      assertNull(answer.soon().kept)
+    }
     assertSaid("Starting the world over")
     assertEquals(emptySet<String>(), stateOf() intersect setOf(HOUSE, SHOP, TRAIN))
     assertEquals(emptyList<String>(), requests())
@@ -124,11 +129,128 @@ internal class RunningSessionTest : SessionTestBase() {
   fun `a new world that does not build deletes nothing, and says so`() {
     beginWithData()
     gradle.compiles = false
-    val refusal = refusal { other.reload(SessionRequest.FRESH_WORLD) }
-    assertEquals("build_failed", refusal.problem.code)
+    for ((request, what) in
+        listOf(SessionRequest.FRESH_WORLD to "world", SessionRequest.FRESH_DATA to "data")) {
+      val refusal = refusal { other.reload(request) }
+      assertEquals("build_failed", refusal.problem.code)
+      val said = "The $what was kept: ask again once that is put right"
+      assertTrue(refusal.hint.endsWith("ago. $said"), refusal.hint)
+      assertEquals(what, other.now().kept)
+    }
     gradle.compiles = true
-    other.reload()
+    assertNull(other.reload().kept)
     assertEquals(setOf(HOUSE, SHOP, TRAIN), stateOf() intersect setOf(HOUSE, SHOP, TRAIN))
+  }
+
+  /** It would otherwise be gone with a later save, when nobody thinks of it any more. */
+  @Test
+  fun `a new world that does not build deletes nothing later, either, where no server runs`() {
+    beginWithData()
+    other.reload()
+    round(WAITING) { host.live!!.end() }
+    gradle.compiles = false
+    val refusal = refusal { other.reload(SessionRequest.FRESH_WORLD) }
+    assertEquals(
+        "The next save starts another server. " +
+            "The world was kept: ask again once that is put right",
+        refusal.hint,
+    )
+    gradle.compiles = true
+    round(WATCHING) { save(1, "fixed") }
+    assertEquals(setOf(HOUSE, SHOP, TRAIN), stateOf() intersect setOf(HOUSE, SHOP, TRAIN))
+  }
+
+  // ── For as long as somebody waits ───────────────────────────────────
+
+  /** Has the session take whatever there is. */
+  private fun look() {
+    val port = checkNotNull(SessionRecord.read(project)?.port)
+    assertEquals(LookRequests.Answer.LOOKED, LookRequests.ask(port, 1_000))
+  }
+
+  @Test
+  fun `whoever breaks it off during the build keeps the world`() {
+    beginWithData()
+    val before = host.live?.id
+    val gate = CountDownLatch(1)
+    gradle.duringBuild = { gate.await() }
+    val request = SessionRequest.FRESH_WORLD.leave(project)
+    look()
+    assertTrue(request.isTaken)
+    request.close()
+    gate.countDown()
+    val session = other.ready()
+    assertNotEquals(before, session.server)
+    assertEquals("world", session.kept)
+    assertSaid("The world was kept, as nobody waited any more")
+    assertEquals(setOf(HOUSE, SHOP, TRAIN), stateOf() intersect setOf(HOUSE, SHOP, TRAIN))
+    assertNull(other.reload().kept)
+  }
+
+  @Test
+  fun `one whose time is over has said that it goes on`() {
+    beginWithData()
+    val gate = CountDownLatch(1)
+    gradle.duringBuild = { gate.await() }
+    val refusal = refusal { other.reload(SessionRequest.FRESH_WORLD, TimeLimit(300)) }
+    assertEquals("timeout", refusal.problem.code)
+    gate.countDown()
+    assertNull(other.ready().kept)
+    assertEquals(emptySet<String>(), stateOf() intersect setOf(HOUSE, SHOP, TRAIN))
+  }
+
+  /** The save that puts it right may be faster than the build that fails. */
+  @Test
+  fun `whoever is still waiting gets the new world with the next build`() {
+    beginWithData()
+    gradle.compiles = false
+    val gate = CountDownLatch(1)
+    gradle.duringBuild = { gate.await() }
+    val answer = meanwhile { reload(SessionRequest.FRESH_WORLD) }
+    awaiting("the build") { gradle.calls.count { it == "metadataFast" } == 2 }
+    gradle.duringBuild = { gradle.compiles = true }
+    save(2)
+    look()
+    gate.countDown()
+    assertNull(answer.soon().trouble)
+    assertSaid("Build failed")
+    assertEquals(emptySet<String>(), stateOf() intersect setOf(HOUSE, SHOP, TRAIN))
+  }
+
+  /** No time tells: a clock may jump, and a session may be suspended for as long as it likes. */
+  @Test
+  fun `what nobody waits for counts for nothing, whatever its time`() {
+    beginWithData()
+    val now = System.currentTimeMillis()
+    val old = SessionRequest.FRESH_WORLD.leave(project)
+    val day = 86_400_000L
+    for (time in listOf(now, now - day, now + day)) {
+      write(".propel/session.fresh-world.$time", "").setLastModified(time)
+      write(".propel/session.stop.$time", "").setLastModified(time)
+    }
+    old.close()
+    assertNull(other.now().kept)
+    assertEquals(emptyList<String>(), requests())
+    assertNotSaid("Starting the world over")
+    assertTrue(SessionLock.isHeld(project))
+
+    val waiting = SessionRequest.FRESH_WORLD.leave(project)
+    file(".propel")
+        .listFiles()
+        .orEmpty()
+        .single { SessionRequest.of(it.name) != null }
+        .let { assertTrue(it.setLastModified(now - day)) }
+    assertNull(other.ready().kept)
+    waiting.close()
+    assertEquals(emptySet<String>(), stateOf() intersect setOf(HOUSE, SHOP, TRAIN))
+  }
+
+  @Test
+  fun `one that cannot be read keeps nobody else waiting`() {
+    beginAndWatch()
+    write(".propel/session.reload.odd/file", "")
+    assertEquals(host.live?.id, other.now().server)
+    assertNull(other.reload().trouble)
   }
 
   /** As one of an older version, whose answer is not to be taken for a yes. */
@@ -244,8 +366,8 @@ internal class RunningSessionTest : SessionTestBase() {
 
   @Test
   fun `what was asked of a session that is gone is not for the next one`() {
-    write(".propel/session.stop", "")
-    write(".propel/session.reload", "")
+    write(".propel/session.stop.1", "")
+    write(".propel/session.reload.1", "")
     beginAndWatch()
     assertEquals(host.live?.id, other.now().server)
     assertEquals(emptyList<String>(), requests())
@@ -260,7 +382,7 @@ internal class RunningSessionTest : SessionTestBase() {
       SessionRecord.Keeper(project, ui, server.localPort).write(SessionRecord(server = "x"))
       val end = CompletableFuture.runAsync {
         server.accept().use {
-          assertTrue(SessionRequest.STOP.take(project))
+          takeStop()
           // The next one has begun by the time that anybody looks.
           write(".propel/session.json", """{"working":true,"pid":1}""")
           lock.close()
@@ -279,7 +401,7 @@ internal class RunningSessionTest : SessionTestBase() {
       keeper.write(SessionRecord(working = true))
       val end = CompletableFuture.runAsync {
         server.accept().use {
-          assertTrue(SessionRequest.STOP.take(project))
+          takeStop()
           keeper.write(SessionRecord(startProblem = RoundProblem("build_failed", "no")))
           lock.close()
         }

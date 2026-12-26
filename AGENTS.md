@@ -436,6 +436,12 @@ The README has them for the user, under "Switches for trouble".
   (`started`), so that no script ends the session that somebody has open in a terminal.
 - **A request to a session is done or refused, never taken for another one.** `ask` has made sure that the
   session took its file. A round deals with all that came at once, and the one that takes the most away wins.
+- **A request counts for as long as somebody waits for it, and for nothing later.** `reload --fresh-world`
+  deletes a world. So its program holds a lock on the request's file, which the system lets go of however the
+  program ends. The session asks for that when it takes the file and once more when the world is about to go
+  (`StateKeeper.handOver`). No clock tells it, as that may jump, and a session may be suspended for hours. By
+  the time that a session is at rest, whoever asked has the answer: what did not start over by then is kept,
+  and said to be (`kept`). That holds for the keys and for `propel dev --fresh-world` as well.
 - **One load per server**, of the plugin and of each that waits for it. There is no unload, and there
   must not be one.
 - **What the JVM holds in the snapshot is the same in every server restored from it.** Think of this
