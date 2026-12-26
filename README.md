@@ -315,7 +315,8 @@ is over it goes on, and `status` tells whether something was kept.
 | `logs -f`                | go on with new lines until the session ends                                |
 | `logs --tail N`          | only the last N lines                                                      |
 
-When `--timeout` is over, the exit code is 10, and the message says what the session is still doing.
+When `--timeout` is over, the exit code is 10, and the message says what the session is still doing, or that
+it does not answer.
 
 What the session says is in `.propel/session.log`, up to 10 MB of it, until the next session begins.
 

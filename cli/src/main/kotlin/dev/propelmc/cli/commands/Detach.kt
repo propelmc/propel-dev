@@ -77,7 +77,7 @@ internal class Detach(
     val session = RunningSession(projectDir)
     return try {
       spin("Waiting for the 'propel dev' that runs here...") {
-        val missing = SessionOptions.missing(asked, session.now().options)
+        val missing = SessionOptions.missing(asked, session.now(limit).options)
         if (missing.isNotEmpty()) throw notWith(missing)
         session.ready(limit)
       }

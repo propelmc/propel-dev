@@ -3,6 +3,7 @@ package dev.propelmc.cli.session
 import dev.propelmc.cli.config.HumanDuration
 import dev.propelmc.cli.propel.PropelApiException
 import dev.propelmc.cli.util.Platform
+import dev.propelmc.cli.util.ProcessIds
 import dev.propelmc.cli.util.TimeLimit
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -38,17 +39,28 @@ internal class NoServerException(
       )
     }
 
-    /** It is suspended, or stuck, or cannot write its [SessionRecord], or is of another version. */
-    fun silentSession(pid: Long?): NoServerException {
-      val kill = if (Platform.isWindows) "taskkill /F /PID" else "kill -9"
-      return NoServerException(
-          RoundProblem(
-              PropelApiException.NOT_FOUND,
-              "The 'propel dev' of this project does not answer",
-          ),
-          "Go on with it if it is suspended, or " +
-              if (pid == null) "stop it and start it again" else "end it with '$kill $pid'",
-      )
+    /**
+     * It is suspended, or stuck, or cannot write its [SessionRecord], or is of another version. Or
+     * it runs where nobody gets from here, and there its process id is somebody else's.
+     */
+    fun silentSession(last: SessionRecord?, limit: TimeLimit = TimeLimit()): NoServerException {
+      val who = "The 'propel dev' of this project"
+      val problem =
+          if (!limit.isOver) RoundProblem(PropelApiException.NOT_FOUND, "$who does not answer")
+          else {
+            val within = HumanDuration(limit.ms ?: 0)
+            RoundProblem(PropelApiException.TIMEOUT, "$who did not answer within $within")
+          }
+      val lost = "What changed in its world since the last reload is lost then"
+      val hint =
+          if (last != null && ProcessIds.isHere(last.pid, last.pidSince)) {
+            val kill = if (Platform.isWindows) "taskkill /F /PID" else "kill -9"
+            "Go on with it if it is suspended, or end it with '$kill ${last.pid}'. $lost"
+          } else {
+            "It may be suspended, or run in a container or on another machine. " +
+                "Go on with it there, or kill it. $lost"
+          }
+      return NoServerException(problem, hint)
     }
 
     fun stillWorking(session: SessionRecord, limit: TimeLimit) =
@@ -71,17 +83,21 @@ internal class RunningSession(
     private val answerMs: Long = LookRequests.ANSWER_MS,
 ) {
   /** What the session says once it has looked for changes that nobody has told it of. */
-  fun now(): SessionRecord = ofSession {
-    if (hasLooked(it)) SessionRecord.read(projectDir) else null
-  }
+  fun now(limit: TimeLimit = TimeLimit()): SessionRecord =
+      ofSession(limit) { if (hasLooked(it, limit)) SessionRecord.read(projectDir) else null }
 
   /** The same once it is done with all that it found, or is still at it when [limit] is over. */
   fun atRest(limit: TimeLimit = TimeLimit()): SessionRecord {
     while (true) {
-      val session = now()
-      if (!session.working || limit.isOver) return session
+      var session = now(limit)
+      if (!session.working) return session
       // The next look tells what was saved meanwhile, and that the session is still alive.
-      until(minOf(WORK_MS, limit.leftMs)) { !lastSaid().working }
+      val isAtRest =
+          until(minOf(WORK_MS, limit.leftMs)) {
+            session = lastSaid()
+            !session.working
+          }
+      if (!isAtRest && limit.isOver) return session
     }
   }
 
@@ -107,7 +123,7 @@ internal class RunningSession(
   ): SessionRecord {
     requireSession()
     how.leave(projectDir).use { request ->
-      ask(request)
+      ask(request, limit)
       val session = atRest(limit)
       if (session.working) request.leaveToSession()
       return onServer(session, limit)
@@ -127,14 +143,14 @@ internal class RunningSession(
     val asked =
         try {
           requireSession()
-          SessionRequest.STOP.leave(projectDir).use(::ask)
+          SessionRequest.STOP.leave(projectDir).use { ask(it, TimeLimit()) }
         } catch (e: NoServerException) {
           // It may just have ended by itself, or for somebody else.
           if (SessionLock.isHeld(projectDir)) throw e
           return End(isNew = false)
         }
     if (!until(END_MS) { !SessionLock.isHeld(projectDir) }) {
-      throw NoServerException.silentSession(asked.pid)
+      throw NoServerException.silentSession(asked)
     }
     // One whose world is saved leaves nothing, or only why it never was ready.
     val left = SessionRecord.read(projectDir)?.takeIf { it.pid == asked.pid }
@@ -148,13 +164,13 @@ internal class RunningSession(
   }
 
   /** The session knows of it once this returns, which is what it said before. */
-  private fun ask(request: SessionRequest.Left): SessionRecord {
+  private fun ask(request: SessionRequest.Left, limit: TimeLimit): SessionRecord {
     var asked: SessionRecord? = null
     try {
-      return ofSession {
+      return ofSession(limit) {
         asked = it
         // One of an older version looks as well, and leaves what it doesn't know.
-        it.takeIf { hasLooked(it) && request.isTaken }
+        it.takeIf { hasLooked(it, limit) && request.isTaken }
       }
     } catch (e: NoServerException) {
       // One that ends may be gone before it can answer.
@@ -162,24 +178,31 @@ internal class RunningSession(
     }
   }
 
-  private fun hasLooked(session: SessionRecord): Boolean =
-      when (session.port?.let { LookRequests.ask(it, answerMs) }) {
-        LookRequests.Answer.LOOKED -> true
-        LookRequests.Answer.SILENCE -> throw NoServerException.silentSession(session.pid)
-        else -> false
-      }
+  private fun hasLooked(session: SessionRecord, limit: TimeLimit): Boolean {
+    val port = session.port ?: return false
+    // One that is well has a moment for it, also when there is no more of the time.
+    val patienceMs = minOf(answerMs, maxOf(limit.leftMs, LAST_LOOK_MS))
+    return when (LookRequests.ask(port, patienceMs)) {
+      LookRequests.Answer.LOOKED -> true
+      LookRequests.Answer.SILENCE -> throw NoServerException.silentSession(session, limit)
+      LookRequests.Answer.NOBODY -> false
+    }
+  }
 
   /** What the session says. It may have only just begun, or be about to say something else. */
-  private fun lastSaid(): SessionRecord = ofSession { it }
+  private fun lastSaid(): SessionRecord = ofSession(TimeLimit()) { it }
 
-  private fun ofSession(ask: (SessionRecord) -> SessionRecord?): SessionRecord {
+  private fun ofSession(
+      limit: TimeLimit,
+      ask: (SessionRecord) -> SessionRecord?,
+  ): SessionRecord {
     var answer: SessionRecord? = null
-    until(NEWS_MS) {
+    until(minOf(NEWS_MS, limit.leftMs)) {
       requireSession()
       answer = SessionRecord.read(projectDir)?.let(ask)
       answer != null
     }
-    return answer ?: throw NoServerException.silentSession(SessionRecord.read(projectDir)?.pid)
+    return answer ?: throw NoServerException.silentSession(SessionRecord.read(projectDir), limit)
   }
 
   private fun requireSession() {
@@ -201,6 +224,7 @@ internal class RunningSession(
   private companion object {
     const val LOOK_MS = 50L
     const val WORK_MS = 5_000L
+    const val LAST_LOOK_MS = 500L
     val LIMITS = SessionLimits()
 
     /** The session looks that often, and may have to ask Propel then. */

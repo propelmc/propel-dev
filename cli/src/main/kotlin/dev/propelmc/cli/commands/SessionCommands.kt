@@ -60,8 +60,9 @@ internal class StatusCommand(ui: TerminalUI, environment: PropelEnvironment) :
   override fun help(context: Context) = "Show whether the session is ready, and where to join"
 
   override fun act() {
+    val limit = TimeLimit(timeout)
     val waits = wait || timeout != null
-    tell(SessionState(withSession { if (waits) ready(TimeLimit(timeout)) else now() }))
+    tell(SessionState(withSession { if (waits) ready(limit) else now() }))
   }
 }
 

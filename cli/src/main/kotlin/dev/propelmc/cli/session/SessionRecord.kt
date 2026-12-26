@@ -6,6 +6,7 @@ import com.google.gson.JsonParseException
 import dev.propelmc.cli.commands.CleanCommand
 import dev.propelmc.cli.propel.PropelApiException
 import dev.propelmc.cli.ui.TerminalUI
+import dev.propelmc.cli.util.ProcessIds
 import dev.propelmc.cli.util.formatAge
 import dev.propelmc.cli.util.replaceFile
 import java.io.File
@@ -38,6 +39,11 @@ internal data class SessionRecord(
     val port: Int? = null,
     /** The session's own process. */
     val pid: Long? = null,
+    /**
+     * When that began, in milliseconds since 1970. It tells the process from another one with the
+     * same [pid], as in a container, or later.
+     */
+    val pidSince: Long? = null,
     /** What it is at while it is [working], once there is something to say of that. */
     val doing: String? = null,
     /** What it was started with ([SessionOptions]). */
@@ -79,7 +85,9 @@ internal data class SessionRecord(
       private val replace: (target: Path, write: (Path) -> Unit) -> Unit = ::replaceFile,
   ) : AutoCloseable {
     private val file = fileIn(projectDir)
-    private val own = SessionRecord(port = port, pid = ProcessHandle.current().pid())
+    private val own = ProcessHandle.current()
+    private val always =
+        SessionRecord(port = port, pid = own.pid(), pidSince = ProcessIds.beganAt(own))
     private var hasWarned = false
 
     /** Why the file does not have what was last [write]n, or null when it does. */
@@ -94,7 +102,15 @@ internal data class SessionRecord(
     fun write(record: SessionRecord) {
       if (!record.working) options = options?.let(SessionOptions::afterTheStart)
       try {
-        val text = gson.toJson(record.copy(port = own.port, pid = own.pid, options = options))
+        val text =
+            gson.toJson(
+                record.copy(
+                    port = always.port,
+                    pid = always.pid,
+                    pidSince = always.pidSince,
+                    options = options,
+                )
+            )
         patiently { replace(file) { Files.writeString(it, text) } }
         failure = null
       } catch (e: IOException) {

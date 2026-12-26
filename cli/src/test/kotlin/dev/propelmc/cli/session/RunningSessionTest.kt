@@ -88,7 +88,7 @@ internal class RunningSessionTest : SessionTestBase() {
     val session = other.now()
     assertEquals(
         SessionRecord(problem = session.problem, port = session.port, pid = session.pid),
-        session.copy(options = null),
+        session.copy(options = null, pidSince = null),
     )
   }
 
@@ -488,7 +488,54 @@ internal class RunningSessionTest : SessionTestBase() {
       SessionRecord.Keeper(project, ui, nobodyAccepts.localPort).write(SessionRecord(server = "x"))
       val refusal = refusal { RunningSession(project, 100).stop() }
       assertTrue("does not answer" in refusal.problem.message)
-      assertTrue("${ProcessHandle.current().pid()}" in refusal.hint, refusal.hint)
+      val pid = ProcessHandle.current().pid()
+      assertTrue(
+          Regex("or end it with '.* $pid'\\. What").containsMatchIn(refusal.hint),
+          refusal.hint,
+      )
+      assertTrue("since the last reload is lost" in refusal.hint, refusal.hint)
+    }
+    lock.close()
+    assertEquals(emptyList<String>(), requests())
+  }
+
+  /** Whoever does what the hint says would end a program that has nothing to do with it. */
+  @Test
+  fun `the process of one in a container is not named, as that may be anybody's here`() {
+    val lock = checkNotNull(SessionLock.take(project))
+    val own = ProcessHandle.current()
+    val began = own.info().startInstant().get().toEpochMilli()
+    val nobody = 4_194_305L // More than any system has.
+    val others = listOf(own.pid() to began - 60_000, own.pid() to null, nobody to began)
+    loopbackServer().use { nobodyAccepts ->
+      for ((pid, since) in others) {
+        val port = nobodyAccepts.localPort
+        val json = """{"server":"x","port":$port,"pid":$pid,"pid_since":$since}"""
+        write(".propel/session.json", json)
+        val hint = refusal { RunningSession(project, 100).now() }.hint
+        assertTrue("run in a container or on another machine" in hint, hint)
+        assertTrue("since the last reload is lost" in hint, hint)
+        assertFalse("$pid" in hint, hint)
+      }
+    }
+    lock.close()
+  }
+
+  @Test
+  fun `one that is suspended takes no more time than it is given`() {
+    val lock = checkNotNull(SessionLock.take(project))
+    loopbackServer().use { nobodyAccepts ->
+      SessionRecord.Keeper(project, ui, nobodyAccepts.localPort).write(SessionRecord(server = "x"))
+      for (ask in listOf<(TimeLimit) -> Unit>({ other.ready(it) }, { other.reload(limit = it) })) {
+        val began = System.nanoTime()
+        val refusal = refusal { ask(TimeLimit(700)) }
+        assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began) in 700..3_000)
+        assertEquals("timeout", refusal.problem.code)
+        val said = "The 'propel dev' of this project did not answer within 700ms"
+        assertEquals(said, refusal.problem.message)
+      }
+      file(".propel/session.json").delete() // Nor one that has yet to say anything.
+      assertEquals("timeout", refusal { other.ready(TimeLimit(300)) }.problem.code)
     }
     lock.close()
     assertEquals(emptyList<String>(), requests())
