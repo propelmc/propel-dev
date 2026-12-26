@@ -8,7 +8,7 @@ import dev.propelmc.cli.propel.Snapshot
 import java.nio.file.Path
 
 /** What a warm-up came to. [alreadyWarm]: whether nothing had to be built. */
-internal class WarmResult(val snapshot: String, val alreadyWarm: Boolean)
+internal class WarmResult(val snapshot: Snapshot, val alreadyWarm: Boolean)
 
 /**
  * The bare server that all projects with the same one start from. Everybody who looks for it or has
@@ -70,9 +70,9 @@ internal class LayerZero(
       onProgress: (BuildProgress) -> Unit = {},
   ): WarmResult {
     find(client, order)?.let {
-      return WarmResult(it.id, alreadyWarm = true)
+      return WarmResult(it, alreadyWarm = true)
     }
     val built = build(client, order, onProgress)
-    return WarmResult(built.id, alreadyWarm = built.cached)
+    return WarmResult(built, alreadyWarm = built.cached)
   }
 }

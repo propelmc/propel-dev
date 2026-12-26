@@ -480,7 +480,10 @@ The README has them for the user, under "Switches for trouble".
   time, which costs a session time and nothing else. A jar from it is used only if its digest is right,
   and goes after a month if no request that is remembered came to it.
 - **`warmup_join` is left to the recipe**, and so to Propel's default, which spares the first player
-  the wait. In layers it is part of layer 0, and nobody waits for it again.
+  the wait. In layers it is part of layer 0, and nobody waits for it again. If that player could not
+  log in, Propel makes the snapshot all the same and says so in it (`warmup_join.problem`), also in one
+  taken from its server. A session passes each such text on once, as it is, for any snapshot it uses,
+  and so does `propel dev warm`.
 - **Layer 0 knows nothing of the project but its server.** What gets into it makes another one for each
   project, and has Paper start for each.
 - **Nothing is in layer 1 that its name does not tell.** A jar that changes while it is sent makes none.

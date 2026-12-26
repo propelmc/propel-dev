@@ -69,17 +69,19 @@ class WarmCommandTest : RenderTestBase() {
     val (again, told) = newCommand()
     assertEquals(0, again.exitCode())
     told.assertEmittedInOrder("The snapshot is there already")
+    assertFalse(told.writes.any { "test player" in it }, "${told.writes}")
     assertEquals(1, host.recipes.size)
     assertEquals(recipe, file("propel.toml").readText())
     assertEquals(listOf("propel.toml"), canonicalTempDir.list()!!.toList())
   }
 
   @Test
-  fun `with -q only the result is said`() {
+  fun `with -q only the result is said, and that no test player could log in`() {
+    host.joinProblem = "Members only"
     writeRecipe()
     val (cmd, t) = newCommand()
     assertEquals(0, cmd.exitCode("-q"))
-    t.assertEmittedInOrder("Snapshot ready")
+    t.assertEmittedInOrder("Snapshot ready", "⚠  Snapshot made without a test player: Members only")
     assertFalse(t.writes.any { "Server:" in it }, "${t.writes}")
   }
 

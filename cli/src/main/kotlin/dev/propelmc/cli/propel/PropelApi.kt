@@ -147,7 +147,18 @@ internal data class Snapshot(
     val guest: Guest = Guest(),
     val fingerprint: Fingerprint = Fingerprint(),
     val stats: Stats = Stats(),
+    val warmupJoin: WarmupJoin? = null,
 ) {
+  /**
+   * For the user, when Propel could log no test player in before it took this snapshot, and has
+   * made it all the same: why, what it costs them, and how to do without on purpose. A checkpoint
+   * has that of the snapshot its server is from.
+   */
+  val joinWarning: String?
+    get() = warmupJoin?.problem?.let { "Snapshot made without a test player: $it" }
+
+  data class WarmupJoin(val problem: String? = null)
+
   data class Guest(val server: Server = Server())
 
   /** The server as it came out: [build] is there also where the recipe named none. */
