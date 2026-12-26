@@ -87,8 +87,8 @@ internal class PropelDevSession(
   @Volatile private var isAskedToEnd = false
   @Volatile private var host: ServerHost? = null
 
-  /** Whether all that happened in the world is here, or nothing did. */
-  @Volatile private var isWorldSaved = true
+  /** Why not all that happened in the world is here. Null when it is, or when nothing did. */
+  @Volatile private var lostWorld: RoundProblem? = null
 
   /**
    * Whether it waits for the next save when a round comes to nothing. One in the background only
@@ -105,7 +105,7 @@ internal class PropelDevSession(
   /** Null until the project is this session's. Written to by whoever holds the lock of [events]. */
   private var record: SessionRecord.Keeper? = null
 
-  /** What the last round has come to, or the end. */
+  /** What the last round has come to. */
   private var latest = SessionRecord()
 
   /** Everything to let go of at the end, the last one first. */
@@ -160,7 +160,7 @@ internal class PropelDevSession(
     }
     // Only then, or the session would take the build for a failed one.
     services.gradle.cancel()
-    if (finished.await(services.limits.shutdownMs, TimeUnit.MILLISECONDS)) return isWorldSaved
+    if (finished.await(services.limits.shutdownMs, TimeUnit.MILLISECONDS)) return lostWorld == null
     val kill = Thread({ host?.killAll() }, "session-last-kill").apply { isDaemon = true }
     kill.start()
     kill.join(services.limits.lastKillMs)
@@ -207,10 +207,11 @@ internal class PropelDevSession(
     readKeys()
     // Before anything else goes, the world is saved and the server ended.
     AutoCloseable {
-          isWorldSaved = false
-          latest = SessionRecord()
-          isWorldSaved = loop.close()
-          latest = SessionRecord(problem = loop.problem?.takeIf { it.isAboutTheWorld })
+          lostWorld = RoundProblem.WORLD_LOST
+          val isSaved = loop.close()
+          lostWorld =
+              if (isSaved) null
+              else loop.problem?.takeIf { it.isAboutTheWorld } ?: RoundProblem.WORLD_LOST
         }
         .closedAtTheEnd()
     round(loop) {
@@ -343,9 +344,8 @@ internal class PropelDevSession(
     record = keeper
     // What is left behind is for `propel dev stop`, and for whoever asks what became of the start.
     AutoCloseable {
-          val why = startProblem
-          if (why != null) keeper.write(SessionRecord(startProblem = why))
-          else if (isWorldSaved) keeper.close() else keeper.write(latest)
+          if (startProblem == null && lostWorld == null) keeper.close()
+          else keeper.write(SessionRecord(problem = lostWorld, startProblem = startProblem))
         }
         .closedAtTheEnd()
     sayWorking()

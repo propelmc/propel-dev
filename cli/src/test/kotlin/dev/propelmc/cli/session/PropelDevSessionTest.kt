@@ -303,6 +303,23 @@ internal class PropelDevSessionTest : SessionTestBase() {
     assertNull(SessionRecord.read(project), "it was ended")
   }
 
+  /** The first build was fine, and one that a save has begun meanwhile is not. */
+  @Test
+  fun `one that never was ready can still lose its world, and says both`() {
+    host.behavior = FakeCompanion.Behavior(ignores = "pullDelta")
+    host.buildGate = CountDownLatch(1)
+    val session = begin(isTty = false, inBackground = true)
+    awaiting("a snapshot") { SessionRecord.read(project)?.doing == "Preparing the snapshot" }
+    gradle.compiles = false
+    save(1, "added")
+    host.buildGate.countDown()
+    session.thread.join(patienceMs)
+    assertEquals("build_failed", (session.failure as? CommandFailed)?.code)
+    val left = SessionRecord.read(project)
+    assertEquals("build_failed", left?.startProblem?.code)
+    assertEquals("flush_failed", left?.problem?.code)
+  }
+
   @Test
   fun `the key for the other plugins' data is told where there are any`() {
     val running = beginAndWatch()

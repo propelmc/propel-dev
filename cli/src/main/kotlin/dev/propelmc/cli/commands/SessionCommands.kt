@@ -98,11 +98,11 @@ internal class StopCommand(ui: TerminalUI, environment: PropelEnvironment) :
 
   /** Nothing runs afterwards, which is what was asked for. So that nothing ran is no failure. */
   override fun act() {
-    val runs = SessionLock.isHeld(projectDir)
-    if (runs) withSession { stop() }?.let { throw CommandFailed(it.code, it.message) }
+    val end = withSession { stop() }
+    end.lostWorld?.let { throw CommandFailed(it.code, it.message) }
     when {
-      inJson -> ui.data(JsonObject().apply { addProperty("stopped", runs) }.toString())
-      runs -> ui.block { success("The session has ended, and its world is saved") }
+      inJson -> ui.data(JsonObject().apply { addProperty("stopped", end.isNew) }.toString())
+      end.isNew -> ui.block { success("The session has ended, and its world is saved") }
       else -> ui.status("No 'propel dev' is running in this project")
     }
   }

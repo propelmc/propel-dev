@@ -61,7 +61,7 @@ internal class BackgroundSessionTest {
     assertTrue(process(session).isAlive)
     assertEquals(session, RunningSession(project).now())
 
-    assertNull(RunningSession(project).stop())
+    assertNull(RunningSession(project).stop().lostWorld)
     process(session).onExit().get(PATIENCE_S, TimeUnit.SECONDS)
   }
 

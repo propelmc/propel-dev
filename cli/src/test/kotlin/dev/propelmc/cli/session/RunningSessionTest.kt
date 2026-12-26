@@ -1,6 +1,7 @@
 package dev.propelmc.cli.session
 
 import dev.propelmc.cli.testing.FakeCompanion
+import dev.propelmc.cli.testing.FakePropelHost
 import dev.propelmc.cli.testing.SessionTestBase
 import dev.propelmc.cli.testing.freePort
 import dev.propelmc.cli.testing.loopbackServer
@@ -321,7 +322,9 @@ internal class RunningSessionTest : SessionTestBase() {
   @Test
   fun `a stop ends it as Ctrl-C does, and returns once that is done`() {
     beginAndWatch()
-    assertNull(other.stop())
+    val end = other.stop()
+    assertTrue(end.isNew)
+    assertNull(end.lostWorld)
     assertFalse(SessionLock.isHeld(project))
     assertNull(host.live)
     assertSaid("Ended by 'propel dev stop'")
@@ -335,7 +338,7 @@ internal class RunningSessionTest : SessionTestBase() {
     host.buildGate = CountDownLatch(1)
     begin()
     awaiting("a session") { SessionRecord.read(project)?.working == true }
-    assertNull(meanwhile { stop() }.soon())
+    assertNull(meanwhile { stop() }.soon().lostWorld)
     assertFalse(SessionLock.isHeld(project))
   }
 
@@ -343,7 +346,7 @@ internal class RunningSessionTest : SessionTestBase() {
   fun `a stop says that the world could not be saved`() {
     host.behavior = FakeCompanion.Behavior(pullProblem = "no room")
     beginAndWatch()
-    val problem = checkNotNull(other.stop())
+    val problem = checkNotNull(other.stop().lostWorld)
     assertEquals("flush_failed", problem.code)
     assertTrue("no room" in problem.message, problem.message)
     // What is left of it is of a session that is over.
@@ -353,14 +356,74 @@ internal class RunningSessionTest : SessionTestBase() {
     assertNull(other.now().trouble)
   }
 
+  /** The save has the next round begin, which then finds no server any more. */
+  @Test
+  fun `a stop says that the world is lost when a save had found the crash first`() {
+    beginAndWatch()
+    val gate = CountDownLatch(1)
+    gradle.compiles = false
+    gradle.duringBuild = { gate.await() }
+    save(1, "added")
+    look()
+    awaiting("the build") { gradle.calls.count { it == "metadataFast" } == 2 }
+    host.live!!.end()
+    save(2, "added")
+    look()
+    gate.countDown()
+    assertEquals("build_failed", other.atRest().problem?.code)
+    assertSaid("The server has stopped unexpectedly")
+    assertSaid("What changed in the world since the last reload is lost")
+    assertNotSaid("The next save starts a new server") // As it does when nothing else is going on.
+    assertEquals("flush_failed", other.stop().lostWorld?.code)
+  }
+
+  @Test
+  fun `a stop says that the world is lost when the last server did not give it`() {
+    host.behavior = FakeCompanion.Behavior(ignores = "pullDelta")
+    beginAndWatch()
+    host.resetProblem = FakePropelHost.Problem("internal", "no")
+    round(WAITING) { save(1, "added") }
+    assertNull(host.live)
+    assertEquals("flush_failed", other.stop().lostWorld?.code)
+    // The next one has all that there still is.
+    host.resetProblem = null
+    host.behavior = FakeCompanion.Behavior()
+    beginAndWatch()
+    round(WAITING) { host.live!!.end() }
+    round(WATCHING) { save(2, "added") }
+    assertNull(other.stop().lostWorld)
+  }
+
+  /** Two that stop it at once, or it ends by itself just then. */
+  @Test
+  fun `a stop that comes too late has nothing to do`() {
+    for (left in listOf(null, SessionRecord(startProblem = RoundProblem("build_failed", "no")))) {
+      val lock = checkNotNull(SessionLock.take(project))
+      loopbackServer().use { server ->
+        val keeper = SessionRecord.Keeper(project, ui, server.localPort)
+        keeper.write(SessionRecord(server = "x"))
+        val end = CompletableFuture.runAsync {
+          server.accept().use {
+            if (left == null) keeper.close() else keeper.write(left)
+            lock.close()
+          }
+        }
+        assertFalse(other.stop().isNew)
+        end.soon()
+      }
+      assertEquals(emptyList<String>(), requests())
+    }
+  }
+
   @Test
   fun `without a session nothing is left for the next one`() {
     write(".propel/session.lock", "")
-    for (ask in listOf<() -> Unit>({ other.now() }, { other.reload() }, { other.stop() })) {
+    for (ask in listOf<() -> Unit>({ other.now() }, { other.reload() })) {
       val refusal = refusal(ask)
       assertEquals("not_found", refusal.problem.code)
       assertEquals("Start one there with 'propel dev'", refusal.hint)
     }
+    assertFalse(other.stop().isNew)
     assertEquals(emptyList<String>(), requests())
   }
 
@@ -388,26 +451,33 @@ internal class RunningSessionTest : SessionTestBase() {
           lock.close()
         }
       }
-      assertNull(other.stop())
+      assertNull(other.stop().lostWorld)
       end.soon()
     }
   }
 
   @Test
-  fun `one that fails as it is asked to end had no world to lose`() {
-    val lock = checkNotNull(SessionLock.take(project))
-    loopbackServer().use { server ->
-      val keeper = SessionRecord.Keeper(project, ui, server.localPort)
-      keeper.write(SessionRecord(working = true))
-      val end = CompletableFuture.runAsync {
-        server.accept().use {
-          takeStop()
-          keeper.write(SessionRecord(startProblem = RoundProblem("build_failed", "no")))
-          lock.close()
+  fun `one that fails as it is asked to end says what became of its world`() {
+    val lost = RoundProblem("flush_failed", "The world could not be saved")
+    for (world in listOf(null, lost)) {
+      val lock = checkNotNull(SessionLock.take(project))
+      loopbackServer().use { server ->
+        val keeper = SessionRecord.Keeper(project, ui, server.localPort)
+        keeper.write(SessionRecord(working = true))
+        val end = CompletableFuture.runAsync {
+          server.accept().use {
+            takeStop()
+            val failed = RoundProblem("build_failed", "no")
+            keeper.write(SessionRecord(problem = world, startProblem = failed))
+            lock.close()
+          }
         }
+        assertEquals(world, other.stop().lostWorld)
+        end.soon()
       }
-      assertNull(other.stop())
-      end.soon()
+      val told = refusal { other.now() }.problem
+      assertEquals("build_failed", told.code)
+      assertEquals(listOfNotNull(world?.message), told.lines)
     }
   }
 

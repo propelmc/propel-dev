@@ -18,8 +18,8 @@ import java.nio.file.Path
  * exec` finds the server with it: by its name alone it could not tell the session's from one that a
  * snapshot is being made in, nor what runs there. Whether there is a session is for the
  * [SessionLock] to say: one that could not save its world leaves its record behind, with the
- * [problem], one in the background that never was ready does with the [startProblem], and so does
- * one that was killed. **Its keys are in Propel's module contract.**
+ * [problem], one in the background that never was ready does with the [startProblem], or with both,
+ * and so does one that was killed. **Its keys are in Propel's module contract.**
  */
 internal data class SessionRecord(
     /** Whether there is something to do or being done that may change all that follows. */
@@ -176,6 +176,13 @@ internal data class RoundProblem(
     const val BUILD_FAILED = "build_failed"
     const val PLUGIN_FAILED = "plugin_failed"
     const val FLUSH_FAILED = "flush_failed"
+
+    /** For a session that has ended and has no more to say of its world. */
+    val WORLD_LOST =
+        RoundProblem(
+            FLUSH_FAILED,
+            "The session has ended, but what changed in its world since the last reload is lost",
+        )
   }
 }
 

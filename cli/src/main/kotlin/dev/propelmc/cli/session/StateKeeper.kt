@@ -41,6 +41,9 @@ internal class StateKeeper(
 
   private val wishes = mutableListOf(Wish(startOver) { true })
 
+  /** Whether the last server is gone with what changed there, and no other one has come since. */
+  var isWorldLost = false
+
   /** Whether anything is to start over, which takes another server. */
   val isToStartOver: Boolean
     get() = wishes.any { it.what != StartOver.NOTHING }
@@ -193,6 +196,7 @@ internal class StateKeeper(
       TransferResult.TimedOut,
       TransferResult.ServerExited -> {
         ui.warning("The server did not save its world. What changed since the last reload is lost")
+        isWorldLost = true
         return Saved.LOST
       }
     }

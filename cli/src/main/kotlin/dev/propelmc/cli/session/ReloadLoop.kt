@@ -107,9 +107,6 @@ internal class ReloadLoop(
    */
   private var base: Base? = null
 
-  /** The last server has crashed, and none has taken its place. */
-  private var hasCrashed = false
-
   private val lane = InstantLane(ui, options.instant)
   private val baseline = BaselineTracker()
   private var isFirstRound = true
@@ -267,16 +264,14 @@ internal class ReloadLoop(
   /** The round that follows when the server was not well. */
   fun reportCrash(): PhaseEnd {
     problems.say(PropelApiException.GUEST_CRASHED, "The server stopped unexpectedly")
-    drop(server)
-    hasCrashed = true
-    ui.status("What changed in the world since the last reload is lost")
+    dropCrashed()
     ui.status("The next save starts a new server, and so does ${Key.SWAP.howToAnywhere}")
     return PhaseEnd.Waiting
   }
 
   /**
-   * Saves the world and ends the server. False when the world could not be saved, also as the
-   * server has crashed.
+   * Saves the world and ends the server. False when the world could not be saved, also as the last
+   * server had crashed or did not give it.
    */
   fun close(): Boolean {
     host.warmer.cancel()
@@ -284,7 +279,7 @@ internal class ReloadLoop(
     server = null
     if (current == null) {
       host.killAll()
-      return !hasCrashed
+      return !states.isWorldLost
     }
     var saved = StateKeeper.Saved.LOST
     ui.block {
@@ -341,12 +336,19 @@ internal class ReloadLoop(
 
   // ── Servers ─────────────────────────────────────────────────────────
 
-  /** The server, if it is there. Forgets one that is not. */
+  /** The server, if it is there. A round may come before [reportCrash] can say that it is not. */
   private fun liveServer(): DevServer? {
     val current = server ?: return null
     if (isThere(current)) return current
-    drop(current)
+    ui.warning("The server has stopped unexpectedly")
+    dropCrashed()
     return null
+  }
+
+  private fun dropCrashed() {
+    drop(server)
+    states.isWorldLost = true
+    ui.status("What changed in the world since the last reload is lost")
   }
 
   private fun isThere(current: DevServer) = current.seemsUp || host.recover(current)
@@ -465,7 +467,7 @@ internal class ReloadLoop(
   /** Makes [fresh] the server, and brings it what it takes to play there. */
   private fun serve(fresh: DevServer, made: Base, delivery: Delivery): PhaseEnd {
     server = fresh
-    hasCrashed = false
+    states.isWorldLost = false
     fresh.base = made.snapshot
     base = made
     val plan = delivery.plan

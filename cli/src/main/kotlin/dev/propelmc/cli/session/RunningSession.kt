@@ -27,7 +27,8 @@ internal class NoServerException(
     fun noSession(last: SessionRecord?): NoServerException {
       last?.startProblem?.let {
         val message = "The last 'propel dev --detach' did not get ready: ${it.message}"
-        return NoServerException(it.copy(message = message), START_AGAIN)
+        val lines = it.lines + listOfNotNull(last.problem?.message)
+        return NoServerException(it.copy(message = message, lines = lines), START_AGAIN)
       }
       val problem = "No 'propel dev' is running in this project"
       return NoServerException(
@@ -113,16 +114,32 @@ internal class RunningSession(
     }
   }
 
-  /** Ends it, and returns once it has ended: null, or why its world is not saved. */
-  fun stop(): RoundProblem? {
-    requireSession()
-    val asked = SessionRequest.STOP.leave(projectDir).use(::ask)
+  /** What a [stop] has come to. */
+  class End(
+      /** Whether that has ended it. False when there was none, or none any more. */
+      val isNew: Boolean,
+      /** Why its world is not saved, or null when it is. */
+      val lostWorld: RoundProblem? = null,
+  )
+
+  /** Ends it, and returns once it has ended. */
+  fun stop(): End {
+    val asked =
+        try {
+          requireSession()
+          SessionRequest.STOP.leave(projectDir).use(::ask)
+        } catch (e: NoServerException) {
+          // It may just have ended by itself, or for somebody else.
+          if (SessionLock.isHeld(projectDir)) throw e
+          return End(isNew = false)
+        }
     if (!until(END_MS) { !SessionLock.isHeld(projectDir) }) {
       throw NoServerException.silentSession(asked.pid)
     }
-    // One that ends as it should takes its record away. One that never was ready had no world.
-    val left = SessionRecord.read(projectDir)?.takeIf { it.pid == asked.pid } ?: return null
-    return if (left.startProblem != null) null else left.problem ?: NOT_SAVED
+    // One whose world is saved leaves nothing, or only why it never was ready.
+    val left = SessionRecord.read(projectDir)?.takeIf { it.pid == asked.pid }
+    val wasKilled = left != null && left.problem == null && left.startProblem == null
+    return End(isNew = true, if (wasKilled) RoundProblem.WORLD_LOST else left?.problem)
   }
 
   /** The session takes a moment to notice that its [server] is gone. */
@@ -191,11 +208,5 @@ internal class RunningSession(
 
     /** What the session gives itself for that, and a moment more. */
     val END_MS = LIMITS.shutdownMs + LIMITS.lastKillMs + 5_000L
-
-    val NOT_SAVED =
-        RoundProblem(
-            RoundProblem.FLUSH_FAILED,
-            "The session has ended, but what changed in its world since the last reload is lost",
-        )
   }
 }
