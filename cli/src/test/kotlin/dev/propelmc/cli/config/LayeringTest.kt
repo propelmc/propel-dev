@@ -372,7 +372,10 @@ class LayeringTest {
 
   @Test
   fun `and one that downloads, unless there is a network or nobody needs it`() {
-    val only = "may download what it needs as it first starts"
+    val only =
+        "may download what it needs as it first starts, again after each change of a plugin\n" +
+            "With egress = \"nat\" under [network] in propel.toml every server has a network, " +
+            "and such a change takes seconds"
     for ((who, plugins) in
         mapOf(
             "Carts.jar" to installed + (carts to ofCarts.copy(downloads = true)),
@@ -384,5 +387,12 @@ class LayeringTest {
       val told = recipe.copy(snapshot = SnapshotSpec(bake = false))
       assertTrue(layering(told, plugins) is Layering.Layers, who)
     }
+    // Whoever builds none of the plugins has little to change.
+    val published = PluginSource.Modrinth("chat", "1.0")
+    assertRefused(
+        "Chat.jar may download what it needs as it first starts",
+        recipe.copy(plugins = listOf(published)),
+        mapOf(published to PluginDescriptor("Chat", downloads = true)),
+    )
   }
 }

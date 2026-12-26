@@ -49,7 +49,8 @@ internal class PluginStarts(private val jars: LocalJars) {
           }
     }
     if (!lacksNetwork(recipe)) return null
-    return (split.staying + split.waitingJars).find(jars::downloads)?.let(::downloading)
+    val all = split.staying + split.waitingJars
+    return all.find(jars::downloads)?.let { downloading(it, isAnyLocal(all)) }
   }
 
   companion object {
@@ -90,8 +91,19 @@ internal class PluginStarts(private val jars: LocalJars) {
           "'paperweight-mappings-namespace: mojang' into the manifest of its jar"
     }
 
-    private fun downloading(plugin: PluginJar) =
-        "${plugin.fileName} may download what it needs as it first starts"
+    /** The way out is only for whoever [builds][isAnyLocal] a plugin that is in the same server. */
+    private fun downloading(plugin: PluginJar, isAnyLocal: Boolean): String {
+      val problem = "${plugin.fileName} may download what it needs as it first starts"
+      if (!isAnyLocal) return problem
+      return "$problem, again after each change of a plugin\n" +
+          "With egress = \"nat\" under [network] in propel.toml every server has a network, " +
+          "and such a change takes seconds"
+    }
+
+    /** Whether one of [plugins] is a file here, which may change at any time. */
+    private fun isAnyLocal(plugins: List<PluginJar>) = plugins.any {
+      it.source is PluginSource.Path
+    }
 
     /**
      * Whether [server] translates a plugin's names as it loads it, as Paper did from 1.20.5 until

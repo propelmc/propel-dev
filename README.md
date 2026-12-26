@@ -479,6 +479,11 @@ their jars, and has them do it while the snapshot is made. If one goes unrecogni
 network, or is to have what it can do without, set `bake = true` under `[snapshot]`. BKCommonLib needs
 that on Paper before 1.20.5. With `egress = "nat"` it also spares each fresh server the download.
 
+Only the server built as a whole has a network for that, so beside such a plugin each change of another one
+in `plugins` builds all of it again. If you build that one yourself, set `egress = "nat"` under `[network]`:
+every server then has a network, and the change takes seconds once the lower layer is there. For a plugin
+that was only taken for one that downloads, `bake = false` under `[snapshot]` does the same without a network.
+
 `dev-cache` in `propel`'s directory (`PROPEL_HOME`, else `~/.propel`, or `%LOCALAPPDATA%\propel` on Windows) has copies of the plugins that were downloaded. What has not been needed for a
 month goes by itself, and all of it can be deleted at any time. It also lists the projects that a session runs
 in.

@@ -206,10 +206,10 @@ where it says nothing: Paper knows that of its own plugins, but would translate 
 `load: STARTUP` hear of the worlds before the others are enabled, as when Paper starts.
 
 What fails at runtime (a plugin that does not enable late, a Propel without checkpoints) throws a
-`LayerException`. In either case the server is **built as a whole**, the user is told why, and the session
-does not try the same layer 1 again. Nor does the next one if the plugins are to blame
-(`LayerProblemCache`), unless `--refresh` asks for it. If they are not, the next one is
-free to try, but has what was built instead to start from, as below.
+`LayerException`. In either case the server is **built as a whole**, the user is told why after each such
+build, and what ends it if there is a way, and the session does not try the same layer 1 again. Nor does the
+next one if the plugins are to blame (`LayerProblemCache`), unless `--refresh` asks for it. If they are not,
+the next one is free to try, but has what was built instead to start from, as below.
 
 Layer 1 is made beside the running server, under the second of a project's two names
 (`ServerHost.names`), and takes its place from there. Without room for both, the old one stops first.

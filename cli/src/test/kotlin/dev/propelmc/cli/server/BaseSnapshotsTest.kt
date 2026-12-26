@@ -272,7 +272,7 @@ class BaseSnapshotsTest {
   private fun prepareCold(isWarmed: Boolean): BaseSnapshots {
     val onWarm = snapshots(LayerPolicy.ON_WARM)
     val cold = prepare(onWarm)
-    assertTrue(cold.base.notLayered!!.startsWith("faster the first time"))
+    assertTrue(cold.base.notLayered!!.startsWith("the server that all projects share"))
     val order = checkNotNull(cold.base.toWarm)
     if (isWarmed) assertEquals("snp_2", onWarm.warm(client, order).snapshot.id)
     return onWarm

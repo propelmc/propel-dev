@@ -284,7 +284,7 @@ internal class LiveLayersTest : SessionTestBase() {
     LivePlugin.writeStarter(file("libs/starter.jar").toPath(), version)
     try {
       val first = timed("the first session, neither layer there") { beginHere(smartCold = true) }
-      assertHeard("Built as a whole: faster the first time")
+      assertHeard("Built as a whole: the server that all projects share")
       assertUnheard("checkpoint:")
       assertHeard("${LivePlugin.FOUND}AIR")
       awaiting("warm-up") { warmers().isNotEmpty() }
