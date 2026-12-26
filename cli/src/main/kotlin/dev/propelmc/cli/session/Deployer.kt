@@ -51,6 +51,10 @@ internal class Deployer(
   var loopbackPorts: List<Int> = emptyList()
     private set
 
+  /** The other plugins that have data which the next server does not get, once ours was loaded. */
+  var unkept: List<String> = emptyList()
+    private set
+
   /** Returns why the plugin does not run, or null when it does. */
   fun deploy(): Failure? {
     // Natively all of it was in the snapshot, and the server has started with it.
@@ -140,6 +144,7 @@ internal class Deployer(
           is LoadWaitResult.Ok -> {
             notRunning = result.report.notRunning
             loopbackPorts = result.report.loopbackPorts
+            unkept = result.report.unkept
             return null
           }
           is LoadWaitResult.Failed -> {

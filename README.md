@@ -59,8 +59,11 @@ the players and the plugin's data as they were, and the data of the plugins that
 online is handed over and stays connected. That takes Minecraft 1.20.5 or newer on both sides; the session
 says when somebody has to join again. A change to what only runs as the plugin starts gets a fresh server,
 too, as the running one would never get to it: `onEnable()`, say, and the methods that nothing else calls.
-Only a server of another kind, as after a change to the memory or the version in `propel.toml`, has to
-be joined again.
+
+A change that takes another snapshot starts another server. Whoever is online has to join that one again, and
+its address can be another one; with a `port` of your own (see below) it stays the same. These are the changes to
+the server itself, such as its version, its memory or the plugins in the snapshot, the first change of a plugin
+that starts with yours, and in native mode all that cannot be patched. The session shows the address each time.
 
 Any Gradle build of a plugin will do, from Gradle 7.3 on: it needs the `java` or Kotlin JVM plugin and a
 `plugin.yml` or `paper-plugin.yml` in `src/main/resources`, but nothing of Propel's. So it builds just as
@@ -89,11 +92,11 @@ in the same way, with the exit code 143.
 | Option            |                                                                          |
 |-------------------|--------------------------------------------------------------------------|
 | `--detach`        | run in the background, and return once the server is ready (see below)   |
-| `--port N`        | the port to join on; Propel picks one otherwise                          |
+| `--port N`        | the port to join on; Propel picks one otherwise, for each server         |
 | `--fresh-world`   | start the dev world and all data over first                              |
 | `--no-instant`    | never patch, always take a fresh server                                  |
 | `--no-layers`     | make the snapshot in one piece, not in layers (see below)                |
-| `--refresh`       | have `propel.toml` name the newest build of Paper first, and take it     |
+| `--refresh`       | take Paper's newest build into `propel.toml`, get published plugins again whose file was replaced, and retry a test player who could not join |
 | `--mode native`   | load the plugin as the server starts; chosen by itself where it has to be |
 | `--debounce DUR`  | how long the files have to be quiet before a build (`300ms`)             |
 | `--eula`          | accept the Minecraft EULA, without a question                            |
@@ -132,8 +135,14 @@ Enter gives it new data and keeps your world. A plugin that hands itself to your
 ViaBackwards does to ViaVersion, comes too late for that and does not load: it needs `--mode native`.
 
 The server's other plugins are in the snapshot already, which makes a reload faster, but starts their data
-over with every fresh server. The session tells you when one of them has saved something that is lost this
-way. To keep it, name the plugin in your `softdepend`, or use `--mode native`, which keeps the data of all.
+over with every fresh server. The session names those that have any as it starts:
+
+```text
+➜  Data not kept:  LuckPerms (to keep it, name LuckPerms in your plugin's softdepend)
+```
+
+It also tells you when one of them has saved something that is lost this way. `--mode native` keeps the data of
+all.
 What a plugin saves only as the server stops is lost without a word.
 
 A server gets its support for materials from before 1.13 with the snapshot, so a plugin that asks for one
@@ -441,7 +450,8 @@ as that takes one server and not two, and the lower layer is made in the backgro
 The next sessions start from that same server for as long as nothing in it changes. The first change of
 a plugin in it, of a file that goes with one, or of a plugin that starts with yours has the project's own
 layer made on the lower one, and from then on the sessions start from that. If the lower one is not done by
-then, such a change in a running session waits for it, or has both made if nobody is at work on it. A
+then, such a change in a running session waits for it, or has both made if nobody is at work on it. That takes
+longer, half a minute or so, and the session says that it is only this once. A
 session that begins without it has its first server built as a whole again. Any other reload that needs a
 snapshot of its own comes before the work in the background, and nothing is said when that does not work out.
 `--refresh` has both layers made at once.

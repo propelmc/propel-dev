@@ -2,6 +2,7 @@ package dev.propelmc.cli.server
 
 import dev.propelmc.cli.config.Layering
 import dev.propelmc.cli.config.RecipeSynthesizer
+import dev.propelmc.cli.config.isIn
 import dev.propelmc.cli.config.path
 import dev.propelmc.cli.ipc.CompanionClient
 import dev.propelmc.cli.ipc.CompanionClient.ConnectOutcome
@@ -62,6 +63,11 @@ internal class Builder(
      * at work on that one is waited for, or with null. Anybody else at work is to end.
      */
     val makeWay: (layerZero: SnapshotOrder?) -> Unit = {},
+    /**
+     * Hears that the snapshot is about to be made in layers, before anybody waits for that. No
+     * later change of the files [leftOut] takes another one, as they go to each server.
+     */
+    val onLayers: (leftOut: List<Path>) -> Unit = {},
 )
 
 /** [successor] is the live server that [base] was made in, if one had to be. */
@@ -128,6 +134,15 @@ internal class LayeredSnapshotPreparer(
                 .associate { "${InstallPluginsRequest.FILES}/${it.path}" to inputs.fileOf(it) }
                 .toSortedMap()
 
+    /** As of a [Builder.onLayers]. A plugin that has to download is in layer 0, with its files. */
+    val leftOut: List<Path> =
+        layers.waiting
+            .filter { it.jar.descriptor.name !in order.downloading }
+            .map { inputs.pathOf(it.jar) } +
+            layers.lateFiles
+                .filter { file -> order.downloading.none { file.isIn("plugins/$it") } }
+                .map(inputs::pathOf)
+
     /** Whether there is a layer 1. If not, layer 0 is the snapshot. */
     val hasUpperLayer = content.isNotEmpty()
 
@@ -176,11 +191,14 @@ internal class LayeredSnapshotPreparer(
       onProgress: (BuildProgress) -> Unit = {},
   ): Prepared? {
     val makesBoth = alwaysMakesBoth || builder.isForChange
+    if (work.hasUpperLayer && !client.features.takesCheckpoints) {
+      throw LayerException(NO_CHECKPOINTS)
+    }
+    builder.onLayers(work.leftOut)
     builder.makeWay(work.order)
     if (!work.hasUpperLayer) {
       return Prepared(work.base(layerZero.build(client, work.order, onProgress)))
     }
-    if (!client.features.takesCheckpoints) throw LayerException(NO_CHECKPOINTS)
     val known = layerZero.find(client, work.order)
     if (known == null) return if (makesBoth) addToNew(client, work, builder, onProgress) else null
     return try {

@@ -120,7 +120,13 @@ internal class DevCommand(
       option("--no-instant", help = "Restart the server for every change, even in method bodies")
           .flag()
   private val refresh by
-      option("--refresh", help = "Have propel.toml name Paper's newest build first").flag()
+      option(
+              "--refresh",
+              help =
+                  "Take Paper's newest build into propel.toml, get published plugins again whose " +
+                      "file was replaced, and retry a test player who could not join",
+          )
+          .flag()
   private val noLayers by
       option(
               "--no-layers",

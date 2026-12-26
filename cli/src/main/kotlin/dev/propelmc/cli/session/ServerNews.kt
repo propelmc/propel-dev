@@ -33,7 +33,10 @@ internal class ServerNews(
                         (if (banner == InstantBanner.Armed) " + instant" else "") +
                         plan.selection.reason?.let { " ($it)" }.orEmpty(),
             ) +
-            listOfNotNull(notices.startingWith(plan)?.let { "Start with it:" to it })
+            listOfNotNull(
+                notices.startingWith(plan)?.let { "Start with it:" to it },
+                notices.notKept(plan, fresh.unkept)?.let { "Data not kept:" to it },
+            )
     if (lines == announced) return
     announced = lines
     ui.nextSection()

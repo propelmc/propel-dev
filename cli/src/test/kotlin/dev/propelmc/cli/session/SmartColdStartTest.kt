@@ -249,6 +249,84 @@ internal class SmartColdStartTest : SessionTestBase() {
     assertEquals(emptyList<String>(), madeOf(next), "from then on it is in no snapshot")
   }
 
+  private val longOnce = "This takes longer, but only this once: the new snapshot is made without"
+
+  @Test
+  fun `before that is made, the session says why it takes longer, and only then`() {
+    beginHeld()
+    val events = eventsOf {
+      writeCarts(2)
+      assertSaid("$longOnce libs/Carts.jar, and later changes to it need none")
+      openGate()
+    }
+    assertEquals(listOf("built snp_2", "spawn snp_2", "checkpoint snp_3"), madeOf(events))
+    val before = timesSaid(longOnce)
+    round(WATCHING) { writeCarts(3) }
+    round(WATCHING) { write("dev/lib.yml", "lib: 2 of them") }
+    assertEquals(before, timesSaid(longOnce))
+  }
+
+  @Test
+  fun `it names every file that takes no other snapshot from then on, and no other one`() {
+    val download = "a/Libraries.class" to "https://repo1.maven.org/maven2/"
+    fun writePerms(version: Int) =
+        writeJar(
+            file("libs/Perms.jar"),
+            "plugin.yml" to "name: Perms\nversion: $version",
+            download,
+        )
+    writePerms(1)
+    write("dev/perms.yml", "perms: 1")
+    write(
+        "propel.toml",
+        "plugins = [\"libs/Lib.jar\", \"libs/Carts.jar\", \"libs/Perms.jar\"]\n" +
+            "$RECIPE$LIB_FILE$CARTS_FILE" +
+            "[[files]]\nsrc = \"dev/perms.yml\"\ndest = \"plugins/Perms/perms.yml\"\n",
+    )
+    gradle.nextMetadataFast = shop.copy(depend = listOf("Carts", "Perms"))
+    round(WATCHING) { begin(smartCold = true, debounceMs = 200) }
+    round(WATCHING) {
+      writeCarts(2)
+      writePerms(2)
+      write("dev/lines.yml", "lines: 2 of them")
+      write("dev/perms.yml", "perms: 2 of them")
+      write("dev/lib.yml", "lib: 2 of them")
+    }
+    assertSaid("$longOnce libs/Carts.jar (+1 more), and later changes to them need none")
+    val before = timesSaid(longOnce)
+    round(WATCHING) {
+      writeCarts(3)
+      write("dev/lib.yml", "lib: 3 of them, each")
+    }
+    assertEquals(before, timesSaid(longOnce), "this time it is for Lib")
+  }
+
+  @Test
+  fun `nothing of the kind is said of a change that takes a snapshot each time`() {
+    round(WATCHING, ::beginCold)
+    awaitBuilt("snp_2")
+    val events = eventsOf { write("dev/lib.yml", "lib: 2 of them") }
+    assertEquals(listOf("spawn snp_2", "checkpoint snp_3"), madeOf(events))
+    assertNotSaid(longOnce)
+  }
+
+  @Test
+  fun `nor where Propel cannot make it in layers`() {
+    host.likeGvisor()
+    round(WATCHING) { begin(smartCold = true, debounceMs = 200) }
+    val before = timesSaid("Snapshot built")
+    round(WATCHING) {
+      writeCarts(2)
+      write("dev/lib.yml", "lib: 2 of them") // Or it knows by now that this comes to nothing.
+    }
+    assertTrue(timesSaid("Snapshot built") > before)
+    assertSaid("Built as a whole: this Propel runtime takes no checkpoints")
+    assertNotSaid(longOnce)
+  }
+
+  private fun writeCarts(version: Int) =
+      writeJar(file("libs/Carts.jar"), "plugin.yml" to "name: Carts\nversion: $version")
+
   @Test
   fun `the next change of the server takes the session into layers`() {
     host.behavior = FakeCompanion.Behavior(dependencies = listOf("Carts"))

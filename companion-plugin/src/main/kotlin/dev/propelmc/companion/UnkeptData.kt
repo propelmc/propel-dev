@@ -29,14 +29,18 @@ class UnkeptData(
    * Whose data that is in a server for the developer's [plugin], to be looked at on any thread.
    * Nobody's before the plugin runs. Main thread only.
    */
-  fun of(plugin: String): Look {
-    val since = deployedAt ?: return Look(0, emptyMap())
+  fun of(plugin: String): Look =
+      deployedAt?.let { Look(it, directories(plugin)) } ?: Look(0, emptyMap())
+
+  /** Who of them has any data, whether or not it changes. Main thread only. */
+  fun withData(plugin: String): List<String> =
+      directories(plugin).filterValues { !it.list().isNullOrEmpty() }.keys.sorted()
+
+  private fun directories(plugin: String): Map<String, File> {
     val kept = dependencies.names + plugin + companion
-    val plugins = server.pluginManager.plugins.filter { it.name !in kept }
-    return Look(
-        since,
-        plugins.associate { it.name to File(server.pluginsFolder, it.name) },
-    )
+    return server.pluginManager.plugins
+        .filter { it.name !in kept }
+        .associate { it.name to File(server.pluginsFolder, it.name) }
   }
 
   class Look

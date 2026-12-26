@@ -42,6 +42,8 @@ data class HostLoadReport(
     val notRunning: List<HostNotRunning> = emptyList(),
     /** The [LoopbackPorts], once the plugin was loaded. */
     val loopbackPorts: List<Int> = emptyList(),
+    /** The other plugins that have data which nobody keeps, once the plugin was loaded. */
+    val unkept: List<String> = emptyList(),
 )
 
 /** Another plugin that this server has and does not run. Mirror of the CLI's `NotRunning`. */

@@ -55,6 +55,8 @@ class CompanionMessageHandler(
     /** Which plugins the server has and does not run. */
     private val notRunning: () -> List<HostNotRunning> = { emptyList() },
     private val loopbackPorts: () -> List<Int> = LoopbackPorts::find,
+    /** Which others have data that nobody keeps, beside the developer's plugin of a name. */
+    private val unkept: (plugin: String) -> List<String> = { emptyList() },
 ) {
   companion object {
     /** Streamed stage sent when a load request is accepted for dispatch. */
@@ -396,6 +398,7 @@ class CompanionMessageHandler(
                 pluginName = result.pluginName,
                 notRunning = othersNotRunning(request),
                 loopbackPorts = loopbackPorts(),
+                unkept = unkept(request.pluginName),
             )
         is HostLoadResult.Failed ->
             HostLoadReport(

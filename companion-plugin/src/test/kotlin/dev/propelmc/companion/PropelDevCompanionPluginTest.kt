@@ -169,6 +169,20 @@ class PropelDevCompanionPluginTest {
   }
 
   @Test
+  fun `and those with data that nobody keeps`() {
+    metadata.publish(version = 1)
+    for (name in listOf("Shop", "Bank", "Maps", "Empty", "None")) {
+      MockBukkit.createMockPlugin(name)
+      val data = File(server.pluginsFolder, name)
+      if (name != "None") data.mkdirs()
+      if (name != "Empty" && name != "None") File(data, "config.yml").writeText("a: 1")
+    }
+    File(server.pluginsFolder, "Gone").mkdirs()
+    val answer = answerToLoad()
+    assertTrue(answer.contains("\"unkept\":[\"Bank\",\"Maps\"]"), answer)
+  }
+
+  @Test
   @EnabledOnOs(OS.LINUX)
   fun `and the ports that only the server itself gets to`() {
     metadata.publish(version = 1)

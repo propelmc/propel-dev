@@ -37,6 +37,52 @@ internal class PluginNoticesTest : SessionTestBase() {
   }
 
   @Test
+  fun `whose data is not kept is said as the server starts, with the way to keep it`() {
+    plugin("Shops")
+    plugin("Maps")
+    host.behavior = FakeCompanion.Behavior(unkept = listOf("Shops"))
+    beginAndWatch()
+    assertSaid("Data not kept:  Shops (to keep it, name Shops in your plugin's softdepend)")
+    host.behavior = FakeCompanion.Behavior(unkept = listOf("Maps", "Shops"))
+    round(WATCHING) { press('s') }
+    assertSaid("Data not kept:  Maps, Shops (to keep it, name them in your plugin's softdepend)")
+  }
+
+  @Test
+  fun `and so is that naming one does not help, or that it has not helped`() {
+    plugin("Shops")
+    plugin("Modern", "bootstrapper: a.B\n", file = "paper-plugin.yml")
+    plugin("Named", "bootstrapper: a.B\n", file = "paper-plugin.yml")
+    gradle.nextMetadataFast = shop.copy(softdepend = listOf("named"))
+    host.behavior = FakeCompanion.Behavior(unkept = listOf("Modern", "Named", "Shops"))
+    beginAndWatch()
+    assertSaid(
+        "Data not kept:  Shops (to keep it, name Shops in your plugin's softdepend), " +
+            "Modern, Named (only --mode native keeps it)"
+    )
+  }
+
+  @Test
+  fun `one that is named and not kept anyway is not told to be named, as only the server knows`() {
+    write("libs/Other.jar", "not a jar")
+    plugin("Shops")
+    gradle.nextMetadataFast = shop.copy(softdepend = listOf("shops"))
+    host.behavior = FakeCompanion.Behavior(unkept = listOf("Shops"))
+    beginAndWatch()
+    assertSaid("Data not kept:  Shops (only --mode native keeps it)")
+  }
+
+  @Test
+  fun `nothing is said of it where all data is kept`() {
+    plugin("Shops")
+    beginAndWatch().stop()
+    write("build/libs/shop-1.0.jar", "a jar")
+    host.behavior = FakeCompanion.Behavior(unkept = listOf("Shops"))
+    beginAndWatch(RequestedMode.NATIVE)
+    assertNotSaid("Data not kept")
+  }
+
+  @Test
   fun `who is named by now is told to be kept from then on`() {
     plugin("Shops")
     lose("Shops")
