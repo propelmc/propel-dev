@@ -112,9 +112,9 @@ internal class Detach(
         }
     val session = start.session
     if (session == null && start.exitCode != RUNS_ALREADY) throw ended(start, said)
-    if (session?.working == true) {
-      throw commandFailed(NoServerException.stillWorking(session, limit), isNew = true)
-    }
+    session
+        ?.let { NoServerException.notReady(it, limit) }
+        ?.let { throw commandFailed(it, isNew = true) }
     return session
   }
 

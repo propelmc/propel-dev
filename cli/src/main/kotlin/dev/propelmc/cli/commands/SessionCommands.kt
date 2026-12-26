@@ -100,7 +100,7 @@ internal class StopCommand(ui: TerminalUI, environment: PropelEnvironment) :
   /** Nothing runs afterwards, which is what was asked for. So that nothing ran is no failure. */
   override fun act() {
     val end = withSession { stop() }
-    end.lostWorld?.let { throw CommandFailed(it.code, it.message) }
+    end.lostWorld?.let { throw CommandFailed(it.code, it.message, hints = it.lines) }
     when {
       inJson -> ui.data(JsonObject().apply { addProperty("stopped", end.isNew) }.toString())
       end.isNew -> ui.block { success("The session has ended, and its world is saved") }
@@ -197,6 +197,7 @@ internal class SessionState(
         session.codeFrom?.let { addProperty("code_from", it) }
         trouble?.let { add("problem", jsonOf(it)) }
         session.kept?.let { addProperty("kept", it) }
+        session.startedOver?.let { addProperty("started_over", it) }
         session.pid?.let { addProperty("pid", it) }
         isNew?.let { addProperty(STARTED, it) }
       }

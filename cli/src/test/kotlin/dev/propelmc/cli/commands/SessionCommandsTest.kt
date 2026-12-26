@@ -112,6 +112,13 @@ class SessionCommandsTest : RenderTestBase() {
     assertEquals(0, run("status").statusCode)
     val nothing = "Not ready: The plugin is not running on any server"
     assertEquals(listOf(nothing, "The next save starts another server"), terminal.data)
+
+    session(SessionRecord(startedOver = "world"))
+    run("status")
+    val left = "The next save starts another server. The world was started over"
+    assertEquals(listOf(nothing, left), terminal.data)
+    run("status", "--json")
+    assertEquals("world", json().get("started_over").asString)
   }
 
   @Test
@@ -307,6 +314,17 @@ class SessionCommandsTest : RenderTestBase() {
     val failed = errorOf(run("stop", "--json"))
     assertEquals("flush_failed", failed.get("code").asString)
     assertTrue("since the last reload is lost" in failed.get("message").asString, "$failed")
+  }
+
+  @Test
+  fun `stop does not say that a world is saved that nobody knows of`() {
+    session(ready)
+    answers[SessionRequest.STOP] = {
+      SessionRecord.clear(canonicalTempDir)
+      endedWith(null)
+    }
+    assertEquals(11, run("stop").statusCode)
+    terminal.assertEmittedInOrder("whether its world was saved is not known", "propel dev logs")
   }
 
   // ── logs ────────────────────────────────────────────────────────────

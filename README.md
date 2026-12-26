@@ -284,7 +284,8 @@ propel dev stop            # save the world, stop the server and end the session
 `--detach` goes with all options of a session, and prints the address to join at. If the server doesn't get
 ready, also because the plugin does not build, nothing stays behind in the background. The same goes for a
 command that is cut off before that, with Ctrl-C or by `timeout`. Only one that is killed (`kill -9`, or the
-`timeout` of Python's `subprocess`) has no time to end the session, which then goes on. `propel dev stop` ends it.
+`timeout` of Python's `subprocess`) has no time to end the session, which then goes on, and with
+`--fresh-world` also starts the world over. `propel dev stop` ends it.
 
 Once it is ready, the session goes on when the terminal is closed, and reloads on every save. Stop it before
 you log out or shut the machine down: Propel itself may end first then, and what has changed in the world
@@ -300,12 +301,17 @@ With `--timeout DUR`, `--detach` waits no longer than that, and the session goes
 
 The other four are for the session of the project in whose folder they run, also for one in a terminal. A
 save is noticed at once: `status --wait` returns when the server has it, and fails with the reason if it
-does not get there. `reload` waits in the same way. `stop` where no session runs is no failure.
+does not get there. `reload` waits in the same way. `stop` where no session runs is no failure. It fails with
+the exit code 11 if the world could not be saved, and if it cannot tell, as with a full disk.
 
 What `--fresh-world` and `--fresh-data` delete, in `reload` as well as for `r` and `d`, goes only when a new
-server is about to take its place. If the plugin doesn't build, all of it stays, also with the next save:
-ask again then. The same goes for a `reload` that you break off with Ctrl-C before that. When its `--timeout`
-is over it goes on, and `status` tells whether something was kept.
+server is about to take the old one's place. If the plugin doesn't build, all of it stays, also with the next
+save: ask again then. The same goes for a `reload` that you break off with Ctrl-C before that. If the new
+server then doesn't start, or the plugin doesn't load there, the error says that the world was started over.
+When its `--timeout` is over a `reload` goes on, and `status` tells whether something was kept.
+
+On Windows, a time limit that ends only `propel` itself, as that of Python's `subprocess` does, leaves the
+`reload` waiting out of sight: with `--fresh-world` the world is still deleted.
 
 | Option                   |                                                                            |
 |--------------------------|----------------------------------------------------------------------------|
@@ -333,7 +339,8 @@ has `started` it (`true` or `false`):
 `state` is `ready`, `working` or `failed`. A session that has failed has a `problem` as well, with a `code`, a
 `message` and `lines`, and one that is working often says what it is `doing`. `code_from` is when the build of
 the code that runs there began, in milliseconds since 1970. `kept` is `world` or `data` if the last reload was
-to start that over and did not. What a session does not have is left out.
+to start that over and did not, and `started_over` if it did and failed after that. What a session does not
+have is left out.
 
 ### Console commands from a script
 

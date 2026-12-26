@@ -502,11 +502,12 @@ internal class RunningServerTest : SessionTestBase() {
   }
 
   @Test
-  fun `a record that can neither be written nor removed is not believed`() {
+  fun `a record that can neither be written nor emptied is not believed`() {
     beginAndSleep()
     val directory = file(".propel")
     val before = record()
-    assertTrue(directory.setWritable(false))
+    val places = listOf(directory, File(directory, SessionRecord.FILE))
+    places.forEach { assertTrue(it.setWritable(false)) }
     try {
       assumeFalse(Files.isWritable(directory.toPath()), "nothing is forbidden to this user")
       save(body = 2)
@@ -515,7 +516,7 @@ internal class RunningServerTest : SessionTestBase() {
       assertFalse("exec list" in host.events)
       assertSaid("Other commands get no answer from this session")
     } finally {
-      directory.setWritable(true)
+      places.forEach { it.setWritable(true) }
     }
     save(body = 3)
     assertEquals(listOf("ins_1 ran list"), exec("list").lines, "it can be written again")

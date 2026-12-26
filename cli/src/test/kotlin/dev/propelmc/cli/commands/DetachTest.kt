@@ -214,6 +214,17 @@ class DetachTest : RenderTestBase() {
   }
 
   @Test
+  fun `one that goes on with a save that does not build fails as it would for status`() {
+    val broken = RoundProblem("build_failed", "The last build failed", listOf("A.java:3: no"))
+    val session = SessionRecord(server = "ins_1", problem = broken)
+    start = BackgroundSession.Start(session.copy(codeFrom = System.currentTimeMillis()), 0)
+    assertEquals(12, run("--detach").statusCode)
+    terminal.assertEmittedInOrder("The last build failed", "A.java:3: no", "The server still runs")
+    val error = errorOf(run("--detach", "--json"))
+    assertEquals("""{"lines":["A.java:3: no"],"started":true}""", "${error.get("details")}")
+  }
+
+  @Test
   fun `--timeout is for --detach alone`() {
     assertEquals(14, run("--timeout", "90s").statusCode)
     terminal.assertEmittedInOrder("--timeout only goes with --detach")

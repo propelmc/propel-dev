@@ -13,6 +13,9 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption.CREATE
+import java.nio.file.StandardOpenOption.TRUNCATE_EXISTING
+import java.nio.file.StandardOpenOption.WRITE
 
 /**
  * What a running session tells other programs about itself, in `.propel/session.json`. `propel dev
@@ -20,7 +23,8 @@ import java.nio.file.Path
  * snapshot is being made in, nor what runs there. Whether there is a session is for the
  * [SessionLock] to say: one that could not save its world leaves its record behind, with the
  * [problem], one in the background that never was ready does with the [startProblem], or with both,
- * and so does one that was killed. **Its keys are in Propel's module contract.**
+ * and so does one that was killed. **Only one whose world is saved leaves no file.** An empty one
+ * says nothing at all, as when the disk was full. **Its keys are in Propel's module contract.**
  */
 internal data class SessionRecord(
     /** Whether there is something to do or being done that may change all that follows. */
@@ -57,9 +61,15 @@ internal data class SessionRecord(
      * came, or nobody waited for that any more.
      */
     val kept: String? = null,
+    /**
+     * With a [trouble]: what was started over before the last round failed, called as in [kept].
+     */
+    val startedOver: String? = null,
 ) {
   /** One of the server's ports by its [number] there, and its [address] on this machine. */
   data class Port(val number: Int, val address: String)
+
+  fun isOfSameSession(other: SessionRecord?) = pid == other?.pid && pidSince == other?.pidSince
 
   /** Why a session at rest does not have what was last saved on a server. Null when it has. */
   val trouble: RoundProblem?
@@ -70,7 +80,12 @@ internal data class SessionRecord(
     val left =
         if (server == null) "The next save starts another server"
         else "The server still runs the code from ${ageOfCode()}"
-    return if (kept == null) left else "$left. The $kept was kept: ask again once that is put right"
+    return listOfNotNull(
+            left,
+            startedOver?.let(::saidOfNew),
+            kept?.let { "The $it was kept: ask again once that is put right" },
+        )
+        .joinToString(". ")
   }
 
   /** How long ago the build began that runs. */
@@ -115,8 +130,13 @@ internal data class SessionRecord(
         failure = null
       } catch (e: IOException) {
         failure = e
-        // The session can do without. The last record must not stand for this one.
-        close()
+        // The session can do without. The last record must not stand for this one, and none at all
+        // would say that the world is saved.
+        try {
+          patiently { empty(file) }
+        } catch (_: IOException) {
+          // Then it still says what the session was at before.
+        }
         if (!hasWarned) {
           ui.warning(
               "Other commands get no answer from this session, " +
@@ -148,8 +168,24 @@ internal data class SessionRecord(
     private fun fileIn(projectDir: File): Path =
         File(projectDir, CleanCommand.STATE_DIR).toPath().resolve(FILE)
 
-    /** Removes what the last session has left, for whoever holds the [SessionLock]. */
-    fun delete(projectDir: File) = patiently { Files.deleteIfExists(fileIn(projectDir)) }
+    /** The [what] that a round has deleted, for the user. */
+    fun saidOfNew(what: String) = "The $what was started over"
+
+    /**
+     * Has nobody take what the last session has left for the next one's, for whoever holds the
+     * [SessionLock]. The file stays: somebody may just be about to see what has become of that one.
+     */
+    fun clear(projectDir: File) {
+      val file = fileIn(projectDir)
+      if (Files.exists(file)) patiently { empty(file) }
+    }
+
+    /** That needs no room on a full disk, unlike another content. */
+    private fun empty(file: Path) =
+        Files.newOutputStream(file, CREATE, TRUNCATE_EXISTING, WRITE).close()
+
+    /** Whether a session has left anything: one whose world is saved has not. */
+    fun isThere(projectDir: File): Boolean = Files.exists(fileIn(projectDir))
 
     /** Windows replaces and deletes no file that somebody is just reading. */
     private fun patiently(work: () -> Unit) {
@@ -198,6 +234,14 @@ internal data class RoundProblem(
         RoundProblem(
             FLUSH_FAILED,
             "The session has ended, but what changed in its world since the last reload is lost",
+        )
+
+    /** For one that has left no word of it, as with a full disk, or whose word is gone already. */
+    val WORLD_UNKNOWN =
+        RoundProblem(
+            FLUSH_FAILED,
+            "The session has ended, but whether its world was saved is not known",
+            listOf("Its terminal or 'propel dev logs' may tell. Look whether the disk is full"),
         )
   }
 }

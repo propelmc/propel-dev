@@ -390,8 +390,8 @@ internal class ReloadLoop(
    */
   private fun replace(made: Base?, delivery: Delivery): PhaseEnd {
     val next = delivery.plan
-    if (next.isNative && !states.handOver(server, next)) return PhaseEnd.Waiting
-    val snapshot = made?.snapshot ?: prepareBeside(server, next)
+    if (next.isNative && !states.makeReady(server, next)) return PhaseEnd.Waiting
+    val snapshot = made?.snapshot ?: prepareBeside(server, next.without(states.leaving))
     val current = server
     val isFromIt = snapshot != null && current?.base?.isSameAs(snapshot) == true
     return if (isFromIt && !next.isNative) swap(current, snapshot, delivery)
@@ -404,7 +404,12 @@ internal class ReloadLoop(
    */
   private fun startFrom(found: BaseSnapshot?, isReused: Boolean, delivery: Delivery): PhaseEnd {
     val next = delivery.plan
-    if (!next.isNative && !states.handOver(server, next)) return PhaseEnd.Waiting
+    if (next.isNative) {
+      if (!states.startOver(server, next)) {
+        ui.status("Nobody waits for that any more, so the next snapshot has all that there is")
+        return replace(null, delivery)
+      }
+    } else if (!states.handOver(server, next)) return PhaseEnd.Waiting
     base = null
     if (server != null || found == null) drop(server)
     val snapshot = found ?: prepareAlone(next)

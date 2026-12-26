@@ -2,45 +2,28 @@ package dev.propelmc.cli.session
 
 import dev.propelmc.cli.testing.FakeCompanion
 import dev.propelmc.cli.testing.FakePropelHost
-import dev.propelmc.cli.testing.SessionTestBase
 import dev.propelmc.cli.testing.freePort
 import dev.propelmc.cli.testing.loopbackServer
 import dev.propelmc.cli.util.TimeLimit
+import dev.propelmc.cli.util.replaceFile
+import java.io.File
+import java.io.IOException
+import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 
 /** What other commands ask of a session, and have it do. */
-@Timeout(30) // They wait for the session however long that takes, and so would a broken one.
-internal class RunningSessionTest : SessionTestBase() {
-
-  private val other by lazy { RunningSession(project) }
-
-  private fun refusal(act: () -> Unit) = assertThrows(NoServerException::class.java, act)
-
-  private fun requests() = file(".propel").list().orEmpty().filter { SessionRequest.of(it) != null }
-
-  private fun takeStop() =
-      assertEquals(
-          listOf(SessionRequest.STOP),
-          SessionRequest.takeAll(project).onEach { it.close() }.map { it.request },
-      )
-
-  /** The program ends once its session has. */
-  private fun <T> meanwhile(ask: RunningSession.() -> T): CompletableFuture<T> =
-      CompletableFuture.supplyAsync {
-        other.ask()
-      }
-
-  private fun <T> CompletableFuture<T>.soon(): T = get(10, TimeUnit.SECONDS)
+internal class RunningSessionTest : AskedSessionTestBase() {
 
   @Test
   fun `it says where to join, and which process it is`() {
@@ -90,160 +73,6 @@ internal class RunningSessionTest : SessionTestBase() {
         SessionRecord(problem = session.problem, port = session.port, pid = session.pid),
         session.copy(options = null, pidSince = null),
     )
-  }
-
-  /** Its data is in the server and here, and so is that of Trains, which it builds on. */
-  private fun beginWithData() {
-    host.behavior = FakeCompanion.Behavior(dependencies = listOf("Trains"))
-    beginAndWatch()
-    for (path in listOf(HOUSE, SHOP, TRAIN)) serverWith(path, "kept")
-  }
-
-  @Test
-  fun `a reload with new data keeps the world, and one with a new world keeps nothing`() {
-    beginWithData()
-    other.reload(SessionRequest.FRESH_DATA)
-    assertEquals(setOf(HOUSE, SHOP), stateOf() intersect setOf(HOUSE, SHOP, TRAIN))
-    serverWith(TRAIN, "another train")
-    other.reload()
-    assertEquals(setOf(HOUSE, SHOP, TRAIN), stateOf() intersect setOf(HOUSE, SHOP, TRAIN))
-    other.reload(SessionRequest.FRESH_WORLD)
-    assertEquals(emptySet<String>(), stateOf() intersect setOf(HOUSE, SHOP, TRAIN))
-    assertEquals(emptyList<String>(), requests())
-  }
-
-  @Test
-  fun `of several reloads at once, the one that takes the most away is not lost`() {
-    beginWithData()
-    val kinds = listOf(SessionRequest.FRESH_WORLD, SessionRequest.RELOAD, SessionRequest.FRESH_DATA)
-    val answers = (kinds + kinds).map { meanwhile { reload(it) } }
-    for (answer in answers) {
-      assertNull(answer.soon().trouble)
-      assertNull(answer.soon().kept)
-    }
-    assertSaid("Starting the world over")
-    assertEquals(emptySet<String>(), stateOf() intersect setOf(HOUSE, SHOP, TRAIN))
-    assertEquals(emptyList<String>(), requests())
-  }
-
-  @Test
-  fun `a new world that does not build deletes nothing, and says so`() {
-    beginWithData()
-    gradle.compiles = false
-    for ((request, what) in
-        listOf(SessionRequest.FRESH_WORLD to "world", SessionRequest.FRESH_DATA to "data")) {
-      val refusal = refusal { other.reload(request) }
-      assertEquals("build_failed", refusal.problem.code)
-      val said = "The $what was kept: ask again once that is put right"
-      assertTrue(refusal.hint.endsWith("ago. $said"), refusal.hint)
-      assertEquals(what, other.now().kept)
-    }
-    gradle.compiles = true
-    assertNull(other.reload().kept)
-    assertEquals(setOf(HOUSE, SHOP, TRAIN), stateOf() intersect setOf(HOUSE, SHOP, TRAIN))
-  }
-
-  /** It would otherwise be gone with a later save, when nobody thinks of it any more. */
-  @Test
-  fun `a new world that does not build deletes nothing later, either, where no server runs`() {
-    beginWithData()
-    other.reload()
-    round(WAITING) { host.live!!.end() }
-    gradle.compiles = false
-    val refusal = refusal { other.reload(SessionRequest.FRESH_WORLD) }
-    assertEquals(
-        "The next save starts another server. " +
-            "The world was kept: ask again once that is put right",
-        refusal.hint,
-    )
-    gradle.compiles = true
-    round(WATCHING) { save(1, "fixed") }
-    assertEquals(setOf(HOUSE, SHOP, TRAIN), stateOf() intersect setOf(HOUSE, SHOP, TRAIN))
-  }
-
-  // ── For as long as somebody waits ───────────────────────────────────
-
-  /** Has the session take whatever there is. */
-  private fun look() {
-    val port = checkNotNull(SessionRecord.read(project)?.port)
-    assertEquals(LookRequests.Answer.LOOKED, LookRequests.ask(port, 1_000))
-  }
-
-  @Test
-  fun `whoever breaks it off during the build keeps the world`() {
-    beginWithData()
-    val before = host.live?.id
-    val gate = CountDownLatch(1)
-    gradle.duringBuild = { gate.await() }
-    val request = SessionRequest.FRESH_WORLD.leave(project)
-    look()
-    assertTrue(request.isTaken)
-    request.close()
-    gate.countDown()
-    val session = other.ready()
-    assertNotEquals(before, session.server)
-    assertEquals("world", session.kept)
-    assertSaid("The world was kept, as nobody waited any more")
-    assertEquals(setOf(HOUSE, SHOP, TRAIN), stateOf() intersect setOf(HOUSE, SHOP, TRAIN))
-    assertNull(other.reload().kept)
-  }
-
-  @Test
-  fun `one whose time is over has said that it goes on`() {
-    beginWithData()
-    val gate = CountDownLatch(1)
-    gradle.duringBuild = { gate.await() }
-    val refusal = refusal { other.reload(SessionRequest.FRESH_WORLD, TimeLimit(300)) }
-    assertEquals("timeout", refusal.problem.code)
-    gate.countDown()
-    assertNull(other.ready().kept)
-    assertEquals(emptySet<String>(), stateOf() intersect setOf(HOUSE, SHOP, TRAIN))
-  }
-
-  /** The save that puts it right may be faster than the build that fails. */
-  @Test
-  fun `whoever is still waiting gets the new world with the next build`() {
-    beginWithData()
-    gradle.compiles = false
-    val gate = CountDownLatch(1)
-    gradle.duringBuild = { gate.await() }
-    val answer = meanwhile { reload(SessionRequest.FRESH_WORLD) }
-    awaiting("the build") { gradle.calls.count { it == "metadataFast" } == 2 }
-    gradle.duringBuild = { gradle.compiles = true }
-    save(2)
-    look()
-    gate.countDown()
-    assertNull(answer.soon().trouble)
-    assertSaid("Build failed")
-    assertEquals(emptySet<String>(), stateOf() intersect setOf(HOUSE, SHOP, TRAIN))
-  }
-
-  /** No time tells: a clock may jump, and a session may be suspended for as long as it likes. */
-  @Test
-  fun `what nobody waits for counts for nothing, whatever its time`() {
-    beginWithData()
-    val now = System.currentTimeMillis()
-    val old = SessionRequest.FRESH_WORLD.leave(project)
-    val day = 86_400_000L
-    for (time in listOf(now, now - day, now + day)) {
-      write(".propel/session.fresh-world.$time", "").setLastModified(time)
-      write(".propel/session.stop.$time", "").setLastModified(time)
-    }
-    old.close()
-    assertNull(other.now().kept)
-    assertEquals(emptyList<String>(), requests())
-    assertNotSaid("Starting the world over")
-    assertTrue(SessionLock.isHeld(project))
-
-    val waiting = SessionRequest.FRESH_WORLD.leave(project)
-    file(".propel")
-        .listFiles()
-        .orEmpty()
-        .single { SessionRequest.of(it.name) != null }
-        .let { assertTrue(it.setLastModified(now - day)) }
-    assertNull(other.ready().kept)
-    waiting.close()
-    assertEquals(emptySet<String>(), stateOf() intersect setOf(HOUSE, SHOP, TRAIN))
   }
 
   @Test
@@ -449,13 +278,106 @@ internal class RunningSessionTest : SessionTestBase() {
       val end = CompletableFuture.runAsync {
         server.accept().use {
           takeStop()
-          // The next one has begun by the time that anybody looks.
-          write(".propel/session.json", """{"working":true,"pid":1}""")
+          SessionRecord.Keeper(project, ui, server.localPort).close()
           lock.close()
         }
       }
-      assertNull(other.stop().lostWorld)
+      val stopped = other.stop()
+      assertTrue(stopped.isNew)
+      assertNull(stopped.lostWorld)
       end.soon()
+    }
+  }
+
+  private val nextOnes = LookRequests { true }.apply { start() }
+
+  @AfterEach fun endNextOne() = nextOnes.close()
+
+  private fun theNextOneBegins() =
+      write(".propel/session.json", """{"server":"y","port":${nextOnes.port},"pid":1}""")
+
+  /** It has not heard of that, and would be taken for one that has. */
+  @Test
+  fun `what the last session was asked for is not what the next one has done`() {
+    for (request in listOf(SessionRequest.FRESH_WORLD, SessionRequest.RELOAD)) {
+      SessionLock.take(project).use {
+        loopbackServer().use { server ->
+          SessionRecord.Keeper(project, ui, server.localPort).write(SessionRecord(server = "x"))
+          val ended = CompletableFuture.runAsync {
+            server.accept().use {
+              SessionRequest.takeAll(project).forEach(AutoCloseable::close)
+              theNextOneBegins()
+            }
+          }
+          val refusal = refusal { other.reload(request) }
+          assertEquals("The session that was asked has ended", refusal.problem.message)
+          val isNewWorld = request == SessionRequest.FRESH_WORLD
+          assertEquals(isNewWorld, "started over is not known" in refusal.hint, refusal.hint)
+          ended.soon()
+        }
+      }
+    }
+  }
+
+  /** Only without a file it is certain that there was nothing more to say. */
+  @Test
+  fun `one that has left no word of its world has not saved it for all that is known`() {
+    var isFull = false
+    fun replace(target: Path, write: (Path) -> Unit) {
+      if (isFull) throw IOException("No space left on device")
+      replaceFile(target, write)
+    }
+    val lost = RoundProblem("flush_failed", "The world could not be saved: No space left")
+    lateinit var keeper: SessionRecord.Keeper
+    val ends =
+        listOf<(SessionLock) -> Unit>(
+            { lock ->
+              isFull = true
+              keeper.write(SessionRecord(problem = lost))
+              lock.close()
+            },
+            // Somebody starts another one before anybody looks.
+            { lock ->
+              keeper.write(SessionRecord(problem = lost))
+              SessionRecord.clear(project)
+              lock.close()
+            },
+            // That one runs already, and answers.
+            { theNextOneBegins() },
+        )
+    for (end in ends) {
+      isFull = false
+      val lock = checkNotNull(SessionLock.take(project))
+      loopbackServer().use { server ->
+        keeper = SessionRecord.Keeper(project, ui, server.localPort, replace = ::replace)
+        keeper.write(SessionRecord(server = "x"))
+        val ended = CompletableFuture.runAsync {
+          server.accept().use {
+            takeStop()
+            end(lock)
+          }
+        }
+        assertEquals(RoundProblem.WORLD_UNKNOWN, other.stop().lostWorld)
+        ended.soon()
+      }
+      lock.close()
+    }
+  }
+
+  /** The system has only so many files for one program, and a session looks all the time. */
+  @Test
+  @EnabledOnOs(OS.LINUX, disabledReason = "only there it can be seen from in here")
+  fun `a request that cannot be taken is not held open`() {
+    val directory = file(".propel").apply { mkdirs() }
+    val request = file(".propel/session.reload.1").apply { createNewFile() }
+    directory.setWritable(false)
+    try {
+      assertEquals(emptyList<SessionRequest.Taken>(), SessionRequest.takeAll(project))
+      assertTrue(request.exists())
+      val open = File("/proc/self/fd").listFiles().orEmpty().map { it.canonicalPath }
+      assertFalse(request.path in open, "$open")
+    } finally {
+      directory.setWritable(true)
     }
   }
 
@@ -556,11 +478,5 @@ internal class RunningSessionTest : SessionTestBase() {
     repeat(3) { assertEquals(LookRequests.Answer.LOOKED, LookRequests.ask(port, 1_000)) }
     assertEquals(emptyList<String>(), host.events)
     assertTrue(SessionLock.isHeld(project))
-  }
-
-  private companion object {
-    const val HOUSE = "world/region/r.0.0.mca"
-    const val SHOP = "plugins/Shop/data.yml"
-    const val TRAIN = "plugins/Trains/trains.yml"
   }
 }

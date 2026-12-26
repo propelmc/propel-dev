@@ -95,17 +95,20 @@ internal enum class SessionRequest(
     }
 
     private fun take(request: SessionRequest, file: Path): Taken? {
+      var opened: FileChannel? = null
+      var taken: Taken? = null
       try {
-        val channel = FileChannel.open(file, READ)
+        val channel = FileChannel.open(file, READ).also { opened = it }
         // Held until the file is gone, or its program could think that it has left it in time.
         val ofNobody = lock(channel, shared = true)
         Files.deleteIfExists(file)
-        if (ofNobody == null) return Taken(request, channel)
-        channel.close()
+        if (ofNobody == null) taken = Taken(request, channel)
       } catch (_: IOException) {
         // Its program has just taken it back. One that cannot be read is not to keep the others.
+      } finally {
+        if (taken == null) opened?.close()
       }
-      return null
+      return taken
     }
 
     /** Null when somebody else has it. A file that was opened to be read only has a shared one. */

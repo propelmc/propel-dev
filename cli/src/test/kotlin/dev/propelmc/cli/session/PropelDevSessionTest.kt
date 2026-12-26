@@ -288,6 +288,20 @@ internal class PropelDevSessionTest : SessionTestBase() {
   }
 
   @Test
+  fun `one in the background that fails after its world has started over says that`() {
+    gradle.compiles = false
+    failureOf { begin(isTty = false, inBackground = true, freshWorld = true) }
+    val build = SessionRecord.read(project)?.startProblem?.lines.orEmpty()
+    assertTrue(build.none { "started over" in it }, "$build")
+    gradle.compiles = true
+    host.behavior = FakeCompanion.Behavior(loadProblem = "no shop today")
+    val failure = failureOf { begin(isTty = false, inBackground = true, freshWorld = true) }
+    assertTrue("The world was started over" in failure.toJson(), failure.toJson())
+    val left = SessionRecord.read(project)?.startProblem?.lines
+    assertEquals("The world was started over", left?.last())
+  }
+
+  @Test
   fun `why one never was ready is left behind only where nobody may have heard it`() {
     val nowhere = { throw CommandFailed("daemon_unreachable", "nobody there", listOf("Look")) }
     failureOf { begin(isTty = false, propel = nowhere) }

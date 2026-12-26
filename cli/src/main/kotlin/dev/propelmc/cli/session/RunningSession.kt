@@ -20,6 +20,13 @@ internal class NoServerException(
     /** There is none, and no word of what became of the last one. Another one can be started. */
     val isNone: Boolean = false,
 ) : Exception(problem.message) {
+  /**
+   * For whoever wants [what] to start over: the session has taken that on, and then it was gone or
+   * suspended.
+   */
+  fun unsureOf(what: String) =
+      NoServerException(problem, "$hint. Whether the $what was started over is not known")
+
   companion object {
     /** What to do when a session in the background has ended before it was ready. */
     const val START_AGAIN = "Nothing runs in the background now. Put that right and start it again"
@@ -38,6 +45,13 @@ internal class NoServerException(
           isNone = true,
       )
     }
+
+    /** The one that was asked is gone, and the one that runs now has not heard of that. */
+    fun anotherOne() =
+        NoServerException(
+            RoundProblem(PropelApiException.NOT_FOUND, "The session that was asked has ended"),
+            "Another one runs here now: ask that one",
+        )
 
     /**
      * It is suspended, or stuck, or cannot write its [SessionRecord], or is of another version. Or
@@ -63,7 +77,12 @@ internal class NoServerException(
       return NoServerException(problem, hint)
     }
 
-    fun stillWorking(session: SessionRecord, limit: TimeLimit) =
+    /** Null when [session] is ready. [limit] is over when it is still working. */
+    fun notReady(session: SessionRecord, limit: TimeLimit): NoServerException? =
+        if (session.working) stillWorking(session, limit)
+        else session.trouble?.let { NoServerException(it, session.whatIsLeft()) }
+
+    private fun stillWorking(session: SessionRecord, limit: TimeLimit) =
         NoServerException(
             RoundProblem(
                 PropelApiException.TIMEOUT,
@@ -107,9 +126,8 @@ internal class RunningSession(
    */
   fun ready(limit: TimeLimit = TimeLimit()): SessionRecord = onServer(atRest(limit), limit)
 
-  private fun onServer(session: SessionRecord, limit: TimeLimit): SessionRecord {
-    if (session.working) throw NoServerException.stillWorking(session, limit)
-    throw NoServerException(session.trouble ?: return session, session.whatIsLeft())
+  private fun onServer(session: SessionRecord, limit: TimeLimit): SessionRecord = session.also {
+    NoServerException.notReady(it, limit)?.let { problem -> throw problem }
   }
 
   /**
@@ -123,8 +141,15 @@ internal class RunningSession(
   ): SessionRecord {
     requireSession()
     how.leave(projectDir).use { request ->
-      ask(request, limit)
-      val session = atRest(limit)
+      val asked = ask(request, limit)
+      val session =
+          try {
+            atRest(limit).also {
+              if (!it.isOfSameSession(asked)) throw NoServerException.anotherOne()
+            }
+          } catch (e: NoServerException) {
+            throw how.key?.startsOver?.called?.let(e::unsureOf) ?: e
+          }
       if (session.working) request.leaveToSession()
       return onServer(session, limit)
     }
@@ -149,13 +174,29 @@ internal class RunningSession(
           if (SessionLock.isHeld(projectDir)) throw e
           return End(isNew = false)
         }
-    if (!until(END_MS) { !SessionLock.isHeld(projectDir) }) {
-      throw NoServerException.silentSession(asked)
+    val hasEnded =
+        until(END_MS) {
+          // Another one may have begun right after it.
+          !SessionLock.isHeld(projectDir) ||
+              SessionRecord.read(projectDir)?.isOfSameSession(asked) == false
+        }
+    if (!hasEnded) throw NoServerException.silentSession(asked)
+    return End(isNew = true, lostWorld = worldLeftBy(asked))
+  }
+
+  /**
+   * Why the world of [asked], which has ended, is not saved. **Null only when that is certain.**
+   */
+  private fun worldLeftBy(asked: SessionRecord): RoundProblem? {
+    if (!SessionRecord.isThere(projectDir)) return null
+    // Whoever has begun or started another one since has put away what this one had left.
+    val left = SessionRecord.read(projectDir)?.takeIf { it.isOfSameSession(asked) }
+    return when {
+      left == null -> RoundProblem.WORLD_UNKNOWN
+      // It was saved, and this is only why it never was ready.
+      left.startProblem != null -> left.problem
+      else -> left.problem ?: RoundProblem.WORLD_LOST // It was killed.
     }
-    // One whose world is saved leaves nothing, or only why it never was ready.
-    val left = SessionRecord.read(projectDir)?.takeIf { it.pid == asked.pid }
-    val wasKilled = left != null && left.problem == null && left.startProblem == null
-    return End(isNew = true, if (wasKilled) RoundProblem.WORLD_LOST else left?.problem)
   }
 
   /** The session takes a moment to notice that its [server] is gone. */
@@ -163,14 +204,15 @@ internal class RunningSession(
     until(NEWS_MS) { lastSaid().let { it.working || it.server != server } }
   }
 
-  /** The session knows of it once this returns, which is what it said before. */
+  /** The session knows of it once this returns, which is what that said before. */
   private fun ask(request: SessionRequest.Left, limit: TimeLimit): SessionRecord {
     var asked: SessionRecord? = null
     try {
       return ofSession(limit) {
-        asked = it
+        // Once one has taken it, there may be another one, as where the first was to stop.
+        if (asked == null || !request.isTaken) asked = it
         // One of an older version looks as well, and leaves what it doesn't know.
-        it.takeIf { hasLooked(it, limit) && request.isTaken }
+        it.takeIf { hasLooked(it, limit) && request.isTaken && it.isOfSameSession(asked) }
       }
     } catch (e: NoServerException) {
       // One that ends may be gone before it can answer.

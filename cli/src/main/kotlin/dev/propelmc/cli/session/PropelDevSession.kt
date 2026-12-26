@@ -229,8 +229,10 @@ internal class PropelDevSession(
         latest.trouble
             ?.takeUnless { goesOn }
             ?.let {
-              startProblem = it
-              throw Detach.failed(it)
+              val gone = loop.states.settle().startedOver.called?.let(SessionRecord::saidOfNew)
+              val problem = it.copy(lines = it.lines + listOfNotNull(gone))
+              startProblem = problem
+              throw Detach.failed(problem)
             }
         // "Ready" is for all that was saved until then, and what the watcher finds a moment later
         // is still part of the start.
@@ -254,12 +256,17 @@ internal class PropelDevSession(
     val kept =
         synchronized(events) {
           if (events.isNotEmpty()) return
-          val kept = loop.states.keepTheRest()
-          if (kept != StartOver.NOTHING) latest = latest.copy(kept = kept.called)
+          val outcome = loop.states.settle()
+          val gone = outcome.startedOver.called.takeIf { latest.trouble != null }
+          latest =
+              latest.copy(
+                  kept = outcome.kept.called ?: latest.kept,
+                  startedOver = gone ?: latest.startedOver,
+              )
           record?.write(latest)
           requireRecord()
           goesOn = true
-          kept
+          outcome.kept
         }
     taken.forEach(AutoCloseable::close)
     taken.clear()

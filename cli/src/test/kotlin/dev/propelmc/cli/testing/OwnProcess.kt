@@ -12,8 +12,10 @@ import dev.propelmc.cli.config.RequestedMode
 import dev.propelmc.cli.server.DevCache
 import dev.propelmc.cli.session.AlreadyRuns
 import dev.propelmc.cli.session.BackgroundSession
+import dev.propelmc.cli.session.LookRequests
 import dev.propelmc.cli.session.RoundProblem
 import dev.propelmc.cli.session.SessionLimits
+import dev.propelmc.cli.session.SessionLock
 import dev.propelmc.cli.session.SessionRecord
 import dev.propelmc.cli.session.SessionServices
 import dev.propelmc.cli.ui.AnsiTerminal
@@ -143,6 +145,21 @@ internal object LostSession {
         .write(SessionRecord(problem = problem))
     Thread.sleep(300)
     exitProcess(3)
+  }
+}
+
+/** A session in the project `args[0]` that was ready, and whose last save does not build. */
+internal object BrokenSession {
+  @JvmStatic
+  fun main(args: Array<String>) {
+    val project = File(args[0])
+    val problem = RoundProblem(RoundProblem.BUILD_FAILED, "The last build failed")
+    val requests = LookRequests { true }.apply { start() }
+    SessionLock.take(project).use {
+      SessionRecord.Keeper(project, TerminalUI(AnsiTerminal()), requests.port)
+          .write(SessionRecord(server = "ins_1", problem = problem))
+      Thread.sleep(Long.MAX_VALUE)
+    }
   }
 }
 

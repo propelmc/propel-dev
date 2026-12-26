@@ -21,7 +21,10 @@ internal class BackgroundSession(
     private val command: List<String>,
     private val show: (String) -> Unit,
 ) {
-  /** How it went: [session] is ready, or still working, or has ended with [exitCode]. */
+  /**
+   * How it went: [session] is ready, or still working, or has ended with [exitCode]. Or it was
+   * ready, and goes on with the [trouble][SessionRecord.trouble] of a save that came right after.
+   */
   class Start(val session: SessionRecord?, val exitCode: Int)
 
   private val said = LineReader()
@@ -49,13 +52,13 @@ internal class BackgroundSession(
   }
 
   /**
-   * Removes what the last one has said of itself. One that was killed may have had the id of the
+   * Clears what the last one has said of itself. One that was killed may have had the id of the
    * process that is started now: in a container, they are the same each time. False when a session
    * runs here.
    */
   private fun forgetLast(): Boolean =
       try {
-        SessionLock.take(projectDir)?.use { SessionRecord.delete(projectDir) } != null
+        SessionLock.take(projectDir)?.use { SessionRecord.clear(projectDir) } != null
       } catch (e: IOException) {
         throw CommandFailed(INTERNAL, "Cannot write to .propel: ${e.message}").because(e)
       }
@@ -69,12 +72,31 @@ internal class BackgroundSession(
       val session = recordOf(program)
       showWhatCame(program)
       if (isOver) return null
-      if (session != null && !session.working && session.trouble == null) return session
+      if (session?.working == false) {
+        settled(program, session, limit)?.let {
+          return it
+        }
+      }
       // Whoever asks next is to find it, so it has the time to begin.
       if (limit.isOver && (session != null || beginning.isOver)) {
         return SessionRecord(working = true, doing = session?.doing)
       }
       Thread.sleep(LOOK_MS)
+    }
+  }
+
+  /**
+   * The [session] at rest if it is one that goes on. One with a trouble was ready before, and says
+   * so once more when it is asked. Or it is on its way out, as with a world that it could not save:
+   * then it does not answer, and this is null.
+   */
+  private fun settled(program: Process, session: SessionRecord, limit: TimeLimit): SessionRecord? {
+    if (session.trouble == null) return session
+    if (session.startProblem != null) return null
+    return try {
+      RunningSession(projectDir).now(limit).takeIf { it.pid == program.pid() && !it.working }
+    } catch (_: NoServerException) {
+      null
     }
   }
 

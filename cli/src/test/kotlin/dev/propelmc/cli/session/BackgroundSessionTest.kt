@@ -2,6 +2,7 @@ package dev.propelmc.cli.session
 
 import dev.propelmc.cli.commands.CommandFailed
 import dev.propelmc.cli.commands.Detach
+import dev.propelmc.cli.testing.BrokenSession
 import dev.propelmc.cli.testing.BusySession
 import dev.propelmc.cli.testing.LostSession
 import dev.propelmc.cli.testing.RecordQuestion
@@ -73,6 +74,9 @@ internal class BackgroundSessionTest {
     record.writeText("""{"working":false,"server":"ins_0","pid":28}""")
     assertEquals(0, start(commandOf(RecordQuestion, "$project")).exitCode)
     assertEquals("false", said.single())
+    // Nor for that of one whose world is saved: somebody may be waiting to see it.
+    assertEquals(0, record.length())
+    assertTrue(record.exists())
   }
 
   @Test
@@ -99,6 +103,14 @@ internal class BackgroundSessionTest {
     val start = start(commandOf(LostSession, "$project"))
     assertNull(start.session)
     assertEquals(3, start.exitCode)
+  }
+
+  /** Nobody has seen it in the moment when it was ready, as with a starter that was suspended. */
+  @Test
+  fun `one that goes on with a save that does not build is not waited for`() {
+    val session = start(commandOf(BrokenSession, "$project")).session
+    assertEquals("build_failed", session?.trouble?.code)
+    assertTrue(process(session).isAlive)
   }
 
   @Test

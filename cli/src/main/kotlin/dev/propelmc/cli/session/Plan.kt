@@ -15,6 +15,8 @@ internal class Plan(
     /** The project's own, without anything the session adds. */
     val recipe: PropelToml,
     val state: DevState,
+    /** What of the state is still there, but not for the next server. */
+    private val without: StartOver = StartOver.NOTHING,
 ) {
   val isNative = selection.mode == ReloadMode.NATIVE
 
@@ -25,7 +27,10 @@ internal class Plan(
   val isSnapshotOwn = isNative && hasCompanion
 
   /** The recipe to make the server from. */
-  fun serverRecipe(): PropelToml = if (hasCompanion) state.builtInto(recipe) else recipe
+  fun serverRecipe(): PropelToml = if (hasCompanion) state.builtInto(recipe, without) else recipe
+
+  /** The same for a server that begins without [what]. */
+  fun without(what: StartOver) = Plan(metadata, selection, recipe, state, what)
 
   /** Whether the server of [other] has everything that this build needs, but for its own files. */
   fun needsSameServerAs(other: Plan): Boolean =
