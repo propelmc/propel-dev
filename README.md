@@ -434,13 +434,14 @@ with the plugins that have nothing to do with yours. It takes seconds to make. A
 their files makes another one of these, and a change of the server itself (its version, settings, memory or
 files outside `plugins/`) both.
 
-Where neither is there and the project takes both, the session builds the server as a whole instead,
-as that takes one server and not two, and has the lower layer made in the background while you work.
+Where neither is there and the project takes both, the session's first server is built as a whole instead,
+as that takes one server and not two, and the lower layer is made in the background while you work.
 The next sessions start from that same server for as long as nothing in it changes. The first change of
 a plugin in it, of a file that goes with one, or of a plugin that starts with yours has the project's own
-layer made on the lower one, and from then on the sessions start from that. If the lower one is not there
-by then, as when both have expired, the server is built as a whole again. A reload that needs a snapshot of
-its own comes before the work in the background, and nothing is said when that does not work out.
+layer made on the lower one, and from then on the sessions start from that. If the lower one is not done by
+then, such a change in a running session waits for it, or has both made if nobody is at work on it. A
+session that begins without it has its first server built as a whole again. Any other reload that needs a
+snapshot of its own comes before the work in the background, and nothing is said when that does not work out.
 `--refresh` has both layers made at once.
 
 `propel dev warm` makes the lower layer ahead of time, and is done at once if it is there. In a project
@@ -482,8 +483,9 @@ that on Paper before 1.20.5. With `egress = "nat"` it also spares each fresh ser
 
 Only the server built as a whole has a network for that, so beside such a plugin each change of another one
 in `plugins` builds all of it again. If you build that one yourself, set `egress = "nat"` under `[network]`:
-every server then has a network, and the change takes seconds once the lower layer is there. For a plugin
-that was only taken for one that downloads, `bake = false` under `[snapshot]` does the same without a network.
+every server then has a network, and only the first change waits for the lower layer. The others take
+seconds. For a plugin that was only taken for one that downloads, `bake = false` under `[snapshot]` does the
+same without a network.
 
 `dev-cache` in `propel`'s directory (`PROPEL_HOME`, else `~/.propel`, or `%LOCALAPPDATA%\propel` on Windows) has copies of the plugins that were downloaded. What has not been needed for a
 month goes by itself, and all of it can be deleted at any time. It also lists the projects that a session runs

@@ -105,9 +105,16 @@ internal class ServerHost(
 
   /**
    * Makes the layer 0 of [BaseSnapshot.toWarm] while a server runs. Whatever the session itself
-   * wants of Propel comes first, so a [snapshot] and a [spawn] end it.
+   * wants of Propel comes first, so a [snapshot] that is not made on that very layer ends it, and
+   * so does a [spawn].
    */
-  val warmer = BackgroundLayerWarmer(limits.capacityMs) { snapshots.warm(client, it) }
+  val warmer =
+      BackgroundLayerWarmer(limits.capacityMs) { order, onProgress ->
+        snapshots.warm(client, order, onProgress)
+      }
+
+  /** Whether the session has had a server, so that another snapshot is for a change. */
+  private var hasServed = false
 
   /** The last snapshot, if the next session may start from it. */
   private var worthKeeping: String? = null
@@ -248,7 +255,6 @@ internal class ServerHost(
       return it
     }
     discardUnused()
-    warmer.cancel()
     val builder =
         Builder(
             spareName,
@@ -258,6 +264,8 @@ internal class ServerHost(
             limits.connectMs,
             installMs = limits.deployMs,
             onLoaded = loaded::add,
+            isForChange = hasServed,
+            makeWay = { warmer.makeWayFor(it, onProgress) },
         )
     val recipe = plan.serverRecipe()
     val prepared = warmer.onceThereIsRoom {
@@ -295,6 +303,7 @@ internal class ServerHost(
   /** Starts a server for [plan] from [base], in place of any other that this project has. */
   fun spawn(base: BaseSnapshot, plan: Plan): DevServer =
       (adoptEarly() ?: adoptSuccessor(base) ?: restore(base, plan)).also {
+        hasServed = true
         (loaded - base.snapshot.id).forEach(client::coolSnapshot)
         loaded.clear()
         loaded += base.snapshot.id
