@@ -523,19 +523,22 @@ internal class RunningSessionTest : SessionTestBase() {
 
   @Test
   fun `one that is suspended takes no more time than it is given`() {
+    fun assertToldInTime(ask: (TimeLimit) -> Unit) {
+      val began = System.nanoTime()
+      val refusal = refusal { ask(TimeLimit(700)) }
+      assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began) in 700..3_000)
+      assertEquals("timeout", refusal.problem.code)
+      val said = "The 'propel dev' of this project did not answer within 700ms"
+      assertEquals(said, refusal.problem.message)
+    }
     val lock = checkNotNull(SessionLock.take(project))
     loopbackServer().use { nobodyAccepts ->
       SessionRecord.Keeper(project, ui, nobodyAccepts.localPort).write(SessionRecord(server = "x"))
-      for (ask in listOf<(TimeLimit) -> Unit>({ other.ready(it) }, { other.reload(limit = it) })) {
-        val began = System.nanoTime()
-        val refusal = refusal { ask(TimeLimit(700)) }
-        assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began) in 700..3_000)
-        assertEquals("timeout", refusal.problem.code)
-        val said = "The 'propel dev' of this project did not answer within 700ms"
-        assertEquals(said, refusal.problem.message)
-      }
-      file(".propel/session.json").delete() // Nor one that has yet to say anything.
-      assertEquals("timeout", refusal { other.ready(TimeLimit(300)) }.problem.code)
+      assertToldInTime { other.ready(it) }
+      assertToldInTime { other.reload(limit = it) }
+      file(".propel/session.json").delete() // Nor does one that has yet to say anything.
+      assertToldInTime { other.ready(it) }
+      assertToldInTime { other.reload(limit = it) }
     }
     lock.close()
     assertEquals(emptyList<String>(), requests())

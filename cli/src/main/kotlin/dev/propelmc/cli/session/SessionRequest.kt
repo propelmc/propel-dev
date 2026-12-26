@@ -53,8 +53,11 @@ internal enum class SessionRequest(
     val isTaken: Boolean
       get() = !Files.exists(file)
 
-    /** False when a session has it already. */
-    fun takeBack(): Boolean = Files.deleteIfExists(file)
+    /**
+     * False when a session has it already. An old Windows does not delete it once more while this
+     * has it open, but fails.
+     */
+    fun takeBack(): Boolean = !isTaken && Files.deleteIfExists(file)
 
     /** Has it count from here on although nobody waits. */
     fun leaveToSession() {
