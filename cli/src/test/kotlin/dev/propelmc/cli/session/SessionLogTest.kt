@@ -72,6 +72,29 @@ internal class SessionLogTest {
     assertEquals(setOf("session.log"), state.list().orEmpty().toSet())
   }
 
+  /** On Windows, a program can have a file for itself. Here, a directory stands in for that. */
+  @Test
+  fun `where the last one cannot be cleared, there is a new one, and that is the one to read`() {
+    fun names() = state.list().orEmpty().sorted()
+    File(state, "session.log.1/in-use").mkdirs()
+    SessionLog(project).add("one")
+    assertEquals(listOf("one"), read())
+    assertEquals(listOf("session.1.log", "session.log.1"), names())
+    SessionLog(project).add("two")
+    assertEquals(listOf("two"), read())
+    assertEquals(listOf("session.1.log", "session.log.1"), names())
+
+    File(state, "session.1.log.1/in-use").mkdirs()
+    SessionLog(project).add("three")
+    assertTrue(File(state, "session.2.log").isFile, "${names()}")
+    assertEquals(listOf("three"), read())
+
+    for (name in names()) if (name.endsWith(".1")) File(state, name).deleteRecursively()
+    SessionLog(project).add("four")
+    assertEquals(listOf("session.log"), names())
+    assertEquals(listOf("four"), read())
+  }
+
   @Test
   fun `a line that is longer than a file may be gets one of its own`() {
     val log = SessionLog(project, limitBytes = 10)

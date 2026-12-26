@@ -54,6 +54,7 @@ class CleanCommandTest : RenderTestBase() {
     write(".propel/propel-dev.init.gradle", "script")
     write(".propel/session.log", "Ready")
     write(".propel/session.log.1", "Starting")
+    write(".propel/session.1.log", "Ready")
     val (cmd, t) = newCommand()
     assertEquals(0, cmd.exitCode("--yes"))
     assertTrue(t.writes.any { it.contains("Nothing to clean") })

@@ -69,11 +69,7 @@ internal class CleanCommand(
     // The lock stays: whoever waits for it would have another file than whoever comes after. The
     // record is none of the user's, and a session that was killed may have left it. Neither are
     // those that each build or session makes again.
-    val unnamed = if (all) SESSION_FILES else SESSION_FILES + GradleBridge.FILES + SessionLog.FILES
-    val present =
-        stateDir.listFiles().orEmpty().filter {
-          it.name !in unnamed && SessionRequest.of(it.name) == null
-        }
+    val present = stateDir.list().orEmpty().filterNot(::isUnnamed).map { File(stateDir, it) }
     val (doomed, kept) =
         present
             .flatMap { if (all || it.name != DevState.NATIVE_DIR) listOf(it) else contentsOf(it) }
@@ -113,6 +109,11 @@ internal class CleanCommand(
     }
     if (!prompts.confirm("Are you sure?")) throw PromptCancelledException()
   }
+
+  private fun isUnnamed(name: String): Boolean =
+      name in SESSION_FILES ||
+          SessionRequest.of(name) != null ||
+          !all && (name in GradleBridge.FILES || SessionLog.isOne(name))
 
   private fun contentsOf(directory: File): List<File> = directory.listFiles().orEmpty().toList()
 

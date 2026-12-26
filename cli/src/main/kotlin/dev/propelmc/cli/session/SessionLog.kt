@@ -21,13 +21,48 @@ import java.nio.file.StandardOpenOption.CREATE
  * last.
  */
 internal class SessionLog(projectDir: File, private val limitBytes: Long = LIMIT_BYTES) {
-  private val file = fileIn(projectDir, FILE)
-  private val older = fileIn(projectDir, OLDER_FILE)
+  private val place = Place.free(File(projectDir, CleanCommand.STATE_DIR))
+  private val file = place.file
+  private val older = place.older
   private var size = 0L
 
   init {
-    Files.deleteIfExists(older)
     Files.write(file, ByteArray(0))
+  }
+
+  /**
+   * Where a log is. That is always `session.log`, unless another program has the last one open and
+   * Windows leaves it alone for that: then the new one has a number, as in `session.1.log`. The
+   * highest one is the last session's.
+   */
+  private class Place(directory: File, private val number: Int) {
+    val file: Path = directory.toPath().resolve(if (number == 0) FILE else "session.$number.log")
+    val older: Path = file.resolveSibling("${file.fileName}$OLDER")
+
+    /** False when somebody has it. The first one stays, for whoever reads along ([Reader]). */
+    private fun clear(): Boolean =
+        try {
+          Files.deleteIfExists(older)
+          if (number == 0) Files.write(file, ByteArray(0)) else Files.deleteIfExists(file)
+          true
+        } catch (_: IOException) {
+          false
+        }
+
+    companion object {
+      /** The last session's, or null when there was none. */
+      fun last(directory: File): Place? =
+          directory.list().orEmpty().mapNotNull(::numberOf).maxOrNull()?.let {
+            Place(directory, it)
+          }
+
+      /** One that nobody has. What is left of the others goes. */
+      fun free(directory: File): Place {
+        val last = last(directory)?.number ?: 0
+        val taken = (last downTo 0).firstOrNull { !Place(directory, it).clear() }
+        return Place(directory, if (taken == null) 0 else taken + 1)
+      }
+    }
   }
 
   fun add(line: String) {
@@ -46,19 +81,23 @@ internal class SessionLog(projectDir: File, private val limitBytes: Long = LIMIT
 
   /** Reads the log in [projectDir] while a session writes it, or after that. */
   class Reader(projectDir: File) : AutoCloseable {
-    private val file = fileIn(projectDir, FILE)
-    private val older = fileIn(projectDir, OLDER_FILE)
+    private val directory = File(projectDir, CleanCommand.STATE_DIR)
+    private var place = Place(directory, 0)
+    private val file
+      get() = place.file
+
     private var open: SeekableByteChannel? = null
     private var lines = LineReader()
 
     /** Whether a session has ever run in the project. */
     val isThere: Boolean
-      get() = Files.exists(file)
+      get() = Place.last(directory) != null
 
     /** All lines that have come since the last call, or since the session began. */
     fun next(): List<String> {
       val isFirst = open == null
       val current = open ?: open() ?: return emptyList()
+      val older = place.older
       val new = if (isFirst && Files.exists(older)) Files.readAllLines(older) else mutableListOf()
       new += lines.from(Channels.newInputStream(current))
       if (isReplaced(current)) {
@@ -72,6 +111,7 @@ internal class SessionLog(projectDir: File, private val limitBytes: Long = LIMIT
 
     private fun open(): SeekableByteChannel? =
         try {
+          place = Place.last(directory) ?: place
           Files.newByteChannel(file).also { open = it }
         } catch (_: NoSuchFileException) {
           null
@@ -96,14 +136,19 @@ internal class SessionLog(projectDir: File, private val limitBytes: Long = LIMIT
 
   companion object {
     private const val FILE = "session.log"
-    private const val OLDER_FILE = "session.log.1"
-    val FILES = setOf(FILE, OLDER_FILE)
+    private const val OLDER = ".1"
+    private val NAME = Regex("session(?:\\.(\\d{1,9}))?\\.log(?:\\.1)?")
 
     /** Some 50,000 lines. */
     private const val LIMIT_BYTES = 5L shl 20
 
-    private fun fileIn(projectDir: File, name: String): Path =
-        File(projectDir, CleanCommand.STATE_DIR).toPath().resolve(name)
+    /** Which log's file is called [name], or null when that is none. */
+    private fun numberOf(name: String): Int? {
+      val (number) = NAME.matchEntire(name)?.destructured ?: return null
+      return number.ifEmpty { "0" }.toInt()
+    }
+
+    fun isOne(name: String): Boolean = numberOf(name) != null
   }
 }
 
