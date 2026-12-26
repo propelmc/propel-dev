@@ -12,21 +12,28 @@ internal object Platform {
   private const val BYTES_PER_MB = 1_048_576.0
   private const val BYTES_PER_KB = 1024.0
 
+  /**
+   * A system property for a program that is known to have no terminal. To ask, JLine unpacks a
+   * library into the temporary folder, which stays there if the program is killed.
+   */
+  const val NO_TERMINAL = "propel.dev.no-terminal"
+
   val isWindows: Boolean = System.getProperty("os.name", "").lowercase().startsWith("windows")
 
   /**
    * Whether a person is at both ends: the input is typed, and stderr, where everything is drawn, is
    * on a screen. Where stdout goes makes no difference.
    */
-  val isTerminal: Boolean by lazy {
-    try {
-      val streams = TerminalProvider.load("jni")
-      streams.isSystemStream(SystemStream.Input) && streams.isSystemStream(SystemStream.Error)
-    } catch (@Suppress("TooGenericExceptionCaught") _: Throwable) {
-      // No library for this system, or no place to put it: then JLine reads no keys either.
-      false
-    }
-  }
+  val isTerminal: Boolean by lazy { System.getProperty(NO_TERMINAL) == null && areOnTerminal() }
+
+  private fun areOnTerminal(): Boolean =
+      try {
+        val streams = TerminalProvider.load("jni")
+        streams.isSystemStream(SystemStream.Input) && streams.isSystemStream(SystemStream.Error)
+      } catch (@Suppress("TooGenericExceptionCaught") _: Throwable) {
+        // No library for this system, or no place to put it: then JLine reads no keys either.
+        false
+      }
 
   /** [text] as a path, or null for one that no path can be, such as a `"` in it on Windows. */
   fun pathOf(text: String): Path? =

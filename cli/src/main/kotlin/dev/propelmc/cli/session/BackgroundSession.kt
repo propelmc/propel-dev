@@ -138,6 +138,7 @@ internal class BackgroundSession(
           Path.of(System.getProperty("java.home"), "bin", java).toString() +
           // As the launchers have it, and with the encoding that its output is read in.
           listOf("--enable-native-access=ALL-UNNAMED", "-Dstderr.encoding=UTF-8") +
+          "-D${Platform.NO_TERMINAL}=true" +
           listOf("-cp", System.getProperty("java.class.path"), "dev.propelmc.cli.PropelDevKt") +
           args
     }
