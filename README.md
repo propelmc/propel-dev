@@ -283,9 +283,12 @@ propel dev stop            # save the world, stop the server and end the session
 
 `--detach` goes with all options of a session, and prints the address to join at. If the server doesn't get
 ready, also because the plugin does not build, nothing stays behind in the background. The same goes for a
-command that is cut off before that, with Ctrl-C or by a time limit. Otherwise the session goes on when the
-terminal is closed, and reloads on every save. Stop it before you log out or shut the machine down: Propel
-itself may end first then, and what has changed in the world since the last reload is lost.
+command that is cut off before that, with Ctrl-C or by `timeout`. Only one that is killed (`kill -9`, or the
+`timeout` of Python's `subprocess`) has no time to end the session, which then goes on. `propel dev stop` ends it.
+
+Once it is ready, the session goes on when the terminal is closed, and reloads on every save. Stop it before
+you log out or shut the machine down: Propel itself may end first then, and what has changed in the world
+since the last reload is lost.
 
 Where a session runs already, in a terminal too, `--detach` waits until that one is ready and prints its
 address. So it does no harm to run it once more. It only fails if you give an option that the session was not

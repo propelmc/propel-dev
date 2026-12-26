@@ -169,6 +169,20 @@ class SessionCommandsTest : RenderTestBase() {
     }
   }
 
+  /** For whoever could not wait for the reload that was to do that. */
+  @Test
+  fun `status says what was to start over and did not`() {
+    session(ready.copy(kept = "world"))
+    run("status")
+    assertEquals("The world was kept, as nobody waited any more", terminal.data[1])
+    run("status", "--json")
+    assertEquals("world", json().get("kept").asString)
+    session(ready.copy(problem = broken, kept = "data"))
+    run("status")
+    val left = terminal.data[2]
+    assertTrue(left.endsWith("The data was kept: ask again once that is put right"), left)
+  }
+
   @Test
   fun `one in the background that never was ready is gone, but not without a word`() {
     endedWith(SessionRecord(startProblem = broken))
