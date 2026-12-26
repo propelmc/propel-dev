@@ -617,14 +617,16 @@ internal class LayeredSessionTest : SessionTestBase() {
   }
 
   @Test
-  fun `what the recipe wants of its snapshot is said once as the reason`() {
+  fun `what the recipe wants of its snapshot is said as the reason, whenever one is built`() {
     write("propel.toml", "$twoPlugins\n[snapshot]\nsettle = \"1s\"\n")
     beginAndWatch()
     assertSaid("Built as a whole: [snapshot] in propel.toml says how the server starts")
     assertEquals(listOf("built snp_1", "spawn snp_1"), host.events.toList().ofServers().take(2))
     val before = timesSaid("Built as a whole")
+    round(WATCHING) { save(1, "added") }
+    assertEquals(before, timesSaid("Built as a whole"), "the snapshot is the same")
     round(WATCHING) { carts("2") }
-    assertEquals(before, timesSaid("Built as a whole"))
+    assertTrue(timesSaid("Built as a whole") > before)
   }
 
   @Test

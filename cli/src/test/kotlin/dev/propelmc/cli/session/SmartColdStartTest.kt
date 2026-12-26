@@ -94,7 +94,7 @@ internal class SmartColdStartTest : SessionTestBase() {
     assertTrue("deployComplete" in events.takeWhile { it != "built snp_2" }, "$events")
     assertFalse(isLayerZero(host.recipes[0]))
     assertTrue(isLayerZero(host.recipes[1]))
-    assertSaid("Built as a whole: faster the first time")
+    assertSaid("Built as a whole: the server that all projects share is not there yet")
     someTime()
     assertEquals(2, host.recipes.size, "once is enough")
     assertEquals(listOf("snp_2"), host.cooled.toList(), "no server is from it yet")
@@ -336,7 +336,7 @@ internal class SmartColdStartTest : SessionTestBase() {
     awaitWarmUp(2)
     openGate()
     awaitBuilt("snp_3")
-    assertEquals(before, timesSaid("Built as a whole"), "why it is built so is said once")
+    assertTrue(timesSaid("Built as a whole") > before, "whoever waits again hears why")
   }
 
   /** As Propel, which takes a moment to have the room of a build back that was cancelled. */

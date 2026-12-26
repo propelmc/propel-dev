@@ -82,7 +82,8 @@ internal class BaseSnapshots(
       is Attempt.Made -> attempt.prepared
       is Attempt.Failed -> {
         val whole = asWhole.prepare(client, server, onProgress)
-        val reason = attempt.reason?.takeIf(told::add)
+        // Once for one that is there already, and whenever somebody has waited for it.
+        val reason = attempt.reason?.takeIf { told.add(it) || !whole.snapshot.cached }
         Prepared(whole.copy(notLayered = reason, toWarm = attempt.toWarm))
       }
     }
@@ -112,7 +113,7 @@ internal class BaseSnapshots(
         }
     return try {
       inLayers.prepare(client, work, builder, onProgress)?.let(Attempt::Made)
-          ?: Attempt.Failed(FIRST_TIME, toWarm = work.order)
+          ?: Attempt.Failed(NO_LAYER_ZERO, toWarm = work.order)
     } catch (e: LayerException) {
       Attempt.Failed(remember(work, e))
     } catch (e: PropelApiException) {
@@ -219,7 +220,8 @@ internal class BaseSnapshots(
       }
 
   private companion object {
-    const val FIRST_TIME =
-        "faster the first time. The server that all projects share follows in the background"
+    const val NO_LAYER_ZERO =
+        "the server that all projects share is not there yet. " +
+            "It is made in the background while nothing changes"
   }
 }
