@@ -28,6 +28,9 @@ internal class DevCache(
      */
     trustsSnapshots: Boolean = true,
 ) {
+  /** Whether the user has asked for new snapshots. */
+  val isRefresh = !trustsSnapshots
+
   /** The jars of plugins from elsewhere. */
   val blobs = BlobCache(directory.resolve("blobs"))
 

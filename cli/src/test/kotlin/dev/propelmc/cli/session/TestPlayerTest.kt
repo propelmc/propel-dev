@@ -7,6 +7,7 @@ import dev.propelmc.cli.testing.FakePropelDaemon.Companion.json
 import dev.propelmc.cli.testing.SessionTestBase
 import dev.propelmc.cli.testing.writeJar
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -27,7 +28,9 @@ internal class TestPlayerTest : SessionTestBase() {
   @Test
   fun `each session says it once, also of the layers that were there already`() {
     val session = beginAndWatch()
-    assertSaid("Snapshot made without a test player: $PROBLEM")
+    assertSaid("$LOCKED_OUT: $PROBLEM")
+    assertSaid("'propel dev --refresh' tries it again")
+    assertSaid("set 'warmup_join = false' under [snapshot] in propel.toml")
     val once = timesSaid(PROBLEM)
     round(WATCHING) { writeJar(file("libs/Carts.jar"), "plugin.yml" to "name: Carts\n#2") }
     assertTrue("checkpoint snp_3" in host.events, "another snapshot, for the same reason")
@@ -44,7 +47,7 @@ internal class TestPlayerTest : SessionTestBase() {
     beginAndWatch()
     host.joinProblem = "Full"
     round(WATCHING) { write("propel.toml", "$layered\n[server.properties]\nmotd = \"x\"\n") }
-    assertSaid("Snapshot made without a test player: Full")
+    assertSaid("$LOCKED_OUT: Full")
   }
 
   @Test
@@ -57,22 +60,80 @@ internal class TestPlayerTest : SessionTestBase() {
     assertTrue(timesSaid(PROBLEM) > once)
   }
 
+  // ── Another try ─────────────────────────────────────────────────────
+
   @Test
-  fun `the text is Propel's, with the reason and what to do`() {
-    fun warningOf(snapshot: String) =
-        FakePropelDaemon.tcp { json(fixture(snapshot)) }
-            .use { daemon ->
-              PropelClient(daemon.target, token = null).use { it.getSnapshot("snp_1") }
-            }!!
-            .joinWarning
-    val said = checkNotNull(warningOf("snapshot-no-join.json"))
-    assertTrue(said.startsWith("Snapshot made without a test player: the warmup join failed"), said)
-    assertTrue("requires you to connect with Velocity" in said, said)
-    assertTrue("`warmup_join = false`" in said, said)
-    assertNull(warningOf("snapshot.json"))
+  fun `a refresh has a player log in for the snapshot that Propel has without one`() {
+    beginAndWatch().stop()
+    host.joinProblem = null
+    val once = timesSaid(PROBLEM)
+    assertEquals(listOf("found snp_1", "built snp_3"), madeInSession(isRefresh = true))
+    assertTrue("spawn snp_3" in host.events, "the project's layer is on that: ${host.events}")
+    assertEquals(once, timesSaid(PROBLEM))
+
+    // And with that one, everybody is content.
+    assertEquals(listOf<String>(), madeInSession(isRefresh = false))
+    assertEquals(listOf("found snp_3"), madeInSession(isRefresh = true))
   }
 
+  @Test
+  fun `a refresh asks no second time for one that was just built`() {
+    assertEquals(listOf("built snp_1"), madeInSession(isRefresh = true))
+  }
+
+  @Test
+  fun `a refresh has it tried where Propel did not, as it had failed before`() {
+    host.joinReason = "failed_before"
+    beginAndWatch().stop()
+    assertSaid("No test player was in before the snapshot was taken, as none could log in earlier")
+    write("propel.toml", "$layered\n[server.properties]\nmotd = \"x\"\n")
+    assertEquals(listOf("built snp_3", "built snp_4"), madeInSession(isRefresh = true))
+    assertSaid("$LOCKED_OUT: $PROBLEM")
+  }
+
+  /** What Propel was asked to build in a session, and came to. */
+  private fun madeInSession(isRefresh: Boolean): List<String> {
+    host.events.clear()
+    round(WATCHING) { begin(refreshBase = isRefresh) }.stop()
+    return host.events.filter { it.startsWith("built ") || it.startsWith("found ") }
+  }
+
+  // ── The text ────────────────────────────────────────────────────────
+
+  @Test
+  fun `it says what went wrong, and nothing of Propel's own commands`() {
+    val said = checkNotNull(warningOf(fixture("snapshot-no-join.json")))
+    assertTrue(said.startsWith(LOCKED_OUT), said)
+    assertTrue(
+        said.endsWith(": disconnected during login: multiplayer.disconnect.server_full"),
+        said,
+    )
+    assertFalse("--force" in said || "boot.log" in said, said)
+    assertNull(warningOf(fixture("snapshot.json")))
+  }
+
+  @Test
+  fun `the server's words cannot do anything to the terminal, and new reasons are failures`() {
+    fun of(join: String) = warningOf("""{"id":"snp_1","warmup_join":$join}""")
+    assertEquals(
+        "$LOCKED_OUT: [31mNo\u00e9",
+        of("""{"reason":"new","detail":"\u001b[31mN\u0007o\n\u009b\u00e9"}"""),
+    )
+    assertEquals(LOCKED_OUT, of("""{"reason":"failed"}"""))
+    assertNull(of("""{"required":true}"""))
+  }
+
+  private fun warningOf(snapshot: String) =
+      FakePropelDaemon.tcp { json(snapshot) }
+          .use { daemon ->
+            PropelClient(daemon.target, token = null).use { it.getSnapshot("snp_1") }
+          }!!
+          .joinWarning
+
   private companion object {
-    const val PROBLEM = "the warmup join failed: Members only"
+    const val PROBLEM = "Members only"
+    const val LOCKED_OUT =
+        "No test player could log in before the snapshot was taken, so the first player on each " +
+            "server waits longer"
   }
 }

@@ -233,6 +233,13 @@ class TerminalUI(
     emit("  ${yellow("⚠")}  $message")
   }
 
+  /** About a snapshot that no test player was in: [message], and what can be done. */
+  fun joinWarning(message: String) {
+    warning(message)
+    status("'propel dev --refresh' tries it again")
+    status("If nobody is to get in, set 'warmup_join = false' under [snapshot] in propel.toml")
+  }
+
   fun status(message: String) {
     emit("  ${dim(message)}")
   }

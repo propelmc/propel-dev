@@ -110,9 +110,12 @@ internal class CreateSnapshotRequest(
     /** What Propel calls the recipe in its messages. */
     val origin: String? = null,
     val inputs: UploadedInputs? = null,
+    /** Whether to build another one even if an identical one is there. Null is no. */
+    val force: Boolean? = null,
 ) {
   /** The same, to go by [name]. */
-  fun named(name: String) = CreateSnapshotRequest(recipe, name, lock, locked, origin, inputs)
+  fun named(name: String, force: Boolean? = null) =
+      CreateSnapshotRequest(recipe, name, lock, locked, origin, inputs, force)
 }
 
 /** The digests of the recipe's local inputs, each by its index in the recipe. */
@@ -151,13 +154,32 @@ internal data class Snapshot(
 ) {
   /**
    * For the user, when Propel could log no test player in before it took this snapshot, and has
-   * made it all the same: why, what it costs them, and how to do without on purpose. A checkpoint
-   * has that of the snapshot its server is from.
+   * made it all the same. A checkpoint has that of the snapshot its server is from.
    */
   val joinWarning: String?
-    get() = warmupJoin?.problem?.let { "Snapshot made without a test player: $it" }
+    get() = warmupJoin?.warning
 
-  data class WarmupJoin(val problem: String? = null)
+  /** Whether it lacks the test player, and Propel has not tried it for this very request. */
+  val mayGetJoin: Boolean
+    get() = warmupJoin?.reason != null && (cached || !warmupJoin.wasTried)
+
+  /** [reason] is there when no test player was in, and [detail] is then what went wrong. */
+  data class WarmupJoin(val reason: String? = null, val detail: String? = null) {
+    /** Not when it had failed in an earlier build. A reason that is not known here is a failure. */
+    val wasTried: Boolean
+      get() = reason != "failed_before"
+
+    val warning: String?
+      get() {
+        if (reason == null) return null
+        val what =
+            if (wasTried) "No test player could log in before the snapshot was taken"
+            else "No test player was in before the snapshot was taken, as none could log in earlier"
+        // Partly in the server's words, and so in those of any plugin.
+        val why = detail?.filterNot(Char::isISOControl)?.let { ": $it" }.orEmpty()
+        return "$what, so the first player on each server waits longer$why"
+      }
+  }
 
   data class Guest(val server: Server = Server())
 

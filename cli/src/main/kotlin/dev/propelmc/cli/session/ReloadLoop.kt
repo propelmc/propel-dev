@@ -466,7 +466,7 @@ internal class ReloadLoop(
     }
     if (!snapshot.snapshot.cached) notices.built(next)
     // Also of one that was there already: whoever joins a server from it waits just as long.
-    snapshot.snapshot.joinWarning?.takeIf(joinWarnings::add)?.let(ui::warning)
+    snapshot.snapshot.joinWarning?.takeIf(joinWarnings::add)?.let(ui::joinWarning)
     return snapshot
   }
 

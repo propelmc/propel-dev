@@ -151,7 +151,8 @@ that start with it. What a command is to set up in one of them belongs in the pl
 game, and it is kept.
 
 Before the snapshot, Propel also logs in a test player once, so that the first real one does not wait. If
-that fails, the session goes on and says why. `warmup_join = false` under `[snapshot]` does without it.
+that fails, the session goes on and says why. `propel dev --refresh` tries it again, and
+`warmup_join = false` under `[snapshot]` does without it.
 
 The world is kept in `.propel/`, which belongs in `.gitignore`. Without a `propel.toml` the session asks
 once about the Minecraft EULA; `propel dev init` writes a recipe instead. The answer is kept in `.propel/`

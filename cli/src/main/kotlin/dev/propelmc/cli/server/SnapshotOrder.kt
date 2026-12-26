@@ -29,15 +29,24 @@ internal class SnapshotOrder(
    */
   val digest: String by lazy { digestOf(request) }
 
-  /** Has Propel build it. [onProgress] hears of each upload (phase [UPLOAD]) and of each step. */
-  fun build(client: PropelClient, onProgress: (BuildProgress) -> Unit): Snapshot {
+  /**
+   * Has Propel build it. [onProgress] hears of each upload (phase [UPLOAD]) and of each step.
+   * [isRefresh]: whether one without a test player is not good enough, if another try is to be had.
+   */
+  fun build(
+      client: PropelClient,
+      isRefresh: Boolean,
+      onProgress: (BuildProgress) -> Unit,
+  ): Snapshot {
     for (input in blobs) {
       if (client.hasBlob(input.blob.sha256)) continue
       val size = Platform.formatSize(input.blob.body.length)
       onProgress(BuildProgress(UPLOAD, "${input.name} ($size)"))
       client.uploadBlob(input.blob.sha256, input.blob.body)
     }
-    return client.createSnapshot(request.named(name), onProgress)
+    val snapshot = client.createSnapshot(request.named(name), onProgress)
+    if (!isRefresh || !snapshot.mayGetJoin) return snapshot
+    return client.createSnapshot(request.named(name, force = true), onProgress)
   }
 
   companion object {
