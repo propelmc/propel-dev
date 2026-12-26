@@ -380,10 +380,15 @@ internal class ServerHost(
     return lines.toList()
   }
 
-  /** Puts a fresh server in the place of [server], to which its players are handed over. */
+  /**
+   * Puts a fresh server in the place of [server], to which its players are handed over. Says it
+   * when some of them could not be.
+   */
   fun reset(server: DevServer): DevServer {
     server.close()
-    return attach(client.resetInstance(server.id, limits.readyMs), withCompanion = true)
+    val fresh = client.resetInstance(server.id, limits.readyMs)
+    fresh.cutOff?.let { ui.status(it.message) }
+    return attach(fresh, withCompanion = true)
   }
 
   private fun attach(

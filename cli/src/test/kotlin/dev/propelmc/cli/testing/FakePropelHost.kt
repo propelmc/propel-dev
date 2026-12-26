@@ -48,6 +48,9 @@ internal class FakePropelHost : AutoCloseable {
   @Volatile var buildProblem: (recipe: String) -> Problem? = { null }
   @Volatile var spawnProblem: Problem? = null
   @Volatile var resetProblem: Problem? = null
+
+  /** What a reset says of the players that it could not hand over, as JSON. */
+  @Volatile var cutOff: String? = null
   @Volatile var removeProblem: Problem? = null
   @Volatile var coolProblem: Problem? = null
   @Volatile var killProblem: Problem? = null
@@ -458,7 +461,9 @@ internal class FakePropelHost : AutoCloseable {
     }
     events += "reset"
     old.end()
-    return json(describe(start(old.name, old.snapshot, old.metadata)))
+    val fresh = JsonParser.parseString(describe(start(old.name, old.snapshot, old.metadata)))
+    cutOff?.let { fresh.asJsonObject.add("cut_off", JsonParser.parseString(it)) }
+    return json(fresh.toString())
   }
 
   /** The server goes on under another id, with its name and its metadata. */

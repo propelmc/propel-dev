@@ -478,7 +478,7 @@ abstract class PropelClientContract : PropelClientTestBase() {
       val instance = client.resetInstance("ins_old", timeoutMs = 5_000)
 
       assertEquals("ins_01M9XHW8MZ00WR18YK07P7XTYX", instance.id)
-      assertNull(instance.transferred)
+      assertNull(instance.cutOff)
       val sent = daemon.requests.single()
       assertEquals("POST /v1/instances/ins_old/reset", sent.toString())
       assertEquals("""{"timeout_ms":5000}""", sent.text)

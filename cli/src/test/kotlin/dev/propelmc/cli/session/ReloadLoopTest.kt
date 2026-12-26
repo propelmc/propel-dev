@@ -134,6 +134,19 @@ internal class ReloadLoopTest : SessionTestBase() {
   }
 
   @Test
+  fun `players who could not be handed over are named with the reason`() {
+    beginAndWatch()
+    round(WATCHING) { save(1, "added") }
+    assertEquals(0, timesSaid("can join again"))
+    host.cutOff = """{"players":1,"why":"their Minecraft is \u001b[31mtoo old"}"""
+    round(WATCHING) { save(1, "added", "more") }
+    assertSaid("1 player was disconnected and can join again: their Minecraft is [31mtoo old")
+    host.cutOff = """{"players":2,"why":"they stayed"}"""
+    round(WATCHING) { save(1, "added") }
+    assertSaid("2 players were disconnected and can join again: they stayed")
+  }
+
+  @Test
   fun `a library that changed takes a fresh server, though a patch would do for the rest`() {
     write("libs/money-1.0.jar", "1.0")
     beginAndWatch()
@@ -419,6 +432,16 @@ internal class ReloadLoopTest : SessionTestBase() {
     assertSaid("the Minecraft EULA is not accepted")
     round(WAITING) { file("propel.toml").delete() }
     assertSaid("the file is gone")
+  }
+
+  @Test
+  fun `of a server that failed, its own lines are shown where Propel can tell them apart`() {
+    beginAndWatch()
+    val details = """{"log_tail":["fc: its VM","paper: Bye"],"server_log":["Bye"]}"""
+    host.buildProblem = { Problem("boot_failed", "it did not start", details) }
+    round(WAITING) { write("propel.toml", RECIPE + "[server.properties]\npvp = false\n") }
+    assertSaid("Bye")
+    assertEquals(0, timesSaid("fc: its VM") + timesSaid("paper: Bye"))
   }
 
   @Test

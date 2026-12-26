@@ -231,8 +231,8 @@ internal data class Instance(
     val timingsMs: Map<String, Double> = emptyMap(),
     /** Where the log goes on after the restore. */
     val logOffset: Long? = null,
-    /** How many players a reset carried over. */
-    val transferred: Int? = null,
+    /** The players that a reset could not hand over, if there were any. */
+    val cutOff: CutOff? = null,
 ) {
   /** Whether the server is there, or about to be. An instance that crashed is listed as well. */
   val isUp: Boolean
@@ -241,6 +241,15 @@ internal data class Instance(
   /** The address on this machine that reaches [guestPort], or null when it isn't forwarded. */
   fun forwarded(guestPort: Long): HostAddress? =
       ports.firstOrNull { it.guest.toLong() == guestPort }?.address
+
+  data class CutOff(val players: Int = 0, val why: String = "") {
+    /** For the user. */
+    val message: String
+      get() {
+        val who = if (players == 1) "1 player was" else "$players players were"
+        return "$who disconnected and can join again: ${why.filterNot(Char::isISOControl)}"
+      }
+  }
 
   companion object {
     private val UP = setOf("starting", "ready")
