@@ -16,6 +16,7 @@ internal class ServerNews(
   fun tell(fresh: DevServer, base: BaseSnapshot, plan: Plan, banner: InstantBanner) {
     announce(fresh, base, plan, banner)
     warnOfLoopback(fresh)
+    notices.aboutKeepData(plan)
   }
 
   /** Where to play, on what, and how changes get there. */

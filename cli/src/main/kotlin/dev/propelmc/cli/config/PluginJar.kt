@@ -32,6 +32,11 @@ data class PluginDescriptor(
     val depend: List<String> = emptyList(),
     val softdepend: List<String> = emptyList(),
     val loadbefore: List<String> = emptyList(),
+    /**
+     * Who else is to wait for their data with the project's plugin, which no jar says: `keep_data`
+     * under `[dev]`. They start no later or earlier than they would beside it.
+     */
+    val keepData: List<String> = emptyList(),
     /** `load: STARTUP`: it is there before the worlds are. */
     val startsEarly: Boolean = false,
     /**

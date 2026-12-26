@@ -410,7 +410,7 @@ internal class ReloadLoopTest : SessionTestBase() {
     val withPort = "$RECIPE[dev]\nport = ${freePort()}\n"
     write("propel.toml", withPort)
     beginAndWatch()
-    val notice = "[dev] in propel.toml has changed. That counts from the next 'propel dev' on"
+    val notice = "under [dev] in propel.toml has changed. That counts from the next 'propel dev' on"
     eventsOf { write("propel.toml", "# a word\n$withPort") }
     assertNotSaid(notice)
 

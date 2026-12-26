@@ -57,11 +57,19 @@ internal data class DevelopedPlugin(
     val depend: List<String>,
     val softdepend: List<String>,
     val loadbefore: List<String>,
+    val keepData: List<String>,
 ) {
   companion object {
     fun of(metadata: ProjectMetadata): DevelopedPlugin =
         metadata.descriptor.let {
-          DevelopedPlugin(it.name, it.provides, it.depend, it.softdepend, it.loadbefore)
+          DevelopedPlugin(
+              it.name,
+              it.provides,
+              it.depend,
+              it.softdepend,
+              it.loadbefore,
+              it.keepData,
+          )
         }
   }
 }

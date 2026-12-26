@@ -221,9 +221,15 @@ internal class ProjectRecipe(
               eula = true,
           )
 
-  /** Whether `[dev]` says something else than as the session began, which goes by that. */
+  /**
+   * Whether `[dev]` has another port or mode than as the session began, which goes by that. Its
+   * `keep_data` counts from the next server on.
+   */
   val hasOtherDev: Boolean
-    get() = (declared?.dev ?: DevSpec()) != (initial?.dev ?: DevSpec())
+    get() = portAndMode(declared) != portAndMode(initial)
+
+  private fun portAndMode(recipe: PropelToml?) =
+      (recipe?.dev ?: DevSpec()).copy(keepData = emptyList())
 
   /** Whether nothing says for which Paper the plugin is, so that [effective] has the default. */
   fun isGuess(metadata: ProjectMetadata) = declared == null && paperOf(metadata) == null

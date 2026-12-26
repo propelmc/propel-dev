@@ -126,6 +126,62 @@ class PluginClassifierTest {
     )
   }
 
+  // ── Whose data somebody wants kept ──────────────────────────────────
+
+  @Test
+  fun `whose data is to be kept too waits as if the project's plugin built on it`() {
+    val plugins =
+        arrayOf(
+            plugin("Else"),
+            plugin("Extra", depend = listOf("LuckPerms")),
+            plugin("LuckPerms", softdepend = listOf("Core")),
+            plugin("Core"),
+            plugin("Vault"),
+        )
+    val split = split(*plugins, project = on("Vault").copy(keepData = listOf("luckperms", "Gone")))
+    val waiting = listOf("Core", "LuckPerms", "Extra", "Vault")
+    assertSplit(split, listOf("Else"), beforePlugin = waiting)
+    assertSplit(
+        split(*plugins, project = on("Vault", "LuckPerms")),
+        listOf("Else"),
+        beforePlugin = waiting,
+    )
+    assertEquals(
+        listOf(
+            "LuckPerms builds on it",
+            "keep_data in propel.toml",
+            "builds on LuckPerms",
+            "Shop builds on it",
+        ),
+        split.waiting.map { it.reason },
+    )
+  }
+
+  @Test
+  fun `to ask for one that waits anyway changes nothing`() {
+    val plugins =
+        arrayOf(
+            plugin("Signs", softdepend = listOf("Shop", "Core")),
+            plugin("Core"),
+            plugin("Vault"),
+        )
+    val split =
+        split(*plugins, project = on("Vault").copy(keepData = listOf("Signs", "Vault", "Shop")))
+    assertSplit(
+        split,
+        listOf("Core"),
+        beforePlugin = listOf("Vault"),
+        afterPlugin = listOf("Signs"),
+    )
+    assertEquals(listOf("builds on Shop", "Shop builds on it"), split.waiting.map { it.reason })
+  }
+
+  @Test
+  fun `and one that only a starting server loads stays`() {
+    val maps = plugin("Maps", isPaperPlugin = true)
+    assertSplit(split(maps, project = on().copy(keepData = listOf("Maps"))), listOf("Maps"))
+  }
+
   // ── Who builds on it ────────────────────────────────────────────────
 
   @Test
