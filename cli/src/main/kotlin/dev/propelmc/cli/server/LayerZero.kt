@@ -87,7 +87,7 @@ internal class LayerZero(
     failed[order.digest]?.let { throw it }
     val snapshot =
         try {
-          order.build(client, onProgress)
+          order.build(client, cache.isRefresh, onProgress)
         } catch (e: PropelApiException) {
           throw refusal(order, e)
         }

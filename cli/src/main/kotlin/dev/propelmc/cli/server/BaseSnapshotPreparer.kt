@@ -36,7 +36,7 @@ internal class BaseSnapshotPreparer(
       onProgress: (BuildProgress) -> Unit = {},
   ): BaseSnapshot {
     val (order, devWorld) = order(server)
-    val snapshot = order.build(client, onProgress)
+    val snapshot = order.build(client, cache.isRefresh, onProgress)
     // Natively there is another one for each build, which nobody looks for before it is made.
     if (server.selection.mode == ReloadMode.DYNAMIC) {
       cache.snapshotIds.remember(order.digest, snapshot.id)

@@ -102,7 +102,12 @@ class WarmCommandTest : RenderTestBase() {
     writeRecipe()
     val (cmd, t) = newCommand()
     assertEquals(0, cmd.exitCode("-q"))
-    t.assertEmittedInOrder("Snapshot ready", "⚠  Snapshot made without a test player: Members only")
+    t.assertEmittedInOrder(
+        "Snapshot ready",
+        "waits longer: Members only",
+        "--refresh",
+        "warmup_join = false",
+    )
     assertFalse(t.writes.any { "Server:" in it }, "${t.writes}")
   }
 

@@ -230,7 +230,10 @@ class BaseSnapshotPreparerTest {
 
   private fun nameOf(source: ServerSource, lock: String? = null): String {
     val asked = recipe.copy(server = recipe.server.copy(source = source))
-    SnapshotOrder.of(project, asked, lock, byteArrayOf(), byteArrayOf()).build(client) {}
+    SnapshotOrder.of(project, asked, lock, byteArrayOf(), byteArrayOf()).build(
+        client,
+        isRefresh = false,
+    ) {}
     val request = daemon.requests.last { it.path == "/v1/snapshots" }
     return JsonParser.parseString(request.text).asJsonObject.get("name").asString
   }

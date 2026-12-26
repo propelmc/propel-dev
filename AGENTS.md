@@ -513,9 +513,10 @@ The README has them for the user, under "Switches for trouble".
   and goes after a month if no request that is remembered came to it.
 - **`warmup_join` is left to the recipe**, and so to Propel's default, which spares the first player
   the wait. In layers it is part of layer 0, and nobody waits for it again. If that player could not
-  log in, Propel makes the snapshot all the same and says so in it (`warmup_join.problem`), also in one
-  taken from its server. A session passes each such text on once, as it is, for any snapshot it uses,
-  and so does `propel dev warm`.
+  log in, Propel makes the snapshot all the same and says so in it (`warmup_join`: `reason`, `detail`),
+  also in one taken from its server. A session says so once for each `detail`, for any snapshot it uses,
+  and so does `propel dev warm`, in its own words: `problem` is written for users of `propel build`. With
+  `--refresh`, one that is there without such a player is asked for again with `force`.
 - **Layer 0 knows nothing of the project but its server.** What gets into it makes another one for each
   project, and has Paper start for each.
 - **Nothing is in layer 1 that its name does not tell.** A jar that changes while it is sent makes none.
