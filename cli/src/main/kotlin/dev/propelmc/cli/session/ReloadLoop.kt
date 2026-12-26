@@ -325,7 +325,7 @@ internal class ReloadLoop(
       problems.say(errorCodeOf(e), e.message.orEmpty())
     } catch (e: IOException) {
       e.rethrowInterrupt()
-      (e as? PropelApiException)?.logTail?.forEach(ui::serverLog)
+      (e as? PropelApiException)?.serverLog?.forEach(ui::serverLog)
       val failure = failureOf(e, ui.verbose)
       val lines = (e as? PropelApiException)?.problems.orEmpty() + failure.hints
       problems.say(errorCodeOf(e), failure.headline, lines = lines)

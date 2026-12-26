@@ -363,12 +363,13 @@ class WarmCommandTest : RenderTestBase() {
   fun `a build that fails is told with what the server said last`() {
     writeRecipe()
     val log = (1..20).joinToString { "\"line $it.\"" }
-    val details = """{"log_tail":[$log],"problems":["server.type: none"]}"""
+    val details = """{"log_tail":["fc: x"],"server_log":[$log],"problems":["server.type: none"]}"""
     host.buildProblem = { Problem("boot_failed", "it did not start", details) }
     val (cmd, t) = newCommand()
     assertEquals(11, cmd.exitCode())
     t.assertEmittedInOrder("it did not start", "line 6.", "line 20.", "server.type: none")
     assertFalse(t.writes.any { "line 5." in it }, "only the last of it")
+    assertFalse(t.writes.any { "fc: x" in it }, "nor what its VM said")
     assertFalse(t.writes.any { "Snapshot ready" in it })
   }
 }

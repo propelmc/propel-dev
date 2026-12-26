@@ -96,13 +96,14 @@ internal class LayerZero(
   }
 
   /**
-   * What [e] comes to. Where no plugin was to download, any other server would fail as well.
-   * Otherwise the companion has said who did not run, or it was something else.
+   * What [e] comes to. Where no plugin was to download, or it was for want of memory, any other
+   * server would fail as well. Otherwise the companion has said who did not run, or it was
+   * something else.
    */
   private fun refusal(order: SnapshotOrder, e: PropelApiException): IOException {
     val plugins = order.downloading
-    if (plugins.isEmpty() || e.code != PropelApiException.BOOT_FAILED) return e
-    val log = e.logTail.map { it.trimEnd() }
+    if (plugins.isEmpty() || e.code != PropelApiException.BOOT_FAILED || e.isOutOfMemory) return e
+    val log = e.serverLog.map { it.trimEnd() }
     val notRun = plugins.filter { name -> log.any { it.endsWith(DID_NOT_RUN + name) } }
     val what =
         if (notRun.isEmpty()) {

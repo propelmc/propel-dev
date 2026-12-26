@@ -175,6 +175,8 @@ class DownloadingLayerTest {
     usePerms(1)
     host.buildProblem = { Problem("download_failed", "no Paper") }
     assertThrows(PropelApiException::class.java) { prepare() }
-    assertEquals(2, host.recipes.size)
+    host.buildProblem = { Problem("boot_failed", "heap is full", """{"lacked_memory":true}""") }
+    assertThrows(PropelApiException::class.java) { prepare() }
+    assertEquals(3, host.recipes.size)
   }
 }

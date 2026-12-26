@@ -24,9 +24,16 @@ internal class PropelApiException(
   val problems: List<String>
     get() = lines("problems")
 
-  /** The last that a server said which did not start or did not live. */
-  val logTail: List<String>
-    get() = lines("log_tail")
+  /**
+   * The last that a server said which did not start or did not live. Where Propel does not say
+   * which lines are the server's, those of its VM are among them.
+   */
+  val serverLog: List<String>
+    get() = lines("server_log").ifEmpty { lines("log_tail") }
+
+  /** Whether the server had too little memory. The message says so, and what to set. */
+  val isOutOfMemory: Boolean
+    get() = word("lacked_memory") == "true"
 
   /**
    * Whether what a server was to be restored from is no use any more, or not there: it expired, was

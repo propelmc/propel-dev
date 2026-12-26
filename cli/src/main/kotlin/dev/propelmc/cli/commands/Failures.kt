@@ -136,7 +136,9 @@ internal fun commandFailed(e: IOException, verbose: Boolean): CommandFailed {
       failure.headline,
       failure.hints,
       ofRuntime
-          ?.let { CommandFailed.lastOf(it.logTail) + it.problems + CommandFailed.lastOf(it.output) }
+          ?.let {
+            CommandFailed.lastOf(it.serverLog) + it.problems + CommandFailed.lastOf(it.output)
+          }
           .orEmpty(),
       ofRuntime?.details ?: JsonObject(),
       ofRuntime?.retryable ?: (e is PropelUnreachableException),
