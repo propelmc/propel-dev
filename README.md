@@ -110,9 +110,10 @@ mode = "native"
 ```
 
 An option wins over the file, also `--mode auto`. If something else has the port, such as a session in another
-checkout of the project, Propel picks one; only with `--port` does the session fail. A session goes by what the
-table says as it starts, and tells you when that changes. The table is for `propel dev` alone: the server doesn't
-know it.
+checkout of the project, Propel picks one; only with `--port` does the session fail. A session goes by the port
+and the mode that the table has as it starts, and tells you when they change. The table is for `propel dev`
+alone: the server doesn't know it, and `propel box` leaves it out. It can also have
+[`keep_data`](#the-data-of-other-plugins).
 
 Scoreboards, command storage and maps start over with every fresh server, except in native mode. The
 dev world is loaded under its own name there, after an empty default world: a plugin that takes
@@ -121,6 +122,28 @@ natively, and there the world starts over with every change.
 
 The server has to be Paper 1.19.4 or newer. Propel Dev was tried on 1.19.4, 1.20.4, 1.21.1, 1.21.11 and
 26.3. Before 1.21.4, Paper can only save all worlds at once, which it says in the log at each reload.
+
+A server gets its support for materials from before 1.13 with the snapshot, so a plugin that asks for one
+doesn't make each reload wait for it. Paper's warning about that (`Initializing Legacy Material Support`)
+is then only in the snapshot's log. A regular server has both, the warning and the wait of a few seconds.
+
+The `warmup` commands of `propel.toml` run once, before the snapshot, and so without your plugin and those
+that start with it. What a command is to set up in one of them belongs in the plugin's data: do it in the
+game, and it is kept.
+
+Before the snapshot, Propel also logs in a test player once, so that the first real one does not wait. If
+that fails, the session goes on and says why. `propel dev --refresh` tries it again, and
+`warmup_join = false` under `[snapshot]` does without it.
+
+The world is kept in `.propel/`, which belongs in `.gitignore`. Without a `propel.toml` the session asks
+once about the Minecraft EULA; `propel dev init` writes a recipe instead. The answer is kept in `.propel/`
+for later sessions, also that of `--eula`. Where a `propel.toml` says no, `--eula` is for one session alone.
+
+`propel dev clean` deletes the world, its players and the data of your plugin and of those that start with
+it. The operators and the accepted EULA stay, unless you add `--all`. It asks first, but not with `--yes`,
+and refuses while a session runs, where `propel dev reload --fresh-world` does the same without a question.
+
+### The data of other plugins
 
 The plugins that yours builds on (its `depend` and `softdepend`), and those that build on yours, start
 with it in every fresh server, and what they keep in `plugins/<name>` comes along. The session names them
@@ -138,16 +161,23 @@ The server's other plugins are in the snapshot already, which makes a reload fas
 over with every fresh server. The session names those that have any as it starts:
 
 ```text
-➜  Data not kept:  LuckPerms (to keep it, name LuckPerms in your plugin's softdepend)
+➜  Data not kept:  LuckPerms (to keep it, add keep_data = ["LuckPerms"] under [dev] in propel.toml)
 ```
 
-It also tells you when one of them has saved something that is lost this way. `--mode native` keeps the data of
-all.
-What a plugin saves only as the server stops is lost without a word.
+With that line, LuckPerms starts with your plugin, too, and its data comes along from the next server on:
 
-A server gets its support for materials from before 1.13 with the snapshot, so a plugin that asks for one
-doesn't make each reload wait for it. Paper's warning about that (`Initializing Legacy Material Support`)
-is then only in the snapshot's log. A regular server has both, the warning and the wait of a few seconds.
+```toml
+[dev]
+keep_data = ["LuckPerms"]
+```
+
+That has its price in every reload that is not a patch, as LuckPerms starts anew each time: loading the
+plugins takes about 1.1 s with it and 0.4 s without. So name only those whose data you need. What they build
+on, and what builds on them, starts with them. A `softdepend` in your `plugin.yml` does the same, but it also
+goes to the real servers with your plugin.
+
+The session also tells you when a plugin has saved something that is lost this way. `--mode native` keeps the
+data of all, and needs no `keep_data`. What a plugin saves only as the server stops is lost without a word.
 
 Some plugins can only load as a server starts, so native mode alone keeps their data, and that of the
 plugins they need. These are the ones with a `paper-plugin.yml` that
@@ -155,22 +185,6 @@ plugins they need. These are the ones with a `paper-plugin.yml` that
 - has a `bootstrapper` or a `loader`, or
 - has no `plugin.yml` beside it, or one that asks for more, such as `libraries`, another `load` or
   another `depend`.
-
-The `warmup` commands of `propel.toml` run once, before the snapshot, and so without your plugin and those
-that start with it. What a command is to set up in one of them belongs in the plugin's data: do it in the
-game, and it is kept.
-
-Before the snapshot, Propel also logs in a test player once, so that the first real one does not wait. If
-that fails, the session goes on and says why. `propel dev --refresh` tries it again, and
-`warmup_join = false` under `[snapshot]` does without it.
-
-The world is kept in `.propel/`, which belongs in `.gitignore`. Without a `propel.toml` the session asks
-once about the Minecraft EULA; `propel dev init` writes a recipe instead. The answer is kept in `.propel/`
-for later sessions, also that of `--eula`. Where a `propel.toml` says no, `--eula` is for one session alone.
-
-`propel dev clean` deletes the world, its players and the data of your plugin and of those that start with
-it. The operators and the accepted EULA stay, unless you add `--all`. It asks first, but not with `--yes`,
-and refuses while a session runs, where `propel dev reload --fresh-world` does the same without a question.
 
 ### Files from your project
 

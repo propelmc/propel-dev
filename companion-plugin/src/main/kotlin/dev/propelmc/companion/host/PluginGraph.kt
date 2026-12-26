@@ -12,6 +12,8 @@ internal data class PluginNode(
     val depend: List<String> = emptyList(),
     val softdepend: List<String> = emptyList(),
     val loadbefore: List<String> = emptyList(),
+    /** Who else is to wait for their data with the developer's plugin, as `propel.toml` says. */
+    val keepData: List<String> = emptyList(),
     /** `load: STARTUP`: it is there before the worlds are. */
     val startsEarly: Boolean = false,
 )
@@ -89,6 +91,12 @@ internal class PluginGraph(
   /** What the project's plugin builds on, directly or not. */
   private val foundations by lazy { closure(project, ::buildsOn) }
 
+  /** Whoever has to wait because of the project's plugin alone, those included that cannot. */
+  private val related by lazy { withFollowers(foundations, ::buildsOn) }
+
+  /** Whoever does not, and is to wait nevertheless, as somebody wants their data kept. */
+  private val added by lazy { project?.keepData.orEmpty().mapNotNull(::find) - related }
+
   private val unableWithout by lazy { withFollowers(setOfNotNull(project), ::dependsOn) }
 
   private val followers by lazy {
@@ -97,14 +105,16 @@ internal class PluginGraph(
 
   /**
    * The names of those whose data is kept, and who therefore start late: what the project's plugin
-   * builds on, and whoever builds on that or on the plugin itself. Not those that a running server
-   * [cannot load][canWait], nor what these need, nor whoever never starts because of them.
+   * builds on, and whoever builds on that or on the plugin itself, and the same of those [added].
+   * Not those that a running server [cannot load][canWait], nor what these need, nor whoever never
+   * starts because of them.
    */
   fun waiting(canWait: (PluginNode) -> Boolean): Set<String> {
     val stuck = unableWithout.filter { it in all && !canWait(it) }.toSet()
     val neverStart = withFollowers(stuck, ::dependsOn)
+    val wanted = related + added.flatMap { closure(it, ::buildsOn) }
     val left =
-        withFollowers(foundations, ::buildsOn).filterTo(mutableSetOf()) {
+        withFollowers(wanted, ::buildsOn).filterTo(mutableSetOf()) {
           it in all && canWait(it) && it !in neverStart
         }
     do {

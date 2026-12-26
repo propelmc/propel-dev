@@ -35,6 +35,8 @@ data class ProjectMetadata(
     val paperPlugin: Boolean = false,
     /** What the plugin's log lines begin with, if that is not its name. */
     val logPrefix: String? = null,
+    /** [PluginDescriptor.keepData], which no build tells: the session adds it. */
+    val keepData: List<String> = emptyList(),
 ) {
   /** What it is to the other plugins of its server. */
   val descriptor: PluginDescriptor
@@ -45,6 +47,7 @@ data class ProjectMetadata(
             depend = depend,
             softdepend = softdepend,
             loadbefore = loadbefore,
+            keepData = keepData,
         )
 
   /**

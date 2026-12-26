@@ -6,17 +6,26 @@ import dev.propelmc.cli.testing.FakeCompanion
 import dev.propelmc.cli.testing.SessionTestBase
 import dev.propelmc.cli.testing.writeJar
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /** What a session says of plugins whose data it does not keep, or that cannot run. */
 internal class PluginNoticesTest : SessionTestBase() {
 
-  private val keep = "To keep it, name Shops in your plugin's softdepend, or use --mode native"
+  private val add = "add keep_data = [\"Shops\"] under [dev] in propel.toml"
+  private val keep = "To keep it, $add, or use --mode native"
   private val native = "Only --mode native keeps it"
 
   private fun plugin(name: String, yml: String = "", file: String = "plugin.yml") {
     writeJar(file("libs/$name.jar"), file to "name: $name\n$yml")
-    write("propel.toml", "plugins = [\"libs\"]\n$RECIPE")
+    keepData()
+  }
+
+  /** The project's file, with these for its `keep_data`. */
+  private fun keepData(vararg names: String) {
+    val list = names.joinToString { "\"$it\"" }
+    val dev = if (names.isEmpty()) "" else "[dev]\nkeep_data = [$list]\n"
+    write("propel.toml", "plugins = [\"libs\"]\n$RECIPE$dev")
   }
 
   private fun lose(vararg names: String) {
@@ -42,10 +51,11 @@ internal class PluginNoticesTest : SessionTestBase() {
     plugin("Maps")
     host.behavior = FakeCompanion.Behavior(unkept = listOf("Shops"))
     beginAndWatch()
-    assertSaid("Data not kept:  Shops (to keep it, name Shops in your plugin's softdepend)")
+    assertSaid("Data not kept:  Shops (to keep it, $add)")
     host.behavior = FakeCompanion.Behavior(unkept = listOf("Maps", "Shops"))
     round(WATCHING) { press('s') }
-    assertSaid("Data not kept:  Maps, Shops (to keep it, name them in your plugin's softdepend)")
+    val both = "add keep_data = [\"Maps\", \"Shops\"] under [dev] in propel.toml"
+    assertSaid("Data not kept:  Maps, Shops (to keep it, $both)")
   }
 
   @Test
@@ -57,8 +67,7 @@ internal class PluginNoticesTest : SessionTestBase() {
     host.behavior = FakeCompanion.Behavior(unkept = listOf("Modern", "Named", "Shops"))
     beginAndWatch()
     assertSaid(
-        "Data not kept:  Shops (to keep it, name Shops in your plugin's softdepend), " +
-            "Modern, Named (only --mode native keeps it)"
+        "Data not kept:  Shops (to keep it, $add), Modern, Named (only --mode native keeps it)"
     )
   }
 
@@ -68,8 +77,16 @@ internal class PluginNoticesTest : SessionTestBase() {
     plugin("Shops")
     gradle.nextMetadataFast = shop.copy(softdepend = listOf("shops"))
     host.behavior = FakeCompanion.Behavior(unkept = listOf("Shops"))
+    beginAndWatch().stop()
+    val only = "Data not kept:  Shops (only --mode native keeps it)"
+    assertSaid(only)
+
+    gradle.nextMetadataFast = shop
+    keepData("shops", "Gone")
+    val before = timesSaid(only)
     beginAndWatch()
-    assertSaid("Data not kept:  Shops (only --mode native keeps it)")
+    assertTrue(timesSaid(only) > before)
+    assertNotSaid("no such plugin")
   }
 
   @Test
@@ -91,6 +108,75 @@ internal class PluginNoticesTest : SessionTestBase() {
     round(WATCHING) { press('s') }
     assertSaid("What Shops saved until now is lost. From here on it is kept")
     assertNotSaid("To keep it")
+  }
+
+  @Test
+  fun `whoever follows that has the data kept from the next server on`() {
+    plugin("Shops")
+    plugin("Maps")
+    lose("Shops")
+    beginAndWatch()
+    assertNotSaid("Start with it:")
+    round(WATCHING) { keepData("Shops") }
+    assertSaid("Start with it:  Shops (keep_data in propel.toml)")
+    assertSaid("What Shops saved until now is lost. From here on it is kept")
+    assertNotSaid("under [dev] in propel.toml has changed")
+
+    lose("Maps")
+    round(WATCHING) { press('s') }
+    round(WATCHING) { press('s') }
+    val both = "set keep_data = [\"Shops\", \"Maps\"] under [dev] in propel.toml"
+    assertSaid("What Maps saved is lost: the next server does not have it. To keep it, $both, or")
+  }
+
+  @Test
+  fun `a name in keep_data that is no plugin's is told once, with those that there are`() {
+    plugin("Shops", "provides: [Store]")
+    plugin("Maps")
+    keepData("Shop", "store", "Shopz")
+    beginAndWatch()
+    val gone =
+        "keep_data in propel.toml names Shopz: the server has no such plugin. It has Maps, Shops"
+    assertSaid(gone)
+    val once = timesSaid(gone)
+    round(WATCHING) { press('s') }
+    assertEquals(once, timesSaid(gone))
+    assertNotSaid("does not work for")
+  }
+
+  @Test
+  fun `keep_data does not work for a plugin that only a starting server loads`() {
+    plugin("Modern", "bootstrapper: a.B\n", file = "paper-plugin.yml")
+    keepData("modern")
+    host.behavior = FakeCompanion.Behavior(unkept = listOf("Modern"))
+    beginAndWatch()
+    assertSaid(
+        "keep_data does not work for Modern, which has to start with the server. " +
+            "Only --mode native keeps that data"
+    )
+    assertSaid("Data not kept:  Modern (only --mode native keeps it)")
+  }
+
+  @Test
+  fun `natively it is not needed, which is said and is no reason to stop`() {
+    plugin("Shops")
+    keepData("Shops", "Gone")
+    write("build/libs/shop-1.0.jar", "a jar")
+    beginAndWatch(RequestedMode.NATIVE)
+    val notNeeded = "keep_data is not needed in native mode: it keeps all plugins' data"
+    assertSaid(notNeeded)
+    assertNotSaid("no such plugin")
+    val once = timesSaid(notNeeded)
+    round(WATCHING) { press('s') }
+    assertEquals(once, timesSaid(notNeeded))
+  }
+
+  @Test
+  fun `and where nothing is kept, it does nothing`() {
+    write("propel.toml", "${RECIPE.replace("paper", "folia")}[dev]\nkeep_data = [\"Shops\"]\n")
+    write("build/libs/shop-1.0.jar", "a jar")
+    beginAndWatch()
+    assertSaid("keep_data does nothing on folia: no plugin's data is kept")
   }
 
   @Test

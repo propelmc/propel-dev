@@ -186,7 +186,14 @@ class PropelTomlReaderTest {
     fun dev(text: String) = PropelTomlReader.read("$server[dev]\n$text").dev
     assertEquals(DevSpec(25580, RequestedMode.NATIVE), dev("port = 25580\nmode = \"native\"\n"))
     assertEquals(DevSpec(mode = RequestedMode.AUTO), dev("mode = \"auto\"\n"))
+    assertEquals(
+        DevSpec(keepData = listOf("LuckPerms", "Vault")),
+        dev("keep_data = [\"LuckPerms\", \"Vault\"]\n"),
+    )
     assertEquals(DevSpec(), PropelTomlReader.read(server).dev)
+    val noList = "dev.keep_data (line 5): must be a list"
+    refused("$server[dev]\nkeep_data = \"LuckPerms\"\n", noList)
+    refused("$server[dev]\nkeep_data = [1]\n", "$noList of strings")
     refused("$server[dev]\nmode = \"hot\"\n", "dev.mode (line 5): \"hot\" is not auto or native")
     refused("$server[dev]\nport = \"1\"\n", "dev.port (line 5): must be an integer")
     for (port in listOf(0, -1, 65536)) {

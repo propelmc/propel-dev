@@ -1,6 +1,7 @@
 package dev.propelmc.cli.session
 
 import dev.propelmc.cli.config.ModeSelection
+import dev.propelmc.cli.config.PluginDescriptor
 import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.RecipeSynthesizer
 import dev.propelmc.cli.config.ReloadMode
@@ -61,7 +62,8 @@ internal class Planner(
     val selection = ModeSelection.of(requested, wanted.server, compiled)
     val world = RecipeSynthesizer.devWorld(wanted)
     val state = DevState(build.projectDir.toPath(), selection.mode, world, compiled.pluginName)
-    return Plan(compiled, selection, wanted, state)
+    val keepData = wanted.dev.keepData.map(PluginDescriptor::nameOf)
+    return Plan(compiled.copy(keepData = keepData), selection, wanted, state)
   }
 
   /**

@@ -291,7 +291,11 @@ could not be given any. In dynamic mode, the plugins whose data is kept are ther
 
 - those that the project's builds on: its `depend` and `softdepend`, those that name it in their
   `loadbefore`, and what all of these build on;
-- those that build on the project's plugin, or on one of the former.
+- those that build on the project's plugin, or on one of the former;
+- those that `keep_data` under `[dev]` names, with what they build on and who builds on them. It adds
+  somebody only where nobody else does (`PluginGraph.added`), so that whoever builds on the project's plugin
+  still starts after it. `Planner` puts it into the `ProjectMetadata`, and so all that goes by the
+  descriptor goes by it, too, from the next server on.
 
 Their jars wait in `.propel-dev/waiting/`, and in a restored server `Dependencies` loads them from there,
 after their files have come. `LateStart` is when they are enabled: those with `load: STARTUP` before the
@@ -342,7 +346,7 @@ Not among them, and so in the snapshot with data that starts over with every ser
 
 - plugins that have nothing to do with the project's. Each one that waits makes every reload longer.
   `UnkeptData` finds out at a pull which of them have files that are newer than the deploy, and the
-  session names them with the way out: the project's `softdepend`. What one writes as it is disabled comes
+  session names them with the way out: `keep_data`. What one writes as it is disabled comes
   too late for that;
 - plugins that only a starting server can load, and what these need. A Paper plugin is loaded as Bukkit's
   where its `plugin.yml` comes to the same (`forBukkit`). One of them that cannot do without the project's

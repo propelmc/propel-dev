@@ -50,5 +50,9 @@ internal class BuildNotices(private val ui: TerminalUI, private val recipe: Proj
   /** Players are at the port that there is, and what is kept is of the one mode. */
   private fun otherDev() =
       if (!recipe.hasOtherDev) null
-      else Notice("[dev] in propel.toml has changed. That counts from the next 'propel dev' on")
+      else
+          Notice(
+              "The port or the mode under [dev] in propel.toml has changed. That counts from the " +
+                  "next 'propel dev' on"
+          )
 }

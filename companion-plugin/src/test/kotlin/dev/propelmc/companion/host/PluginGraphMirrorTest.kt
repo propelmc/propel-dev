@@ -3,6 +3,7 @@ package dev.propelmc.companion.host
 import com.google.gson.Gson
 import dev.propelmc.cli.config.PluginDescriptor
 import dev.propelmc.cli.config.PluginGraph as CliPluginGraph
+import dev.propelmc.cli.gradle.ProjectMetadata
 import dev.propelmc.cli.ipc.DevelopedPlugin
 import kotlin.random.Random
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -29,7 +30,8 @@ class PluginGraphMirrorTest {
   fun `both tell the same of any plugins`() {
     repeat(5_000) { seed ->
       val random = Random(seed)
-      val (project, others) = names.map { random.plugin(it) }.let { it.first() to it.drop(1) }
+      val others = names.drop(1).map { random.plugin(it) }
+      val project = random.plugin(names.first()).copy(keepData = random.some())
       val stuck = others.filter { random.nextInt(5) == 0 }.map { it.name }
       val there = CliPluginGraph(others, project)
       val here = PluginGraph(others.map { it.here() }, project.here())
@@ -48,13 +50,23 @@ class PluginGraphMirrorTest {
 
   @Test
   fun `the companion reads the plugin that the CLI describes`() {
-    val sent = DevelopedPlugin("Shop", listOf("Market"), listOf("A"), listOf("B"), listOf("C"))
-    assertEquals(
-        PluginNode("Shop", listOf("Market"), listOf("A"), listOf("B"), listOf("C")),
-        Gson().fromJson(Gson().toJson(sent), PluginNode::class.java),
-    )
+    val project =
+        ProjectMetadata(
+            jarPath = "",
+            paperVersion = "",
+            mainClass = "",
+            pluginName = "Shop",
+            version = "",
+            depend = listOf("A"),
+            softdepend = listOf("B"),
+            loadbefore = listOf("C"),
+            provides = listOf("Market"),
+            keepData = listOf("D"),
+        )
+    val sent = Gson().toJson(DevelopedPlugin.of(project))
+    assertEquals(project.descriptor.here(), Gson().fromJson(sent, PluginNode::class.java))
   }
 }
 
 internal fun PluginDescriptor.here() =
-    PluginNode(name, provides, depend, softdepend, loadbefore, startsEarly)
+    PluginNode(name, provides, depend, softdepend, loadbefore, keepData, startsEarly)

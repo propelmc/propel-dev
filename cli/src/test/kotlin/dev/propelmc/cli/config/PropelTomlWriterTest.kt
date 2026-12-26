@@ -94,7 +94,7 @@ class PropelTomlWriterTest {
                     bake = true,
                     layers = false,
                 ),
-            dev = DevSpec(25580, RequestedMode.NATIVE),
+            dev = DevSpec(25580, RequestedMode.NATIVE, listOf("LuckPerms")),
         )
     )
   }

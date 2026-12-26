@@ -223,7 +223,7 @@ class BaseSnapshotPreparerTest {
   @Test
   fun `what is for sessions alone never gets to Propel, and another port has the same snapshot`() {
     prepare()
-    prepare(recipe.copy(dev = DevSpec(25580, RequestedMode.NATIVE)))
+    prepare(recipe.copy(dev = DevSpec(25580, RequestedMode.NATIVE, listOf("Maps"))))
     val asked = daemon.requests.filter { it.path == "/v1/snapshots" }.map { it.text }
     assertEquals(listOf(asked[0], asked[0]), asked)
   }
@@ -281,13 +281,19 @@ class BaseSnapshotPreparerTest {
 
   @Test
   fun `where the jars do not tell who waits, the companion gets to know the project's plugin`() {
-    metadata = metadata.copy(provides = listOf("Market"), loadbefore = listOf("Signs_Plus"))
+    metadata =
+        metadata.copy(
+            provides = listOf("Market"),
+            loadbefore = listOf("Signs_Plus"),
+            keepData = listOf("Maps"),
+        )
 
     prepare(recipe.copy(snapshot = SnapshotSpec(bake = true)))
 
     assertEquals(
         """{"name":"Shop","provides":["Market"],"depend":["Vault"],""" +
-            """"softdepend":["LuckPerms","Vault"],"loadbefore":["Signs_Plus"]}""",
+            """"softdepend":["LuckPerms","Vault"],"loadbefore":["Signs_Plus"],""" +
+            """"keepData":["Maps"]}""",
         sentFile(".propel-dev/waiting/project.json").decodeToString(),
     )
   }

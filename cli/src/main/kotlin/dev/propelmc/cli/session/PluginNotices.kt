@@ -1,6 +1,7 @@
 package dev.propelmc.cli.session
 
 import dev.propelmc.cli.config.PluginDescriptor
+import dev.propelmc.cli.config.PluginGraph
 import dev.propelmc.cli.config.PluginSplit
 import dev.propelmc.cli.gradle.ProjectMetadata
 import dev.propelmc.cli.ipc.NotRunning
@@ -24,8 +25,11 @@ internal class PluginNotices(
   private enum class Notice {
     NEVER_STARTS,
     KEPT_FROM_NOW,
-    KEPT_IF_NAMED,
+    KEPT_IF_ASKED,
     KEPT_NATIVELY,
+    NOT_THERE,
+    CANNOT_WAIT,
+    NEEDS_NO_ASKING,
   }
 
   /** Who was told of, which happens once in a session. */
@@ -129,16 +133,46 @@ internal class PluginNotices(
    */
   fun notKept(plan: Plan, names: List<String>): String? {
     if (plan.isNative || names.isEmpty()) return null
-    val helped = helpedByNaming(plan, names.filterNot(namedBy(plan)::contains))
+    val helped = helpedByAsking(plan, names.filterNot(namedBy(plan)::contains))
     val ways =
         listOf(
-            helped to
-                "to keep it, name ${helped.singleOrNull() ?: "them"} in your plugin's softdepend",
+            helped to "to keep it, ${asking(plan, helped)}",
             names - helped.toSet() to "only --mode native keeps it",
         )
     return ways
         .filter { (whose, _) -> whose.isNotEmpty() }
         .joinToString { (whose, way) -> "${whose.joinToString()} ($way)" }
+  }
+
+  /**
+   * What `keep_data` asks for and the server of [plan] cannot do, or does anyway. For one that has
+   * started, as the jars that tell are here by then.
+   */
+  fun aboutKeepData(plan: Plan) {
+    val asked = plan.metadata.keepData
+    if (asked.isEmpty()) return
+    if (plan.isNative) {
+      if (!told.add(Notice.NEEDS_NO_ASKING to "")) return
+      ui.status(
+          if (plan.hasCompanion)
+              "keep_data is not needed in native mode: it keeps all plugins' data"
+          else "keep_data does nothing on ${plan.recipe.server.software}: no plugin's data is kept"
+      )
+      return
+    }
+    val split = splitOf(plan, plan.metadata) ?: return
+    val others = (split.staying + split.waitingJars).map { it.descriptor }
+    val graph = PluginGraph(others, plan.metadata.descriptor)
+    val there = others.map { it.name }.sorted().joinToString(limit = MAX_NAMES)
+    tell(Notice.NOT_THERE, asked.filter { graph.find(it) == null }) {
+      "keep_data in propel.toml names $it: the server has no such plugin" +
+          if (there.isEmpty()) "" else ". It has $there"
+    }
+    val staying = split.staying.map { it.descriptor.name }
+    tell(Notice.CANNOT_WAIT, asked.mapNotNull { graph.find(it)?.name }.filter(staying::contains)) {
+      "keep_data does not work for $it, which has to start with the server. " +
+          "Only --mode native keeps that data"
+    }
   }
 
   private fun neverStart(plan: Plan, base: BaseSnapshot): List<String> {
@@ -165,10 +199,10 @@ internal class PluginNotices(
     tell(Notice.KEPT_FROM_NOW, kept) { "What $it saved until now is lost. From here on it is kept" }
 
     val (named, unnamed) = others.partition(namedBy(next)::contains)
-    val helped = helpedByNaming(next, unnamed)
-    tell(Notice.KEPT_IF_NAMED, helped) {
-      "What $it saved is lost: the next server does not have it. To keep it, name $it in your " +
-          "plugin's softdepend, or use --mode native"
+    val helped = helpedByAsking(next, unnamed)
+    tell(Notice.KEPT_IF_ASKED, helped) {
+      "What $it saved is lost: the next server does not have it. To keep it, " +
+          "${asking(next, helped)}, or use --mode native"
     }
     // Where only the next server can tell, naming one may have been all it took.
     val stuck = if (split == null) named.filter(namedBy(was)::contains) else named
@@ -182,22 +216,32 @@ internal class PluginNotices(
     if (news.isNotEmpty()) ui.warning(message(news.joinToString()))
   }
 
-  /** Who of [names] would wait if the project's plugin named them all. */
-  private fun helpedByNaming(plan: Plan, names: List<String>): List<String> {
+  /** Who of [names] would wait if `keep_data` had them all. */
+  private fun helpedByAsking(plan: Plan, names: List<String>): List<String> {
     if (names.isEmpty()) return emptyList()
-    val plugin = plan.metadata.copy(softdepend = plan.metadata.softdepend + names)
+    val plugin = plan.metadata.copy(keepData = plan.metadata.keepData + names)
     val waiting = splitOf(plan, plugin)?.waitingNames() ?: return names
     return names.filter(waiting::contains)
   }
 
-  /** Whom the plugin of [plan] names, in any case. */
+  /** The line that keeps the data of [names], too. A second one would be wrong. */
+  private fun asking(plan: Plan, names: List<String>): String {
+    val asked = plan.metadata.keepData
+    val list = (asked + names).joinToString { "\"$it\"" }
+    return "${if (asked.isEmpty()) "add" else "set"} keep_data = [$list] under [dev] in propel.toml"
+  }
+
+  /** Whom the plugin of [plan] or `keep_data` names, in any case. */
   private fun namedBy(plan: Plan): Set<String> =
-      plan.metadata.run { depend + softdepend }.toSortedSet(String.CASE_INSENSITIVE_ORDER)
+      plan.metadata
+          .run { depend + softdepend + keepData }
+          .toSortedSet(String.CASE_INSENSITIVE_ORDER)
 
   private fun PluginSplit.waitingNames(): List<String> = waitingJars.map { it.descriptor.name }
 
   private companion object {
     const val NO_ERROR = "without an error in the log"
     const val LOG_DELAY_MS = 300L
+    const val MAX_NAMES = 10
   }
 }

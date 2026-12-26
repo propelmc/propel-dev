@@ -1,5 +1,6 @@
 package dev.propelmc.cli.session
 
+import dev.propelmc.cli.config.DevSpec
 import dev.propelmc.cli.config.ModeSelection
 import dev.propelmc.cli.config.PropelToml
 import dev.propelmc.cli.config.ReloadMode
@@ -81,6 +82,16 @@ class PlanTest {
     val native = plan(RequestedMode.NATIVE)
     assertTrue(native.needsSameServerAs(native))
     assertFalse(native.canStartFromBaseOf(native), "the plugin is in it")
+  }
+
+  @Test
+  fun `whose data is to be kept too is in it by the name that Bukkit has for them`() {
+    val server = ServerSpec("paper", ServerSource.Managed("26.3"), eula = true)
+    val recipe = PropelToml(server, dev = DevSpec(keepData = listOf("Train Carts")))
+    val build = ProjectBuild(project, gradle)
+    val plan = Planner(RequestedMode.AUTO, ProjectRecipe(project, recipe), build).plan(shop)
+    assertEquals(listOf("Train_Carts"), plan.metadata.descriptor.keepData)
+    assertFalse(plan.canStartFromBaseOf(plan()))
   }
 
   // ── Before the build ────────────────────────────────────────────────

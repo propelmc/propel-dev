@@ -14,7 +14,7 @@ internal class PluginGraph(
   private val plugins = all + listOfNotNull(project)
 
   /** Who answers to [name]: whoever is called that, or else whoever says to provide it. */
-  private fun find(name: String): PluginDescriptor? =
+  fun find(name: String): PluginDescriptor? =
       plugins.firstOrNull { it.name.equals(name, ignoreCase = true) }
           ?: plugins.firstOrNull { it.provides.any { to -> to.equals(name, ignoreCase = true) } }
 
@@ -64,6 +64,12 @@ internal class PluginGraph(
   /** What the project's plugin builds on, directly or not. */
   private val foundations by lazy { closure(project, ::buildsOn) }
 
+  /** Whoever has to wait because of the project's plugin alone, those included that cannot. */
+  private val related by lazy { withFollowers(foundations, ::buildsOn) }
+
+  /** Whoever does not, and is to wait nevertheless, as somebody wants their data kept. */
+  private val added by lazy { project?.keepData.orEmpty().mapNotNull(::find) - related }
+
   private val unableWithout by lazy { withFollowers(setOfNotNull(project), ::dependsOn) }
 
   private val followers by lazy {
@@ -72,14 +78,16 @@ internal class PluginGraph(
 
   /**
    * The names of those whose data is kept, and who therefore start late: what the project's plugin
-   * builds on, and whoever builds on that or on the plugin itself. Not those that a running server
-   * [cannot load][canWait], nor what these need, nor whoever never starts because of them.
+   * builds on, and whoever builds on that or on the plugin itself, and the same of those [added].
+   * Not those that a running server [cannot load][canWait], nor what these need, nor whoever never
+   * starts because of them.
    */
   fun waiting(canWait: (PluginDescriptor) -> Boolean): Set<String> {
     val stuck = unableWithout.filter { it in all && !canWait(it) }.toSet()
     val neverStart = withFollowers(stuck, ::dependsOn)
+    val wanted = related + added.flatMap { closure(it, ::buildsOn) }
     val left =
-        withFollowers(foundations, ::buildsOn).filterTo(mutableSetOf()) {
+        withFollowers(wanted, ::buildsOn).filterTo(mutableSetOf()) {
           it in all && canWait(it) && it !in neverStart
         }
     do {
@@ -91,11 +99,12 @@ internal class PluginGraph(
 
   /**
    * What each plugin that has to do with the project's has to do with it, for the user: the one
-   * between the two, over as few others as there can be, and which of them builds on the other.
+   * between the two, over as few others as there can be, and which of them builds on the other. Of
+   * those [added] it is `keep_data`.
    */
   fun reasons(): Map<String, String> {
-    val reasons = mutableMapOf<String, String>()
-    var reached = listOfNotNull(project)
+    val reasons = added.associateTo(mutableMapOf()) { it.name to "keep_data in propel.toml" }
+    var reached = listOfNotNull(project) + added
     while (reached.isNotEmpty()) {
       reached = reached.flatMap { at ->
         fun new(found: List<PluginDescriptor>, reason: String) = found.filter {

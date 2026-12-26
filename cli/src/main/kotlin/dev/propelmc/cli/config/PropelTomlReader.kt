@@ -283,6 +283,7 @@ object PropelTomlReader {
       DevSpec(
           port = integer("port"),
           mode = parsed("mode", RequestedMode.entries.joinToString(" or "), RequestedMode::parse),
+          keepData = strings("keep_data"),
       )
 
   private const val SECRET_FILE = "forwarding_secret_file"
