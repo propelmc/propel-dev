@@ -127,10 +127,7 @@ internal abstract class SessionTestBase {
   protected fun file(path: String) = File(project, path)
 
   protected fun write(path: String, text: String): File =
-      file(path).apply {
-        parentFile.mkdirs()
-        writeText(text)
-      }
+      file(path).apply { writeAtOnce(text.toByteArray()) }
 
   /** What a save does: Gradle has new output, and the watcher a changed file. */
   protected fun save(body: Int, vararg methods: String) {
