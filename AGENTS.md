@@ -101,7 +101,8 @@ logic in `buildSrc/`.
     `LookRequests` has the session look for changes first, once for all who wait, and `SessionRequest`
     is what else it can be asked for: a file in `.propel/`, and then a look. `RunningSession` is that side
     of all three, and `RunningServer` what `exec` adds to it. `SessionLog` (`.propel/session.log`) has all
-    that a session prints. `BackgroundSession` starts one as a program of its own, for `--detach`, and
+    that a session prints. `SessionIndex` lists the projects with a session in `dev-cache/sessions`, for
+    `propel status`. `BackgroundSession` starts one as a program of its own, for `--detach`, and
     `SessionOptions` tells whether the one that runs already will do.
   - `server/`: `BaseSnapshots` comes to the snapshot every server of a session starts from:
     `LayeredSnapshotPreparer` makes it in layers, `BaseSnapshotPreparer` as a whole.

@@ -195,6 +195,7 @@ internal class PropelDevSession(
     services.gradle.closedAtTheEnd()
     openLock()
     val requests = openRecord()
+    SessionIndex(services.cache.sessions).add(options.projectDir).closedAtTheEnd()
     val relay = openRelay()
     // From here on, as to connect can take as long as Propel takes to wake up.
     watcher.start()
