@@ -159,11 +159,34 @@ class WorldSyncHandler(
     for ((name, place) in players) {
       move(File(unpacked.directory, "${SyncPaths.PLAYERS}/$name"), place)
     }
-    data.forEach { move(File(unpacked.directory, it), File(serverRoot, it)) }
+    data.forEach {
+      val place = File(serverRoot, it)
+      keepJars(place, File(unpacked.directory, it))
+      move(File(unpacked.directory, it), place)
+    }
     if (SyncPaths.BUILD in roots) {
       move(File(unpacked.directory, SyncPaths.BUILD), File(state, SyncPaths.BUILD))
     }
     shared += roots
+  }
+
+  /**
+   * Of what a plugin has here, only the jars that [sent] has not are kept: those that it downloaded
+   * as the snapshot was made. Another version of it needs others than the last server's had, and
+   * has no network to get them.
+   */
+  private fun keepJars(place: File, sent: File) {
+    if (!place.isDirectory) return
+    val jars =
+        Files.walk(place.toPath()).use { files ->
+          files.filter { it.toString().endsWith(".jar") && Files.isRegularFile(it) }.toList()
+        }
+    for (jar in jars) {
+      val kept = sent.toPath().resolve(place.toPath().relativize(jar))
+      if (Files.exists(kept)) continue
+      Files.createDirectories(kept.parent)
+      Files.move(jar, kept)
+    }
   }
 
   private fun placeWorld(name: String, files: File, place: File, dimensions: List<String>) {

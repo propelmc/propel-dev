@@ -71,11 +71,13 @@ class RecipeSynthesizer(
     if (selection.mode == ReloadMode.NATIVE) return Layering.Refused(reason = null)
     val (others) = placePlugin(recipe, metadata, bake = false)
     val start = starts.of(others, metadata)
+    val downloading = (start as? PluginStart.Twice)?.downloading.orEmpty()
     return when (val placement = LayerPlanner.place(others, metadata.pluginName, start)) {
       is LayerPlanner.Placement.Refused -> Layering.Refused(placement.reason)
       is LayerPlanner.Placement.Placed ->
           Layering.Layers(
-              server = layerZero(recipe),
+              server = layerZero(recipe, downloading),
+              downloading = downloading,
               devWorld = devWorld(recipe),
               staying = placement.staying,
               waiting = placement.waiting,
@@ -90,14 +92,21 @@ class RecipeSynthesizer(
    * nothing that is the project's own, and written in one way only, so that two projects ask for
    * the same, and so does whoever has it made before there is a project. The companion tells the
    * agent what to record.
+   *
+   * Those that are [downloading] do so at a first start, as only that one has a network. Then the
+   * companion takes them out, by the [DOWNLOADING] list. What they made stays, for when they are
+   * loaded like the others.
    */
-  fun layerZero(recipe: PropelToml): PropelToml {
+  fun layerZero(recipe: PropelToml, downloading: List<PluginJar> = emptyList()): PropelToml {
+    val list = FileCopy(DOWNLOADING, "$WAITING_DIR/$DOWNLOADING_NAME")
     val bare =
         recipe.copy(
             name = null,
-            plugins = emptyList(),
-            files = LayerPlanner.filesOfServer(recipe),
-            snapshot = recipe.snapshot.copy(bake = false, layers = null),
+            plugins = downloading.map { PluginSource.Path(downloadingFrom(it)) },
+            files =
+                LayerPlanner.filesOfServer(recipe, downloading) +
+                    listOfNotNull(list.takeIf { downloading.isNotEmpty() }),
+            snapshot = recipe.snapshot.copy(bake = downloading.isNotEmpty(), layers = null),
         )
     val base = useVoidWorld(lean(bare), isMissingSome = false)
     val sorted = base.server.copy(properties = base.server.properties.toSortedMap())
@@ -315,9 +324,16 @@ class RecipeSynthesizer(
           is PluginSource.Remote -> "$WAITING_SOURCE/${plugin.fileName}"
         }
 
+    /**
+     * And where it says the jar of a [plugin] is that is only there to download: the same for every
+     * project, wherever each has it from.
+     */
+    fun downloadingFrom(plugin: PluginJar): String = "$WAITING_SOURCE/${plugin.fileName}"
+
     private const val WAITING_SOURCE = ".propel/session/waiting"
     private const val WAITING_LIST_NAME = "plugins.json"
     private const val PROJECT_NAME = "project.json"
+    private const val DOWNLOADING_NAME = "downloading.json"
 
     /** And where it says their list is. */
     const val WAITING_LIST = "$WAITING_SOURCE/$WAITING_LIST_NAME"
@@ -325,10 +341,13 @@ class RecipeSynthesizer(
     /** And where it says that the project's plugin is described, which the companion goes by. */
     const val PROJECT = "$WAITING_SOURCE/$PROJECT_NAME"
 
+    /** And where it says the list is of the jars that are only there to download. */
+    const val DOWNLOADING = "$WAITING_SOURCE/$DOWNLOADING_NAME"
+
     /**
      * Where they are in the server directory, with the list. Mirror of the companion's
-     * `Dependencies.DIRECTORY`, as the names of the other two files are of its `LIST` and
-     * `PROJECT`.
+     * `Dependencies.DIRECTORY`, as the names of the other three files are of its `LIST`, `PROJECT`
+     * and `DOWNLOADING`.
      */
     const val WAITING_DIR = ".propel-dev/waiting"
 

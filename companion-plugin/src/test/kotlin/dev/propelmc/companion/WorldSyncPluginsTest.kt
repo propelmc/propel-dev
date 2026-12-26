@@ -29,6 +29,23 @@ internal class WorldSyncPluginsTest : WorldSyncTestBase() {
   }
 
   @Test
+  fun `the jars that one downloaded for the snapshot stay beside what is sent`() {
+    dependenciesWait("Trains")
+    write("plugins/Trains/libs/new.jar", "of this version")
+    write("plugins/Trains/libs/both.jar", "of this version")
+    write("plugins/Trains/data.db", "from the first start")
+
+    push("plugins/Trains/libs/both.jar" to "kept", "plugins/Trains/libs/old.jar" to "kept")
+
+    val libs = file("plugins/Trains/libs").listFiles().orEmpty()
+    assertEquals(
+        mapOf("both.jar" to "kept", "new.jar" to "of this version", "old.jar" to "kept"),
+        libs.associate { it.name to it.readText() },
+    )
+    assertFalse(file("plugins/Trains/data.db").exists())
+  }
+
+  @Test
   fun `one that is not among them gets no files, and neither does one that runs`() {
     dependenciesWait("Trains")
     assertTrue(push("plugins/Chat/a.yml" to "a").message!!.contains("no place for"))

@@ -455,7 +455,8 @@ which says so. It stays with that one, as a newer Paper would convert its dev wo
 `propel dev new --warm` and `propel dev init --warm` do the same for the project they set up, which is done
 whatever comes of it. Servers that cannot share this layer are refused: Folia, Fabric, one with a jar of
 its own, with a plugin's jar or an update that `[[files]]` copies into `plugins/`, with `[java]`
-arguments that name a file there, or with one of the settings below.
+arguments that name a file there, or with one of the settings below. For a project with a plugin that
+downloads something (see below) it makes the bare server, and only a session the one with the downloads.
 
 Where a plugin has to be there as the server starts, or the recipe says something about that start
 (`warmup`, `ready`, `settle`, `prep` or `bake = true` under `[snapshot]`), the snapshot is built as a
@@ -481,11 +482,15 @@ their jars, and has them do it while the snapshot is made. If one goes unrecogni
 network, or is to have what it can do without, set `bake = true` under `[snapshot]`. BKCommonLib needs
 that on Paper before 1.20.5. With `egress = "nat"` it also spares each fresh server the download.
 
-Only the server built as a whole has a network for that, so beside such a plugin each change of another one
-in `plugins` builds all of it again. If you build that one yourself, set `egress = "nat"` under `[network]`:
-every server then has a network, and only the first change waits for the lower layer. The others take
-seconds. For a plugin that was only taken for one that downloads, `bake = false` under `[snapshot]` does the
-same without a network.
+They do it in the lower layer, which starts with them and nothing else of the project first. It then has
+their downloads and not them, and they are loaded like the others. Projects with the same versions of them,
+and the same files for them in `propel.toml`, share it. So a change of another plugin takes seconds beside
+them, and works without a connection to the internet. A new version of one makes both layers.
+
+If one of them does not start there, as without that connection, the server is built as a whole, and the
+next session tries again. It is also built as a whole, with each change of any plugin in it, if one of them
+needs yours, or another jar in the project, to start at all. Then `egress = "nat"` under `[network]` helps:
+every server has a network, and only the first change waits for the lower layer.
 
 `dev-cache` in `propel`'s directory (`PROPEL_HOME`, else `~/.propel`, or `%LOCALAPPDATA%\propel` on Windows) has copies of the plugins that were downloaded. What has not been needed for a
 month goes by itself, and all of it can be deleted at any time. It also lists the projects that a session runs

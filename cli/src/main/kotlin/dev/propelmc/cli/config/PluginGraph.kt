@@ -44,6 +44,10 @@ internal class PluginGraph(
     return found
   }
 
+  /** [plugins], and whoever one of them does not start without, directly or not. */
+  fun neededBy(plugins: List<PluginDescriptor>): Set<PluginDescriptor> =
+      plugins.flatMapTo(mutableSetOf()) { closure(it, ::dependsOn) }
+
   /** [seeds], and whoever builds on one of them by [on], directly or not. */
   private fun withFollowers(
       seeds: Set<PluginDescriptor>,

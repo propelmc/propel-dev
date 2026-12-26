@@ -264,6 +264,61 @@ class BaseSnapshotsTest {
     assertNull(remembered(), "another build of Paper is another layer")
   }
 
+  // ── Plugins that download ───────────────────────────────────────────
+
+  /** Has the project use a [version] of a plugin that downloads, beside its own Lib. */
+  private fun usePerms(version: Int) {
+    val yml = "plugin.yml" to "name: Perms\nversion: $version"
+    host.published["modrinth:perms@$version"] =
+        "Perms.jar" to jarBytes(yml, "a/Libraries.class" to "https://repo1.maven.org/maven2/")
+    write("propel.toml", PLUGINS.replace("carts@1", "perms@$version"))
+  }
+
+  @Test
+  fun `another version of one that downloads takes another bottom layer, and nobody else's does`() {
+    usePerms(1)
+    prepare()
+    assertTrue("bake = true" in host.recipes.single(), host.recipes.single())
+    assertFalse("Lib.jar" in host.recipes.single(), "it has no business where there is a network")
+
+    writeJar(File(project, "libs/Lib.jar"), "plugin.yml" to "name: Lib\nversion: 2")
+    assertTrue(prepare().base.isLayered)
+    assertEquals(1, host.recipes.size)
+
+    usePerms(2)
+    assertNull(remembered())
+    assertTrue(prepare().base.isLayered)
+    assertEquals(2, host.recipes.size)
+    assertEquals(host.recipes[0], host.recipes[1], "only what is in the jar is another")
+    assertNotEquals(host.inputs[0], host.inputs[1])
+  }
+
+  @Test
+  fun `one that could not download is the reason, for this session only`() {
+    usePerms(1)
+    host.buildProblem = { Problem("boot_failed", "exited 1").takeIf { _ -> "Lib.jar" !in it } }
+    val why =
+        "Perms did not start where it could download what it needs\n" +
+            "Is there a connection to the internet? The next session tries it again"
+    assertWhole(why, prepare())
+    writeJar(File(project, "libs/Lib.jar"), "plugin.yml" to "name: Lib\nversion: 2")
+    assertFalse(prepare().base.isLayered)
+    assertEquals(3, host.recipes.size, "it was not tried again for another version of Lib")
+
+    host.buildProblem = { null }
+    assertTrue(prepare(snapshots()).base.isLayered)
+  }
+
+  @Test
+  fun `what else goes wrong with a bottom layer goes wrong with any server`() {
+    host.buildProblem = { Problem("boot_failed", "exited 1") }
+    assertThrows(PropelApiException::class.java) { prepare() }
+    usePerms(1)
+    host.buildProblem = { Problem("download_failed", "no Paper") }
+    assertThrows(PropelApiException::class.java) { prepare() }
+    assertEquals(2, host.recipes.size)
+  }
+
   @Test
   fun `a file that comes late is missed before any server is asked for it`() {
     val file = "[[files]]\nsrc = \"dev/a.yml\"\ndest = \"plugins/%s/a.yml\"\n"

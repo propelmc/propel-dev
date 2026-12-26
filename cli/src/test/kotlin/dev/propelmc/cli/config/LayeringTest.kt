@@ -377,29 +377,78 @@ class LayeringTest {
     assertEquals(listOf("Chat", "Lib"), layers(older, stays).staying.names())
   }
 
+  // ── Plugins that download ───────────────────────────────────────────
+
+  private val perms = PluginSource.Modrinth("luckperms", "5.5")
+  private val economy = PluginSource.Modrinth("economy", "1.0")
+  private val downloading = installed + (perms to PluginDescriptor("Perms", downloads = true))
+  private val withPerms = recipe.copy(plugins = recipe.plugins + perms)
+
+  private fun companionAnd(vararg jars: String) =
+      (jars.map { ".propel/session/waiting/$it" } + RecipeSynthesizer.COMPANION_JAR).map(
+          PluginSource::Path
+      )
+
   @Test
-  fun `and one that downloads, unless there is a network or nobody needs it`() {
+  fun `one that downloads does so at a first start of layer 0, and is loaded like the others`() {
+    val inPerms = FileCopy("dev/perms.yml", "plugins/Perms/config.yml")
+    val layers = layers(withPerms.copy(files = listOf(inLib, inPerms, beside)), downloading)
+
+    assertEquals(companionAnd("Perms.jar"), layers.server.plugins)
+    assertEquals(true, layers.server.snapshot.bake)
+    assertEquals(
+        listOf("ops.json", "plugins/Perms/config.yml", ".propel-dev/waiting/downloading.json"),
+        layers.server.files.map { it.dest }.dropLast(1),
+        "its files may say what it needs",
+    )
+    assertEquals(listOf("Perms"), layers.downloading.names())
+    assertEquals(listOf("Chat", "Lib", "Perms"), layers.staying.names())
+    assertEquals(listOf("Carts"), layers.waiting.map { it.jar.descriptor.name })
+    assertEquals(listOf(inLib, inPerms), layers.files)
+  }
+
+  @Test
+  fun `so does one that waits, with whoever it does not start without`() {
+    val needs = PluginDescriptor("Perms", depend = listOf("Economy"), downloads = true)
+    val plugins = downloading + (perms to needs) + (economy to PluginDescriptor("Economy"))
+    val onPerms = metadata.copy(depend = listOf("Perms"))
+    val layers = layers(withPerms.copy(plugins = listOf(perms, chat, economy)), plugins, onPerms)
+
+    assertEquals(companionAnd("Economy.jar", "Perms.jar"), layers.server.plugins)
+    assertEquals(listOf("Economy", "Perms"), layers.waiting.map { it.jar.descriptor.name })
+    assertEquals(listOf("Chat"), layers.staying.names())
+  }
+
+  @Test
+  fun `where nobody has to download, layer 0 is the bare one`() {
+    for (recipe in
+        listOf(
+            withPerms.copy(network = NetworkSpec(egress = "nat")),
+            withPerms.copy(snapshot = SnapshotSpec(bake = false)),
+        )) {
+      val layers = layers(recipe, downloading)
+      assertEquals(companionAnd(), layers.server.plugins)
+      assertEquals(false, layers.server.snapshot.bake)
+      assertEquals(emptyList<String>(), layers.downloading.names())
+    }
+  }
+
+  @Test
+  fun `one that does not start without what changes here needs a server of the project's own`() {
     val only =
-        "may download what it needs as it first starts, again after each change of a plugin\n" +
+        "Perms.jar may download what it needs as it first starts, " +
+            "again after each change of a plugin\n" +
             "With egress = \"nat\" under [network] in propel.toml every server has a network, " +
             "and such a change takes seconds"
-    for ((who, plugins) in
-        mapOf(
-            "Carts.jar" to installed + (carts to ofCarts.copy(downloads = true)),
-            "Chat.jar" to installed + (chat to PluginDescriptor("Chat", downloads = true)),
-        )) {
-      assertRefused("$who $only", plugins = plugins)
-      val online = recipe.copy(network = NetworkSpec(egress = "nat"))
-      assertTrue(layering(online, plugins) is Layering.Layers, who)
-      val told = recipe.copy(snapshot = SnapshotSpec(bake = false))
-      assertTrue(layering(told, plugins) is Layering.Layers, who)
+    for (needed in listOf("Shop", "Chat")) {
+      val needs = PluginDescriptor("Perms", depend = listOf(needed), downloads = true)
+      assertRefused(only, withPerms, downloading + (perms to needs))
     }
     // Whoever builds none of the plugins has little to change.
-    val published = PluginSource.Modrinth("chat", "1.0")
     assertRefused(
-        "Chat.jar may download what it needs as it first starts",
-        recipe.copy(plugins = listOf(published)),
-        mapOf(published to PluginDescriptor("Chat", downloads = true)),
+        "Perms.jar may download what it needs as it first starts",
+        recipe.copy(plugins = listOf(perms)),
+        mapOf(perms to PluginDescriptor("Perms", depend = listOf("Shop"), downloads = true)),
     )
   }
 }
