@@ -391,6 +391,9 @@ internal class RunningSessionTest : SessionTestBase() {
     beginAndWatch()
     round(WAITING) { host.live!!.end() }
     round(WATCHING) { save(2, "added") }
+    host.resetProblem = FakePropelHost.Problem("internal", "no")
+    round(WAITING) { save(3) }
+    assertNull(host.live)
     assertNull(other.stop().lostWorld)
   }
 
