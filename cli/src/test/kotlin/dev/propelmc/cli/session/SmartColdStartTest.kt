@@ -304,9 +304,19 @@ internal class SmartColdStartTest : SessionTestBase() {
     round(WATCHING, ::beginCold)
     awaitBuilt("snp_2")
     host.expire("snp_2")
-    assertTrue("built snp_3" in eventsOf { write("dev/lib.yml", "lib: 2 of them") })
-    awaitBuilt("snp_4")
+    val events = eventsOf { write("dev/lib.yml", "lib: 2 of them") }
+    assertEquals(listOf("built snp_3", "spawn snp_3", "checkpoint snp_4"), madeOf(events))
     assertTrue(isLayerZero(host.recipes.last()))
+  }
+
+  @Test
+  fun `one that could not be made in the background is made by the first change`() {
+    host.buildProblem = { Problem("boot_failed", "not now").takeIf { _ -> isLayerZero(it) } }
+    round(WATCHING, ::beginCold)
+    awaiting("failure") { "build failed" in host.events && warmers().isEmpty() }
+    host.buildProblem = { null }
+    val events = eventsOf { write("dev/lib.yml", "lib: 2 of them") }
+    assertEquals(listOf("built snp_2", "spawn snp_2", "checkpoint snp_3"), madeOf(events))
   }
 
   // ── That it is in nobody's way ──────────────────────────────────────
@@ -322,21 +332,50 @@ internal class SmartColdStartTest : SessionTestBase() {
   }
 
   @Test
-  fun `a round that needs a snapshot ends it first, and it begins again after that`() {
+  fun `a change that needs it waits for it, and is in layers from then on`() {
     beginHeld()
     val before = timesSaid("Built as a whole")
+    val events = eventsOf {
+      write("dev/lib.yml", "lib: 2 of them")
+      awaiting("a snapshot") { SessionRecord.read(project)?.doing == "Preparing the snapshot" }
+      someTime()
+      openGate()
+    }
+    assertEquals(listOf("built snp_2", "spawn snp_2", "checkpoint snp_3"), madeOf(events))
+    assertFalse("build cancelled" in host.events)
+    assertEquals(2, host.recipes.size, "it is not begun again")
+    val next = madeOf(eventsOf { write("dev/lib.yml", "lib: 3 of them, each") })
+    assertEquals(listOf("spawn snp_2", "checkpoint snp_4"), next)
+    assertEquals(before, timesSaid("Built as a whole"))
+  }
+
+  @Test
+  fun `one of the server itself ends it, and has both layers made of the new one`() {
+    beginHeld()
+    val events = eventsOf {
+      write("propel.toml", file("propel.toml").readText() + "[vm]\nmemory_mib = 2048\n")
+      awaitWarmUp(2)
+      openGate()
+    }
+    assertEquals(listOf("built snp_2", "spawn snp_2", "checkpoint snp_3"), madeOf(events))
+    assertTrue("build cancelled" in host.events)
+    assertTrue("memory_mib = 2048" in host.recipes.last())
+  }
+
+  private val wholeRecipe
+    get() = file("propel.toml").readText() + "[snapshot]\nsettle = \"1s\"\n"
+
+  @Test
+  fun `a server that is to be built as a whole ends it first`() {
+    beginHeld()
     val meanwhile = mutableListOf<Int>()
     host.buildProblem = { recipe ->
       if (!isLayerZero(recipe)) meanwhile += warmers().size
       null
     }
-    assertTrue("built snp_2" in eventsOf { write("dev/lib.yml", "lib: 2 of them") })
+    assertTrue("built snp_2" in eventsOf { write("propel.toml", wholeRecipe) })
     assertEquals(listOf(0), meanwhile)
-    awaiting("end of the first") { "build cancelled" in host.events }
-    awaitWarmUp(2)
-    openGate()
-    awaitBuilt("snp_3")
-    assertTrue(timesSaid("Built as a whole") > before, "whoever waits again hears why")
+    awaiting("end of it") { "build cancelled" in host.events }
   }
 
   /** As Propel, which takes a moment to have the room of a build back that was cancelled. */
@@ -354,7 +393,7 @@ internal class SmartColdStartTest : SessionTestBase() {
     beginHeld()
     val before = host.live!!
     refuse(times = 2) { before.isUp && !isLayerZero(it) }
-    val events = eventsOf { write("dev/lib.yml", "lib: 2 of them") }
+    val events = eventsOf { write("propel.toml", wholeRecipe) }
     assertEquals(2, events.count { it == "build failed" }, events.toString())
     assertTrue(events.indexOf("built snp_2") in 0 until events.indexOf("kill"), "$events")
     assertNotSaid("There is no room")

@@ -218,10 +218,12 @@ Layer 1 is made beside the running server, under the second of a project's two n
 Its first token is in the snapshot's memory, so it is good for that one server: the successor gets
 the session's with its metadata.
 
-**When neither layer is there** and the project has a layer 1 (`LayerPolicy.ON_WARM`), the server is built
-as a whole, which takes one server and one snapshot of it, and not two of each. `BaseSnapshot.toWarm` then has the layer 0 that
-was missing, and `BackgroundLayerWarmer` has it made in the quiet between two rounds, once a server runs
-whose deploy succeeded.
+**When neither layer is there** and the project has a layer 1 (`LayerPolicy.ON_WARM`), the first server of a
+session is built as a whole, which takes one server and one snapshot of it, and not two of each.
+`BaseSnapshot.toWarm` then has the layer 0 that was missing, and `BackgroundLayerWarmer` has it made in the
+quiet between two rounds, once a server runs whose deploy succeeded. A later snapshot of the session is for a
+change (`Builder.isForChange`), and more of them may follow. So it is made in layers whether layer 0 is there
+or not: otherwise changes in short order would each break layer 0 off and have the server built as a whole.
 
 A server that was built as a whole serves until something in it changes, and only then is layer 1 made.
 `BaseSnapshots.known` has the order in which `prepare` and the early server look for a snapshot, and both
@@ -230,19 +232,22 @@ go by it:
 1. layer 1, if it is there;
 2. the server that was built as a whole, if it is still there and nothing in it has changed. Then
    `toWarm` is set only if layer 0 is not there, as after a session that ended before it was made;
-3. neither: layer 1 is made on layer 0, or the server built as a whole without one. What leads here is
-   that there was no whole, as on a layer 0 that somebody else had made, that it expired, or that
-   something in it has changed: the recipe or `propel.lock`, a plugin or file, also of those that wait, or
-   of the project's own plugin the packages and what its descriptor says of others.
+3. neither: layer 1 is made on layer 0. Without one, both are for a change, and otherwise the server is
+   built as a whole. What leads here is that there was no whole, as on a layer 0 that somebody else had
+   made, that it expired, or that something in it has changed: the recipe or `propel.lock`, a plugin or
+   file, also of those that wait, or of the project's own plugin the packages and what its descriptor says
+   of others.
 
 `LayerPolicy.ALWAYS` leaves the second out. So does a project without a layer 1, whose snapshot is layer 0.
 
 Layer 0 is in nobody's way while it is made:
 
 - It never prints, and what goes wrong with it is dropped and not tried again in the session.
-- Before the session asks for a snapshot or a new server, and as it ends, it is interrupted and waited
-  for. That ends its connection, and with it Propel's build. Only what was broken off so is tried again,
-  once it is quiet. Patches and resets go on beside it.
+- Before the session has a snapshot made or a new server started, and as it ends, it is interrupted and
+  waited for. That ends its connection, and with it Propel's build. Only what was broken off so is tried
+  again, once it is quiet. Patches and resets go on beside it.
+- A layer 1 that is to be made on that very layer 0 waits until it is done instead (`Builder.makeWay`), and
+  the user sees its steps.
 - Propel takes a moment to have the room of a broken-off build back, and tells nobody who waits for it.
   So what comes next is asked for again until there is room (`onceThereIsRoom`), before an old server
   would have to stop for it. A reset that finds no room beside it goes on as a new server.

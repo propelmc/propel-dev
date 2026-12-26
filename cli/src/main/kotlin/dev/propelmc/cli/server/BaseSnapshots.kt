@@ -20,9 +20,10 @@ internal enum class LayerPolicy {
   NEVER,
 
   /**
-   * Yes, but a project with a layer 1 of its own has to find layer 0 made. To build the server as a
-   * whole takes one server and one snapshot of it, and to make both layers takes two of each. What
-   * was built so serves for as long as nothing in it changes, and only then is layer 1 made.
+   * Yes, but a project with a layer 1 of its own has to find layer 0 made for its first server. To
+   * build that as a whole takes one server and one snapshot of it, and to make both layers takes
+   * two of each. What was built so serves for as long as nothing in it changes, and only then is
+   * layer 1 made, with whatever it takes.
    */
   ON_WARM,
 
@@ -49,7 +50,7 @@ internal class BaseSnapshots(
           projectDir,
           layerZero,
           lookup,
-          makesBoth = policy == LayerPolicy.ALWAYS,
+          alwaysMakesBoth = policy == LayerPolicy.ALWAYS,
       )
   private val asWhole = BaseSnapshotPreparer(projectDir, embedded, cache, tuning)
 
@@ -81,6 +82,7 @@ internal class BaseSnapshots(
     return when (attempt) {
       is Attempt.Made -> attempt.prepared
       is Attempt.Failed -> {
+        builder.makeWay(null)
         val whole = asWhole.prepare(client, server, onProgress)
         // Once for one that is there already, and whenever somebody has waited for it.
         val reason = attempt.reason?.takeIf { told.add(it) || !whole.snapshot.cached }
@@ -184,8 +186,12 @@ internal class BaseSnapshots(
    * Has the layer 0 of [BaseSnapshot.toWarm] made, for a later time: the session has a server from
    * another snapshot now. Any thread may call it.
    */
-  fun warm(client: PropelClient, order: SnapshotOrder): WarmResult =
-      layerZero.warm(client, order).also {
+  fun warm(
+      client: PropelClient,
+      order: SnapshotOrder,
+      onProgress: (BuildProgress) -> Unit = {},
+  ): WarmResult =
+      layerZero.warm(client, order, onProgress).also {
         if (!it.alreadyWarm) client.coolSnapshot(it.snapshot.id)
       }
 
@@ -221,7 +227,6 @@ internal class BaseSnapshots(
 
   private companion object {
     const val NO_LAYER_ZERO =
-        "the server that all projects share is not there yet. " +
-            "It is made in the background while nothing changes"
+        "the server that all projects share is not there yet, and follows in the background"
   }
 }

@@ -52,6 +52,16 @@ internal class Builder(
     val installMs: Long,
     /** Hears of each snapshot that Propel has in memory for this, whatever comes of it. */
     val onLoaded: (snapshot: String) -> Unit = {},
+    /**
+     * Whether something has changed since the project's last server. Then more changes may follow,
+     * and with both layers there they take seconds.
+     */
+    val isForChange: Boolean = false,
+    /**
+     * Called before Propel is to make anything: with the layer 0 that is needed, so that whoever is
+     * at work on that one is waited for, or with null. Anybody else at work is to end.
+     */
+    val makeWay: (layerZero: SnapshotOrder?) -> Unit = {},
 )
 
 /** [successor] is the live server that [base] was made in, if one had to be. */
@@ -87,8 +97,11 @@ internal class LayeredSnapshotPreparer(
     private val projectDir: Path,
     private val layerZero: LayerZero,
     private val lookup: SnapshotLookup,
-    /** Whether to have layer 0 made as well for a project that takes a layer 1 on it. */
-    private val makesBoth: Boolean,
+    /**
+     * Whether to have layer 0 made as well for a project that takes a layer 1 on it, also where
+     * that is not [for a change][Builder.isForChange].
+     */
+    private val alwaysMakesBoth: Boolean,
 ) {
   /**
    * What [layers] come to: the [order] for layer 0, and what goes into layer 1. Throws a
@@ -148,8 +161,8 @@ internal class LayeredSnapshotPreparer(
    * one: its [Features] say so). What is wrong with layer 0, with the connection to Propel or with
    * the room there would be wrong with any other snapshot too.
    *
-   * Null when neither layer is there, and it is not to [make both][makesBoth]: each takes a server
-   * of its own, and a snapshot of that.
+   * Null when neither layer is there, and it is not to make both: each takes a server of its own,
+   * and a snapshot of that.
    *
    * [onProgress] hears of each upload, of each step of a build, and then of the plugins and the
    * checkpoint.
@@ -160,6 +173,8 @@ internal class LayeredSnapshotPreparer(
       builder: Builder,
       onProgress: (BuildProgress) -> Unit = {},
   ): Prepared? {
+    val makesBoth = alwaysMakesBoth || builder.isForChange
+    builder.makeWay(work.order)
     if (!work.hasUpperLayer) {
       return Prepared(work.base(layerZero.build(client, work.order, onProgress)))
     }

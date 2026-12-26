@@ -1,5 +1,6 @@
 package dev.propelmc.cli.session
 
+import dev.propelmc.cli.propel.BuildProgress
 import dev.propelmc.cli.propel.CreateSnapshotRequest
 import dev.propelmc.cli.propel.PropelApiException
 import dev.propelmc.cli.propel.PropelUnreachableException
@@ -9,6 +10,7 @@ import java.io.PrintStream
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -20,11 +22,13 @@ class BackgroundLayerWarmerTest {
   private val started = CopyOnWriteArrayList<SnapshotOrder>()
   private val threads = CopyOnWriteArrayList<Thread>()
 
-  private fun warmer(roomMs: Long = 0, work: () -> Unit = {}) =
-      BackgroundLayerWarmer(roomMs) {
+  private fun warmer(roomMs: Long = 0, work: () -> Unit = {}) = telling(roomMs) { work() }
+
+  private fun telling(roomMs: Long = 0, work: (onProgress: (BuildProgress) -> Unit) -> Unit) =
+      BackgroundLayerWarmer(roomMs) { order, onProgress ->
         threads += Thread.currentThread()
-        started += it
-        work()
+        started += order
+        work(onProgress)
       }
 
   private fun order(recipe: String) =
@@ -133,6 +137,55 @@ class BackgroundLayerWarmerTest {
     assertEquals(1, started.size)
   }
 
+  // ── For whoever needs it now ────────────────────────────────────────
+
+  @Test
+  fun `whoever needs that very one waits for it, and hears how it goes`() {
+    val steps = listOf("before", "boot", "snapshot").map { BuildProgress(it, "") }
+    val gate = CountDownLatch(1)
+    val warmer = telling { tell ->
+      tell(steps[0]) // Nobody waits yet.
+      gate.await()
+      steps.drop(1).forEach(tell)
+    }
+    val heard = CopyOnWriteArrayList<BuildProgress>()
+    warmer.makeWayFor(order("a"), heard::add) // There is none yet.
+    warmer.begin(order("a"))
+    awaitStart()
+    val waiter = Thread.currentThread()
+    thread {
+      while (waiter.state != Thread.State.WAITING) Thread.sleep(1)
+      gate.countDown()
+    }
+    warmer.makeWayFor(order("a"), heard::add)
+    assertFalse(threads.single().isAlive)
+    assertEquals(steps.drop(1), heard)
+    warmer.onceThereIsRoom { assertFalse(it, "nothing was cancelled") }
+  }
+
+  @Test
+  fun `for anybody else it ends`() {
+    for (needed in listOf(order("b"), null)) {
+      val warmer = warmer(PATIENCE_MS) { CountDownLatch(1).await() }
+      warmer.begin(order("a"))
+      awaitStart()
+      warmer.makeWayFor(needed) {}
+      assertTrue(threads.none { it.isAlive })
+      warmer.onceThereIsRoom { assertTrue(it) }
+    }
+  }
+
+  @Test
+  fun `whoever waits can still be interrupted`() {
+    val warmer = warmer { CountDownLatch(1).await() }
+    warmer.begin(order("a"))
+    awaitStart()
+    Thread.currentThread().interrupt()
+    assertThrows(InterruptedException::class.java) { warmer.makeWayFor(order("a")) {} }
+    warmer.cancel()
+    assertFalse(threads.single().isAlive)
+  }
+
   // ── The room that it had ────────────────────────────────────────────
 
   private fun full() = PropelApiException(503, PropelApiException.CAPACITY_EXHAUSTED, "no memory")
@@ -156,6 +209,20 @@ class BackgroundLayerWarmerTest {
         }
     assertEquals("a server", answer)
     assertEquals(listOf(true, true, true), due)
+  }
+
+  @Test
+  fun `also where the call itself has cancelled it`() {
+    val warmer = warmer(PATIENCE_MS) { CountDownLatch(1).await() }
+    warmer.begin(order("a"))
+    awaitStart()
+    val due = mutableListOf<Boolean>()
+    warmer.onceThereIsRoom {
+      due += it
+      warmer.makeWayFor(null) {}
+      if (due.size < 3) throw full()
+    }
+    assertEquals(listOf(false, true, true), due)
   }
 
   @Test

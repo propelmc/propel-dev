@@ -71,8 +71,24 @@ class BaseSnapshotsTest {
       cache: DevCache = DevCache(cacheDir),
   ) = BaseSnapshots(project.toPath(), testJars, cache, SnapshotTuning(), policy)
 
-  private fun builder(isBeside: Boolean = false, installMs: Long = 2_000) =
-      Builder("builder", isBeside, 0, 2_000, connectMs = 500, installMs = installMs)
+  private fun builder(
+      isBeside: Boolean = false,
+      installMs: Long = 2_000,
+      isForChange: Boolean = false,
+  ) =
+      Builder(
+          "builder",
+          isBeside,
+          capacityMs = 0,
+          readyMs = 2_000,
+          connectMs = 500,
+          installMs = installMs,
+          isForChange = isForChange,
+          makeWay = { asked += it?.digest },
+      )
+
+  /** The layers 0 that whoever is at work in the background is asked for, or null for none. */
+  private val asked = mutableListOf<String?>()
 
   private fun prepare(
       snapshots: BaseSnapshots = this.snapshots,
@@ -365,13 +381,34 @@ class BaseSnapshotsTest {
   }
 
   @Test
-  fun `without layer 0, a change has the server built as a whole again`() {
+  fun `without layer 0, the first server of a session is built as a whole again`() {
     val onWarm = prepareCold(isWarmed = false)
     writeJar(File(project, "libs/Lib.jar"), "plugin.yml" to "name: Lib\nload: STARTUP\nversion: 2")
     val next = prepare(onWarm).base
     assertEquals("snp_2", next.snapshot.id)
     assertFalse(next.isLayered)
     assertNotNull(next.toWarm)
+  }
+
+  @Test
+  fun `but for a change in a session both layers are made`() {
+    val onWarm = prepareCold(isWarmed = false)
+    val layerZero = prepare(onWarm).base.toWarm!!.digest
+    asked.clear()
+    prepare(onWarm, builder(isForChange = true))
+    assertEquals(emptyList<String>(), asked, "nothing has changed")
+    writeJar(File(project, "libs/Lib.jar"), "plugin.yml" to "name: Lib\nload: STARTUP\nversion: 2")
+    val next = prepare(onWarm, builder(isForChange = true)).base
+    assertEquals("snp_3", next.snapshot.id)
+    assertTrue(next.isLayered)
+    assertNull(next.notLayered)
+    assertEquals(listOf<String?>(layerZero), asked)
+  }
+
+  @Test
+  fun `whoever is at work in the background is to end for a server that is built as a whole`() {
+    prepare(snapshots(LayerPolicy.NEVER), builder(isForChange = true))
+    assertEquals(listOf<String?>(null), asked)
   }
 
   @Test
@@ -537,7 +574,8 @@ class BaseSnapshotsTest {
             as Layering.Layers
     val lookup = SnapshotLookup()
     val layerZero = LayerZero(project.toPath(), testJars, DevCache(cacheDir), lookup)
-    val preparer = LayeredSnapshotPreparer(project.toPath(), layerZero, lookup, makesBoth = true)
+    val preparer =
+        LayeredSnapshotPreparer(project.toPath(), layerZero, lookup, alwaysMakesBoth = true)
     val work = preparer.Work(layers, lock = null)
     writeJar(File(project, "libs/Lib.jar"), "plugin.yml" to "name: Lib\nversion: 2")
 
