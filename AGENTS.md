@@ -91,7 +91,8 @@ logic in `buildSrc/`.
     once. `EarlyStart` is the first round's server, started while Gradle still compiles.
     `BackgroundLayerWarmer` has layer 0 made for a session that began without it. `Planner` works
     out the mode and the server a build needs, `ServerHost` is Propel's side (one server at a time,
-    by a name that only this project uses and that ends with its directory's), `StateKeeper` fetches the state from the old server and
+    by a name that only this project uses and that ends with its directory's), `ServerConnections` connects
+    to that one's log and companion, `StateKeeper` fetches the state from the old server and
     makes it ready for the next, `Deployer` brings state and plugin into that one. `PluginNotices`
     says whose data the next server will not have, once per session whose is lost, and who cannot run. `BuildNotices` says what a build that
     worked still leaves open: a guessed Paper version, a library that Gradle did not find. `ServerNews`
