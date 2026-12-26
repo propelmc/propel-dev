@@ -161,7 +161,7 @@ internal class LayerProblemCache(file: Path, private val trustsEarlier: Boolean 
 
 /**
  * Remembers which jars Propel answered a request for plugins with, by the request's digest. What
- * has been published under a version stays what it is.
+ * has been published under a version stays what it is, or a refresh finds out.
  */
 internal class ResolvedPluginCache(file: Path) {
   private val hints = HintFile(file)

@@ -12,6 +12,7 @@ import dev.propelmc.cli.propel.ResolvePluginsRequest
 import dev.propelmc.cli.propel.ResolvedPlugin
 import dev.propelmc.cli.util.rethrowInterrupt
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The jars of the plugins that a recipe names by where they are published, for whoever has to look
@@ -19,8 +20,14 @@ import java.io.IOException
  * hands them on. Each comes to this machine once.
  */
 internal class RemoteJars(private val cache: DevCache) {
+  /** The requests that Propel has answered here, by their digests. */
+  private val answered = ConcurrentHashMap.newKeySet<String>()
 
   /**
+   * Nobody is asked for jars that are here: a recipe names an exact version, or the digest. An
+   * author can still replace the file of a version, so a refresh asks for them once. [onLookup] is
+   * called before Propel is asked, which may take a while.
+   *
    * Null when nobody can tell which jars they are. Then the recipe's build either manages without
    * knowing, or says better what is wrong. A runtime without [Features.PLUGINS_RESOLVE] is not
    * asked: they are what this machine knew of them.
@@ -29,13 +36,28 @@ internal class RemoteJars(private val cache: DevCache) {
       client: PropelClient,
       recipe: PropelToml,
       lock: String?,
+      onLookup: () -> Unit = {},
+  ): Map<PluginSource.Remote, RemoteJar>? {
+    if (remoteIn(recipe).isEmpty()) return emptyMap()
+    if (!client.features.resolvesPlugins) return remembered(recipe, lock)
+    val request = digestOf(requestOf(recipe, lock))
+    if (!cache.isRefresh || request in answered) {
+      remembered(recipe, lock)?.let {
+        return it
+      }
+    }
+    onLookup()
+    return lookUp(client, recipe, lock).also { answered += request }
+  }
+
+  private fun lookUp(
+      client: PropelClient,
+      recipe: PropelToml,
+      lock: String?,
   ): Map<PluginSource.Remote, RemoteJar>? {
     val wanted = remoteIn(recipe)
-    if (wanted.isEmpty()) return emptyMap()
-    if (!client.features.resolvesPlugins) return remembered(recipe, lock)
-    val request = ResolvePluginsRequest.of(recipe.server.type, wanted, lock)
     return try {
-      wanted.zip(fetch(client, request)).toMap()
+      wanted.zip(fetch(client, requestOf(recipe, lock))).toMap()
     } catch (e: IOException) {
       e.rethrowInterrupt()
       when {
@@ -52,8 +74,7 @@ internal class RemoteJars(private val cache: DevCache) {
   fun remembered(recipe: PropelToml, lock: String?): Map<PluginSource.Remote, RemoteJar>? {
     val wanted = remoteIn(recipe)
     if (wanted.isEmpty()) return emptyMap()
-    val request = ResolvePluginsRequest.of(recipe.server.type, wanted, lock)
-    val known = cache.resolvedPlugins.find(digestOf(request))
+    val known = cache.resolvedPlugins.find(digestOf(requestOf(recipe, lock)))
     val resolved = known?.takeIf { it.size == wanted.size } ?: return null
     val jars = resolved.map { RemoteJar(it.filename, cache.blobs.find(it.digest) ?: return null) }
     return wanted.zip(jars).toMap()
@@ -61,6 +82,9 @@ internal class RemoteJars(private val cache: DevCache) {
 
   private fun remoteIn(recipe: PropelToml) =
       recipe.plugins.filterIsInstance<PluginSource.Remote>().distinct()
+
+  private fun requestOf(recipe: PropelToml, lock: String?) =
+      ResolvePluginsRequest.of(recipe.server.type, remoteIn(recipe), lock)
 
   private fun fetch(client: PropelClient, request: ResolvePluginsRequest): List<RemoteJar> {
     val resolved = resolve(client, request)
