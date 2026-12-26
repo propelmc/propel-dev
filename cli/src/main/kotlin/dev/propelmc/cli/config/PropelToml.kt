@@ -155,6 +155,8 @@ data class SnapshotSpec(
      * false, only if it must. Null leaves it to Propel, which does so for most plugins' sake.
      */
     val bake: Boolean? = null,
+    /** False when all plugins are to start with the server, also where only one has changed. */
+    val layers: Boolean? = null,
 )
 
 /**

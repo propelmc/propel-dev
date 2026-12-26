@@ -126,7 +126,13 @@ class NewCommandTest : RenderTestBase() {
     assertTrue(file("my-plugin/gradlew").canExecute())
     assertEquals("paper@26.3#133", recipe("my-plugin").server.type)
     assertEquals(false, recipe("my-plugin").server.eula, "never accepted on the user's behalf")
-    t.assertEmittedInOrder("My Plugin is ready", "my-plugin", "dev", "box start", "eula = true")
+    t.assertEmittedInOrder(
+        "My Plugin is ready",
+        "cd my-plugin",
+        "propel dev",
+        "propel box start",
+        "eula = true",
+    )
     t.assertViewClosed()
   }
 

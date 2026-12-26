@@ -122,6 +122,27 @@ class SessionCommandsTest : RenderTestBase() {
   }
 
   @Test
+  fun `status of one that is ready says what was started over as well`() {
+    val data = ready.copy(startedOver = "data", startedOverPlugins = listOf("Trains", "Vault"))
+    for ((record, text) in
+        listOf(
+            ready.copy(startedOver = "world") to "The world was started over",
+            data to "The data of Trains, Vault was started over",
+            data.copy(startedOverPlugins = emptyList()) to
+                "No other plugin had any data to start over",
+        )) {
+      session(record)
+      run("status")
+      assertTrue(terminal.data[0].startsWith("Ready: "), terminal.data[0])
+      assertEquals(listOf(text, "Join: 127.0.0.1:25565"), terminal.data.subList(1, 3))
+      run("status", "--json")
+      assertEquals(record.startedOver, json().get("started_over").asString)
+      val plugins = json().getAsJsonArray("started_over_plugins")?.map { it.asString }
+      assertEquals(record.startedOverPlugins, plugins)
+    }
+  }
+
+  @Test
   fun `status for programs has all of it, and leaves out what there is not`() {
     session(ready)
     assertEquals(0, run("status", "--json").statusCode)

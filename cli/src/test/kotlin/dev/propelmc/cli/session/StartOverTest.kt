@@ -21,15 +21,37 @@ internal class StartOverTest : AskedSessionTestBase() {
   @Test
   fun `a reload with new data keeps the world, and one with a new world keeps nothing`() {
     beginWithData()
-    other.reload(SessionRequest.FRESH_DATA)
+    assertNull(other.now().startedOver)
+    val fresh = other.reload(SessionRequest.FRESH_DATA)
+    assertEquals("data", fresh.startedOver)
+    assertEquals(listOf("Trains"), fresh.startedOverPlugins)
     assertEquals(setOf(HOUSE, SHOP), stateOf() intersect setOf(HOUSE, SHOP, TRAIN))
     serverWith(TRAIN, "another train")
-    other.reload()
+    assertNull(other.reload().startedOver, "that was with the last one")
     assertEquals(setOf(HOUSE, SHOP, TRAIN), stateOf() intersect setOf(HOUSE, SHOP, TRAIN))
-    // That it did as it was asked needs no word.
-    assertNull(other.reload(SessionRequest.FRESH_WORLD).startedOver)
+    val world = other.reload(SessionRequest.FRESH_WORLD)
+    assertEquals("world", world.startedOver)
+    assertNull(world.startedOverPlugins)
     assertEquals(emptySet<String>(), stateOf() intersect setOf(HOUSE, SHOP, TRAIN))
     assertEquals(emptyList<String>(), requests())
+  }
+
+  @Test
+  fun `where no other plugin has data, a reload with new data says so`() {
+    beginAndWatch()
+    val session = other.reload(SessionRequest.FRESH_DATA)
+    assertEquals("data", session.startedOver)
+    assertEquals(emptyList<String>(), session.startedOverPlugins)
+  }
+
+  @Test
+  fun `each reload names only those whose data it started over itself`() {
+    beginWithData()
+    assertEquals(listOf("Trains"), other.reload(SessionRequest.FRESH_DATA).startedOverPlugins)
+    host.behavior = FakeCompanion.Behavior(dependencies = listOf("Vault"))
+    other.reload()
+    serverWith("plugins/Vault/bank.yml", "kept")
+    assertEquals(listOf("Vault"), other.reload(SessionRequest.FRESH_DATA).startedOverPlugins)
   }
 
   @Test
@@ -86,15 +108,16 @@ internal class StartOverTest : AskedSessionTestBase() {
     beginWithData()
     val fine = host.behavior
     host.behavior = FakeCompanion.Behavior(loadProblem = "no shop today")
+    val data = "data" to "The data of Trains"
     for ((request, what) in
-        listOf(SessionRequest.FRESH_DATA to "data", SessionRequest.FRESH_WORLD to "world")) {
+        listOf(SessionRequest.FRESH_DATA to data, SessionRequest.FRESH_WORLD to WORLD)) {
       val refusal = refusal { other.reload(request) }
       assertEquals("plugin_failed", refusal.problem.code)
       assertEquals(
-          "The next save starts another server. The $what was started over",
+          "The next save starts another server. ${what.second} was started over",
           refusal.hint,
       )
-      assertEquals(what, other.now().startedOver)
+      assertEquals(what.first, other.now().startedOver)
       assertNull(other.now().kept)
       host.behavior = fine
       assertNull(other.reload().startedOver)
@@ -312,5 +335,9 @@ internal class StartOverTest : AskedSessionTestBase() {
     assertNull(other.ready().kept)
     waiting.close()
     assertEquals(emptySet<String>(), stateOf() intersect setOf(HOUSE, SHOP, TRAIN))
+  }
+
+  private companion object {
+    val WORLD = "world" to "The world"
   }
 }

@@ -92,6 +92,7 @@ class PropelTomlWriterTest {
                     debugExec = false,
                     warmupJoin = false,
                     bake = true,
+                    layers = false,
                 ),
             dev = DevSpec(25580, RequestedMode.NATIVE),
         )
@@ -99,11 +100,13 @@ class PropelTomlWriterTest {
   }
 
   @Test
-  fun `whether to bake is written only where somebody said it`() {
-    for (bake in listOf(true, false, null)) {
-      val recipe = PropelToml(paper, snapshot = SnapshotSpec(bake = bake))
+  fun `whether to bake, and in layers, is written only where somebody said it`() {
+    for (said in listOf(true, false, null)) {
+      val recipe = PropelToml(paper, snapshot = SnapshotSpec(bake = said, layers = said))
       assertRoundTrip(recipe)
-      assertEquals(bake != null, "bake = $bake" in PropelTomlWriter.write(recipe))
+      for (key in listOf("bake", "layers")) {
+        assertEquals(said != null, "$key = $said" in PropelTomlWriter.write(recipe))
+      }
     }
   }
 

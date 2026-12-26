@@ -53,7 +53,9 @@ logic in `buildSrc/`.
   - `config/`: `PropelToml` and its strict reader and writer, and `RecipeSynthesizer`, which turns
     a project's recipe into the one the base snapshot is built from, or into layers. **Mirrors Propel's
     `docs/recipe.md` and `recipe.rs`**: a new recipe field there needs one here, in the model, the
-    reader, the writer and, if it has rules, `PropelTomlRules`. What only says something here (`[dev]`,
+    reader, the writer and, if it has rules, `PropelTomlRules`. `RecipeKeysTest` tells which are missing:
+    the gate goes by recorded answers of Propel's, and `:cli:liveTest` asks the one that runs, so run it
+    with each new Propel. What only says something here (`[dev]`,
     `if_missing`) stays here, as an older Propel refuses it (up to 0.3.1 and 0.2.0): `SnapshotOrder` leaves
     it out, and Box has to do so, too. `PluginJar`, `PluginGraph`
     and `PluginClassifier` read from the plugins' jars which of them have to wait for their data and
@@ -192,7 +194,7 @@ gone, so that all of them can be used is checked as the snapshot is prepared.
 
 `LayerPlanner` refuses what would not come to the same server:
 
-- a `[snapshot]` with `warmup`, `ready`, `settle`, `prep` or `bake = true`;
+- a `[snapshot]` with `warmup`, `ready`, `settle`, `prep`, `bake = true` or `layers = false`;
 - a server jar of the project's own, and JVM arguments that name a file in `plugins/`;
 - whatever takes a first start (see below), and files in `plugins/update/`;
 - beside plugins that don't wait, a `permissions.yml` or `help.yml`, which Paper reads after them;
@@ -450,7 +452,7 @@ The README has them for the user, under "Switches for trouble".
 - **Of a world only what is certain is said.** A session whose world is saved deletes its record as it ends,
   and nothing else ever does: who cannot write to it empties it, and so does `--detach` before it starts the
   next one. So `stop` says "saved" only without the file, and "not known" for all that it cannot read there.
-  What was started over before a round failed is not said to be kept, but to be gone (`started_over`).
+  What was started over is said to be gone (`started_over`), also when the round fails after that.
 - **One load per server**, of the plugin and of each that waits for it. There is no unload, and there
   must not be one.
 - **What the JVM holds in the snapshot is the same in every server restored from it.** Think of this

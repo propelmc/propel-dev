@@ -137,9 +137,9 @@ internal class NewCommand(
     ui.block {
       if (!ui.quiet) {
         val path = spec.dir.relativeToOrSelf(workingDir).path
-        info("cd", "$path  ${Ansi.dim("switch to your project")}")
-        info("propel", "dev  ${Ansi.dim("start the dev server")}")
-        info("propel", "box start  ${Ansi.dim("a clean server, with what ./gradlew build made")}")
+        info("cd $path", Ansi.dim("switch to your project"))
+        info("propel dev", Ansi.dim("start the dev server"))
+        info("propel box start", Ansi.dim("a clean server, with what ./gradlew build made"))
       }
       if (!spec.eula) {
         if (!ui.quiet) blank()

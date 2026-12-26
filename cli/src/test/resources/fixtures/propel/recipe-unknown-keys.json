@@ -1,0 +1,15 @@
+{
+  "": "unknown field `nonsense`, expected one of `schema`, `name`, `server`, `plugins`, `mods`, `files`, `world`, `vm`, `java`, `network`, `snapshot` (at byte 0)",
+  "[server]": "unknown field `nonsense`, expected one of `type`, `jar`, `url`, `sha256`, `installer`, `eula`, `properties`, `velocity`, `seed_files` (at byte 41)",
+  "[[server.seed_files]]": "unknown field `nonsense`, expected one of `dest`, `url`, `sha256` (at byte 63)",
+  "[vm]": "unknown field `nonsense`, expected one of `memory_mib`, `vcpus`, `run_mib`, `tmp_mib` (at byte 46)",
+  "[java]": "unknown field `nonsense`, expected `heap` or `args` (at byte 48)",
+  "[network]": "unknown field `nonsense`, expected one of `ports`, `egress`, `dns` (at byte 51)",
+  "[world]": "unknown field `nonsense`, expected `path` (at byte 49)",
+  "[[files]]": "unknown field `nonsense`, expected one of `src`, `dest`, `if_missing` (at byte 51)",
+  "[snapshot]": "unknown field `nonsense`, expected one of `ready`, `warmup`, `settle`, `prep`, `max_age`, `debug_exec`, `warmup_join`, `bake`, `layers` (at byte 52)",
+  "[[snapshot.warmup]]": "unknown field `nonsense`, expected one of `line`, `expect`, `timeout` (at byte 61)",
+  "[[plugins]]\nsource = \"modrinth\"": "unknown field `nonsense`, expected `project` or `version` (at byte 41)",
+  "[[plugins]]\nsource = \"url\"": "unknown field `nonsense`, expected `url` or `sha256` (at byte 41)",
+  "[[plugins]]\nsource = \"path\"": "unknown field `nonsense`, expected `path` (at byte 41)"
+}

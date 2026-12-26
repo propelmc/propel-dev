@@ -264,6 +264,7 @@ object PropelTomlReader {
           debugExec = boolean("debug_exec"),
           warmupJoin = boolean("warmup_join"),
           bake = boolean("bake"),
+          layers = boolean("layers"),
       )
 
   private fun TomlTableReader.warmup(): Warmup? {

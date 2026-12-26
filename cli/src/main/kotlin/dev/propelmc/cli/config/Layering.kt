@@ -84,6 +84,7 @@ internal object LayerPlanner {
   private fun ofServer(recipe: PropelToml): String? =
       when {
         recipe.server.source !is ServerSource.Managed -> "the server's jar is the project's own"
+        recipe.snapshot.layers == false -> "propel.toml wants no layers (snapshot.layers)"
         recipe.snapshot.saysHowToStart -> "[snapshot] in propel.toml says how the server starts"
         recipe.files.any { it.isIn("plugins/update") } ->
             "only a starting server takes what is in plugins/update/"

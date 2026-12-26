@@ -195,6 +195,8 @@ class LayerZeroWarmerTest {
                 "the server's jar is the project's own",
             "$SERVER[snapshot]\nbake = true\n" to
                 "propel.toml asks for a first start (snapshot.bake)",
+            "$SERVER[snapshot]\nlayers = false\n" to
+                "propel.toml wants no layers (snapshot.layers)",
             "$SERVER[snapshot]\nsettle = \"1s\"\n" to
                 "[snapshot] in propel.toml says how the server starts",
             "$SERVER[[files]]\nsrc = \"a.jar\"\ndest = \"plugins/a.jar\"\n" to

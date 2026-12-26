@@ -97,7 +97,7 @@ class RecipeSynthesizer(
             name = null,
             plugins = emptyList(),
             files = LayerPlanner.filesOfServer(recipe),
-            snapshot = recipe.snapshot.copy(bake = false),
+            snapshot = recipe.snapshot.copy(bake = false, layers = null),
         )
     val base = useVoidWorld(lean(bare), isMissingSome = false)
     val sorted = base.server.copy(properties = base.server.properties.toSortedMap())

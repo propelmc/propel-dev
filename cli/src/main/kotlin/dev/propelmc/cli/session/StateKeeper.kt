@@ -61,6 +61,9 @@ internal class StateKeeper(
   /** What has gone with [startOver] since the session was last at rest. */
   private var gone = StartOver.NOTHING
 
+  /** The plugins whose data that was. Null as long as nobody knows. */
+  private var forgotten: Set<String>? = null
+
   /** What has come of the state of a server that is to go. */
   enum class Saved {
     /** All of it is here, or there was none. */
@@ -79,8 +82,11 @@ internal class StateKeeper(
     wishes += Wish(what, isWanted)
   }
 
-  /** What has become of all that was to start over: it was [kept], or has [startedOver]. */
-  class Outcome(val kept: StartOver, val startedOver: StartOver)
+  /**
+   * What has become of all that was to start over: it was [kept], or has [startedOver], and if that
+   * was the data of other plugins only, that of [plugins].
+   */
+  class Outcome(val kept: StartOver, val startedOver: StartOver, val plugins: List<String>?)
 
   /**
    * Whatever was to start over and has not stays. **A wish to delete something is for the reload
@@ -88,9 +94,11 @@ internal class StateKeeper(
    */
   fun settle(): Outcome {
     val kept = wishes.maxOfOrNull { it.what }?.takeIf { it > gone } ?: StartOver.NOTHING
-    return Outcome(kept, startedOver = gone).also {
+    val plugins = forgotten?.sorted()?.takeIf { gone == StartOver.DEPENDENCIES }
+    return Outcome(kept, startedOver = gone, plugins).also {
       wishes.clear()
       gone = StartOver.NOTHING
+      forgotten = null
     }
   }
 
@@ -178,9 +186,10 @@ internal class StateKeeper(
   }
 
   private fun forgetDependencies(next: Plan) {
-    val forgotten = next.state.forgetDependencies(dependencies)
-    if (forgotten.isEmpty()) ui.status("No other plugin had any data to start over")
-    else ui.success("Data of ${forgotten.joinToString()} starts fresh")
+    val names = next.state.forgetDependencies(dependencies)
+    forgotten = forgotten.orEmpty() + names
+    if (names.isEmpty()) ui.status(SessionRecord.NO_DATA)
+    else ui.success("Data of ${names.joinToString()} starts fresh")
     val kept =
         next.state.keptOver(next.recipe.files, dependencies = emptyList()).keys.filter {
           it.path != SyncPaths.OPS
