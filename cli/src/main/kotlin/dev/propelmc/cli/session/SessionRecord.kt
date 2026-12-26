@@ -62,9 +62,11 @@ internal data class SessionRecord(
      */
     val kept: String? = null,
     /**
-     * With a [trouble]: what was started over before the last round failed, called as in [kept].
+     * What was started over with the last round, also if that failed later. Called as in [kept].
      */
     val startedOver: String? = null,
+    /** The plugins that had the data that was [startedOver]. Null for a world, which has it all. */
+    val startedOverPlugins: List<String>? = null,
 ) {
   /** One of the server's ports by its [number] there, and its [address] on this machine. */
   data class Port(val number: Int, val address: String)
@@ -82,10 +84,26 @@ internal data class SessionRecord(
         else "The server still runs the code from ${ageOfCode()}"
     return listOfNotNull(
             left,
-            startedOver?.let(::saidOfNew),
+            whatIsNew(),
             kept?.let { "The $it was kept: ask again once that is put right" },
         )
         .joinToString(". ")
+  }
+
+  /** What was [startedOver], for the user. */
+  fun whatIsNew(): String? =
+      when {
+        startedOver == null -> null
+        startedOverPlugins == null -> "The $startedOver was started over"
+        startedOverPlugins.isEmpty() -> NO_DATA
+        else -> "The data of ${startedOverPlugins.joinToString()} was started over"
+      }
+
+  /** This with what has come of all that was to start over. */
+  fun with(outcome: StateKeeper.Outcome): SessionRecord {
+    val kept = outcome.kept.called ?: kept
+    val what = outcome.startedOver.called ?: return copy(kept = kept)
+    return copy(kept = kept, startedOver = what, startedOverPlugins = outcome.plugins)
   }
 
   /** How long ago the build began that runs. */
@@ -163,6 +181,7 @@ internal data class SessionRecord(
 
   companion object {
     const val FILE = "session.json"
+    const val NO_DATA = "No other plugin had any data to start over"
     val NOTHING_RUNS =
         RoundProblem(RoundProblem.PLUGIN_FAILED, "The plugin is not running on any server")
     private const val ATTEMPTS = 10
@@ -172,9 +191,6 @@ internal data class SessionRecord(
 
     private fun fileIn(projectDir: File): Path =
         File(projectDir, CleanCommand.STATE_DIR).toPath().resolve(FILE)
-
-    /** The [what] that a round has deleted, for the user. */
-    fun saidOfNew(what: String) = "The $what was started over"
 
     /**
      * Has nobody take what the last session has left for the next one's, for whoever holds the

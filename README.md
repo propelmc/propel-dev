@@ -322,9 +322,10 @@ the exit code 11 if the world could not be saved, and if it cannot tell, as with
 
 What `--fresh-world` and `--fresh-data` delete, in `reload` as well as for `r` and `d`, goes only when a new
 server is about to take the old one's place. If the plugin doesn't build, all of it stays, also with the next
-save: ask again then. The same goes for a `reload` that you break off with Ctrl-C before that. If the new
-server then doesn't start, or the plugin doesn't load there, the error says that the world was started over.
-When its `--timeout` is over a `reload` goes on, and `status` tells whether something was kept.
+save: ask again then. The same goes for a `reload` that you break off with Ctrl-C before that. Otherwise the
+answer says that the world was started over, or the data of which plugins, also if the new server then
+doesn't start, or the plugin doesn't load there. When its `--timeout` is over a `reload` goes on, and
+`status` tells what has become of it.
 
 On Windows, a time limit that ends only `propel` itself, as that of Python's `subprocess` does, leaves the
 `reload` waiting out of sight: with `--fresh-world` the world is still deleted.
@@ -355,8 +356,8 @@ has `started` it (`true` or `false`):
 `state` is `ready`, `working` or `failed`. A session that has failed has a `problem` as well, with a `code`, a
 `message` and `lines`, and one that is working often says what it is `doing`. `code_from` is when the build of
 the code that runs there began, in milliseconds since 1970. `kept` is `world` or `data` if the last reload was
-to start that over and did not, and `started_over` if it did and failed after that. What a session does not
-have is left out.
+to start that over and did not, and `started_over` if it did, also if it failed after that. With `data`,
+`started_over_plugins` lists whose it was. What a session does not have is left out.
 
 ### Console commands from a script
 

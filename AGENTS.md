@@ -452,7 +452,7 @@ The README has them for the user, under "Switches for trouble".
 - **Of a world only what is certain is said.** A session whose world is saved deletes its record as it ends,
   and nothing else ever does: who cannot write to it empties it, and so does `--detach` before it starts the
   next one. So `stop` says "saved" only without the file, and "not known" for all that it cannot read there.
-  What was started over before a round failed is not said to be kept, but to be gone (`started_over`).
+  What was started over is said to be gone (`started_over`), also when the round fails after that.
 - **One load per server**, of the plugin and of each that waits for it. There is no unload, and there
   must not be one.
 - **What the JVM holds in the snapshot is the same in every server restored from it.** Think of this

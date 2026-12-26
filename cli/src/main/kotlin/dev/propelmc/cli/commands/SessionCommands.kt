@@ -167,6 +167,7 @@ internal class SessionState(
     private val isNew: Boolean? = null,
 ) {
   private val trouble: RoundProblem? = session.trouble.takeUnless { session.working }
+  private val state = if (session.working) "working" else if (trouble == null) "ready" else "failed"
 
   fun lines(): List<String> =
       when {
@@ -174,10 +175,11 @@ internal class SessionState(
             listOf("Working: the server does not have what was last saved yet") +
                 session.doing?.let { listOf("  $it") }.orEmpty()
         trouble == null ->
-            listOf("Ready: the server has the code from ${session.ageOfCode()}") +
-                session.kept
-                    ?.let { listOf("The $it was kept, as nobody waited any more") }
-                    .orEmpty()
+            listOfNotNull(
+                "Ready: the server has the code from ${session.ageOfCode()}",
+                session.whatIsNew(),
+                session.kept?.let { "The $it was kept, as nobody waited any more" },
+            )
         else ->
             listOf("Not ready: ${trouble.message}") +
                 CommandFailed.lastOf(trouble.lines).map { "  $it" } +
@@ -188,7 +190,6 @@ internal class SessionState(
 
   fun toJson() =
       JsonObject().apply {
-        val state = if (session.working) "working" else if (trouble == null) "ready" else "failed"
         addProperty("state", state)
         session.doing?.let { addProperty("doing", it) }
         session.server?.let { addProperty("server", it) }
@@ -198,6 +199,7 @@ internal class SessionState(
         trouble?.let { add("problem", jsonOf(it)) }
         session.kept?.let { addProperty("kept", it) }
         session.startedOver?.let { addProperty("started_over", it) }
+        session.startedOverPlugins?.let { add("started_over_plugins", jsonOf(it)) }
         session.pid?.let { addProperty("pid", it) }
         isNew?.let { addProperty(STARTED, it) }
       }

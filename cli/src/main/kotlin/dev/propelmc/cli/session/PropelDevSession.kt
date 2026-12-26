@@ -230,7 +230,7 @@ internal class PropelDevSession(
         latest.trouble
             ?.takeUnless { goesOn }
             ?.let {
-              val gone = loop.states.settle().startedOver.called?.let(SessionRecord::saidOfNew)
+              val gone = latest.with(loop.states.settle()).whatIsNew()
               val problem = it.copy(lines = it.lines + listOfNotNull(gone))
               startProblem = problem
               throw Detach.failed(problem)
@@ -258,12 +258,7 @@ internal class PropelDevSession(
         synchronized(events) {
           if (events.isNotEmpty()) return
           val outcome = loop.states.settle()
-          val gone = outcome.startedOver.called.takeIf { latest.trouble != null }
-          latest =
-              latest.copy(
-                  kept = outcome.kept.called ?: latest.kept,
-                  startedOver = gone ?: latest.startedOver,
-              )
+          latest = latest.with(outcome)
           record?.write(latest)
           requireRecord()
           goesOn = true
