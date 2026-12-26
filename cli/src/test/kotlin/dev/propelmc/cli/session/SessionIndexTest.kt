@@ -89,20 +89,32 @@ internal class SessionIndexTest : SessionTestBase() {
     val away = File(elsewhere, "away").also(::leave)
     // As where a disk is mounted that is away.
     val empty = File(elsewhere, "empty").apply { mkdirs() }.also(::leave)
-    val broken =
-        listOf("", "{", "[]", "{\"project\":1}", "{\"project\":[1]}", "{\"project\":\"a\\u0000b\"}")
-    broken.forEachIndexed { i, text -> Files.writeString(sessions.resolve("$i.json"), text) }
-    repeat(5) { leave(projectAt("killed-$it")) }
+    val without = File(elsewhere, "without").also(::leave)
+    val state = File(without, ".propel").apply { mkdirs() }
 
     beginAndWatch()
     tidied()
 
-    val left =
-        broken.indices.map { "$it.json" } +
-            listOf("away.json", own().fileName.toString(), "empty.json")
+    val left = listOf("away.json", "empty.json", "without.json", own().fileName.toString())
     assertEquals(left.sorted(), listed())
     assertFalse(away.exists())
     assertEquals(0, empty.list()?.size)
+    assertEquals(0, state.list()?.size)
+  }
+
+  @Test
+  fun `one that cannot be read keeps no other one`() {
+    // Some come before it and some after, in whichever order the system lists them.
+    leave(projectAt("killed-1"))
+    val broken = listOf("", "{", "[]", """{"project":[1]}""", """{"project":"a\u0000b"}""")
+    broken.forEachIndexed { i, text -> Files.writeString(sessions.resolve("$i.json"), text) }
+    leave(projectAt("killed-2"))
+
+    beginAndWatch()
+    tidied()
+
+    val left = broken.indices.map { "$it.json" } + own().fileName.toString()
+    assertEquals(left.sorted(), listed())
   }
 
   /** Only another program can tell, as this one remembers what it has locked. */

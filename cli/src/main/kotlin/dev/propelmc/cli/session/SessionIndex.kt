@@ -65,7 +65,7 @@ internal class SessionIndex(private val directory: Path) {
   private fun projectOf(file: Path): Path? =
       try {
         val entry = Gson().fromJson(Files.readString(file), Entry::class.java)
-        entry?.project?.let(Path::of)?.takeIf(Path::isAbsolute)
+        entry?.project?.let(Path::of)
       } catch (_: JsonParseException) {
         null
       } catch (_: InvalidPathException) {
