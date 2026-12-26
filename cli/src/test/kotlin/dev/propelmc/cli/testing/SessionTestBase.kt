@@ -118,6 +118,7 @@ internal abstract class SessionTestBase {
     host.buildGate.countDown()
     host.lookGate.countDown()
     host.spawnAnswerGate.countDown()
+    host.resetAnswerGate.countDown()
     host.checkpointAnswerGate.countDown()
     sessions.forEach { it.stop() }
     host.close()

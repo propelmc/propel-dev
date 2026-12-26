@@ -8,6 +8,8 @@ package dev.propelmc.cli.propel
  * - without [CHECKPOINT] (a gVisor runtime) a server is built as a whole, never in layers;
  * - without [PLUGINS_RESOLVE] the jars of published plugins are known only from the cache;
  * - without [COOL] a snapshot that no server needs any more leaves the memory when Propel sees fit;
+ * - without [RESET_SNAPSHOT] a server from another snapshot does not take the old one's place, so
+ *   its address may be another and players have to join again;
  * - without [OWNER] no server says that it is Propel Dev's, as the runtime refuses what it does not
  *   know.
  *
@@ -31,6 +33,9 @@ internal class Features(names: Collection<String>) {
   val coolsSnapshots: Boolean
     get() = COOL in this
 
+  val resetsIntoSnapshots: Boolean
+    get() = RESET_SNAPSHOT in this
+
   val knowsOwners: Boolean
     get() = OWNER in this
 
@@ -49,6 +54,7 @@ internal class Features(names: Collection<String>) {
     const val CHECKPOINT = "instances.checkpoint"
     const val PLUGINS_RESOLVE = "plugins.resolve"
     const val COOL = "snapshots.cool"
+    const val RESET_SNAPSHOT = "instances.reset_snapshot"
     const val OWNER = "instances.owner"
 
     /**

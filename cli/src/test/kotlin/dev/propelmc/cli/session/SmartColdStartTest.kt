@@ -473,7 +473,7 @@ internal class SmartColdStartTest : SessionTestBase() {
     refuse(times = 2) { before.isUp && !isLayerZero(it) }
     val events = eventsOf { write("propel.toml", wholeRecipe) }
     assertEquals(2, events.count { it == "build failed" }, events.toString())
-    assertTrue(events.indexOf("built snp_2") in 0 until events.indexOf("kill"), "$events")
+    assertTrue(events.indexOf("built snp_2") in 0 until events.indexOf("reset snp_2"), "$events")
     assertNotSaid("There is no room")
   }
 

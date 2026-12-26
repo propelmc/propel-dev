@@ -340,7 +340,7 @@ internal class ReloadLoopTest : SessionTestBase() {
     beginAndWatch()
     serverWith("world/region/r.0.0.mca", "a house")
     val events = eventsOf { write("propel.toml", RECIPE + "[server.properties]\npvp = false\n") }
-    val order = listOf("built snp_2", "pullDelta", "kill", "spawn snp_2", "load")
+    val order = listOf("built snp_2", "pullDelta", "reset snp_2", "load")
     assertEquals(order, events.filter { it in order })
     assertTrue("pvp" in host.recipes.last())
     assertEquals("a house", serverHas()["world/region/r.0.0.mca"])
@@ -386,7 +386,7 @@ internal class ReloadLoopTest : SessionTestBase() {
     beginAndWatch(layered = false)
     gradle.nextMetadataFast = shop.copy(depend = listOf("Vault"))
     val events = eventsOf { save(body = 2) }
-    assertTrue("kill" in events && "instantSwap" !in events && "reset" !in events, "$events")
+    assertTrue("reset snp_2" in events && "instantSwap" !in events, "$events")
   }
 
   @Test
@@ -498,7 +498,7 @@ internal class ReloadLoopTest : SessionTestBase() {
     assertTrue("instantSwap" in eventsOf { save(body = 2) })
 
     val events = eventsOf { save(2, "added") }
-    val order = listOf("pullDelta", "built snp_2", "kill", "removed snp_1", "spawn snp_2", "check")
+    val order = listOf("pullDelta", "built snp_2", "reset snp_2", "removed snp_1", "check")
     assertEquals(order, events.filter { it in order })
     assertTrue("plugins/Shop/data.yml" in host.recipes.last(), host.recipes.last())
     assertTrue(".propel/native" in host.recipes.last(), host.recipes.last())
@@ -550,6 +550,6 @@ internal class ReloadLoopTest : SessionTestBase() {
     assertSaid("The world starts over with every change in this mode")
     assertNull(host.live!!.token, "nothing there could use it")
     val events = eventsOf { write("build/libs/shop-1.0.jar", "another jar").also { save(2) } }
-    assertEquals(listOf("built snp_2", "kill", "removed snp_1", "spawn snp_2"), events)
+    assertEquals(listOf("built snp_2", "reset snp_2", "removed snp_1"), events)
   }
 }

@@ -163,14 +163,23 @@ internal class PropelClient(
   }
 
   /**
-   * Replaces a server with a fresh one from the same snapshot, at the same address. The answer has
-   * a new id; the old one is gone.
+   * Replaces a server with a fresh one from the same snapshot, at the same address, which keeps its
+   * name and its metadata. The answer has a new id; the old one is gone.
+   *
+   * With a runtime that [has it][Features.resetsIntoSnapshots], the fresh one can be from another
+   * [snapshot]. Propel refuses that at once when there is no room for what it needs beyond the old
+   * one, or anything else is in its way, and then the old one is still there.
    */
   fun resetInstance(
       id: String,
       timeoutMs: Long = SpawnRequest.DEFAULT_READY_TIMEOUT_MS,
+      snapshot: String? = null,
   ): Instance {
     val body = JsonObject().apply { addProperty("timeout_ms", timeoutMs) }
+    if (snapshot != null) {
+      body.addProperty("snapshot", snapshot)
+      body.addProperty("wait_capacity_ms", 0)
+    }
     // It waits that long twice: for room, and for the server to answer.
     val budget = 2 * timeoutMs
     return read(call(jsonRequest("POST", "${instance(id)}/reset", body, budgetMs = budget)))

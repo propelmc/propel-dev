@@ -49,6 +49,11 @@ internal class FakePropelHost : AutoCloseable {
   @Volatile var spawnProblem: Problem? = null
   @Volatile var resetProblem: Problem? = null
 
+  /**
+   * Why the server does not start that a reset has made room for, whose old one is gone by then.
+   */
+  @Volatile var startProblem: Problem? = null
+
   /** What a reset says of the players that it could not hand over, as JSON. */
   @Volatile var cutOff: String? = null
   @Volatile var removeProblem: Problem? = null
@@ -96,6 +101,9 @@ internal class FakePropelHost : AutoCloseable {
 
   /** Holds back the answer that a server is there, which it is by then. */
   @Volatile var spawnAnswerGate = CountDownLatch(0)
+
+  /** The same for the one that a reset makes. */
+  @Volatile var resetAnswerGate = CountDownLatch(0)
 
   /** Holds back the answer to a checkpoint, whose successor is there by then. */
   @Volatile var checkpointAnswerGate = CountDownLatch(0)
@@ -154,6 +162,7 @@ internal class FakePropelHost : AutoCloseable {
       val snapshot: String,
       metadata: JsonObject?,
       extraPorts: List<Int>,
+      val gamePort: ServerSocket = ServerSocket(0, 1, InetAddress.getLoopbackAddress()),
   ) {
     @Volatile
     var metadata: JsonObject? = metadata
@@ -163,7 +172,6 @@ internal class FakePropelHost : AutoCloseable {
       get() = metadata?.get("dev_token")?.asString
 
     val companion: FakeCompanion? = token?.let { FakeCompanion(it, events, behavior) }
-    val gamePort = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
 
     /** Where Propel forwards the `network.ports` of its recipe, by their numbers on the server. */
     val extraPorts = extraPorts.associateWith {
@@ -196,11 +204,14 @@ internal class FakePropelHost : AutoCloseable {
       return log.getOrNull(index)
     }
 
-    /** Ends as a server does that was killed, or that crashed. */
-    fun end() {
+    /**
+     * Ends as a server does that was killed, or that crashed. Its game port goes on if there is
+     * [another] to have it.
+     */
+    fun end(another: Boolean = false) {
       isUp = false
       companion?.close()
-      gamePort.close()
+      if (!another) gamePort.close()
       extraPorts.values.forEach { it.close() }
     }
   }
@@ -232,6 +243,7 @@ internal class FakePropelHost : AutoCloseable {
     buildGate.countDown()
     lookGate.countDown()
     spawnAnswerGate.countDown()
+    resetAnswerGate.countDown()
     checkpointAnswerGate.countDown()
     servers.forEach { it.end() }
     daemon.close()
@@ -260,7 +272,7 @@ internal class FakePropelHost : AutoCloseable {
   private fun aboutInstance(path: String, id: String, request: Request): Reply =
       when {
         path == "instances" -> spawn(body(request))
-        path.endsWith("/reset") -> reset(id)
+        path.endsWith("/reset") -> reset(id, body(request))
         path.endsWith("/checkpoint") ->
             if (Features.CHECKPOINT in features) checkpoint(id, body(request))
             else json(Problem("env_unsupported", "checkpoints need firecracker").json, 501)
@@ -442,28 +454,39 @@ internal class FakePropelHost : AutoCloseable {
   }
 
   private fun start(name: String, snapshot: String, metadata: JsonObject?) =
-      Server("ins_${servers.size + 1}", name, snapshot, metadata, portsOf(snapshot)).also {
-        servers += it
-      }
+      Server(nextId(), name, snapshot, metadata, portsOf(snapshot)).also { servers += it }
+
+  private fun nextId() = "ins_${servers.size + 1}"
 
   private fun portsOf(snapshot: String): List<Int> =
       PORTS.find(synchronized(snapshots) { snapshots[snapshot] }.orEmpty())
           ?.let { list -> list.groupValues[1].split(',').map { it.trim().toInt() } }
           .orEmpty() - COMPANION
 
-  private fun reset(id: String): Reply {
-    resetProblem?.let {
+  /** With a `snapshot`, the [events] have it. */
+  private fun reset(id: String, request: JsonObject): Reply {
+    val another = request.get("snapshot")?.asString
+    val unknown =
+        Problem("invalid_argument", "unknown field `snapshot`").takeIf {
+          another != null && Features.RESET_SNAPSHOT !in features
+        }
+    (unknown ?: resetProblem)?.let {
       return problem(it)
     }
     val old = find(id) ?: return notFound(id)
-    expired(old.snapshot)?.let {
+    val snapshot = another ?: old.snapshot
+    expired(snapshot)?.let {
       return it
     }
-    events += "reset"
-    old.end()
-    val fresh = JsonParser.parseString(describe(start(old.name, old.snapshot, old.metadata)))
+    old.end(another = true)
+    val next = Server(nextId(), old.name, snapshot, old.metadata, portsOf(snapshot), old.gamePort)
+    servers += next
+    events += listOfNotNull("reset", another).joinToString(" ") // The server is there by now.
+    if (startProblem != null) next.end()
+    val fresh = JsonParser.parseString(describe(next))
+    resetAnswerGate.await()
     cutOff?.let { fresh.asJsonObject.add("cut_off", JsonParser.parseString(it)) }
-    return json(fresh.toString())
+    return startProblem?.let(::problem) ?: json(fresh.toString())
   }
 
   /** The server goes on under another id, with its name and its metadata. */
@@ -486,9 +509,9 @@ internal class FakePropelHost : AutoCloseable {
               }
         }
     unvisited[old.snapshot]?.let { unvisited[snapshot] = it }
-    events += "checkpoint $snapshot"
     old.end()
     val successor = describe(start(old.name, snapshot, old.metadata))
+    events += "checkpoint $snapshot" // Whoever waits for it finds the successor there.
     checkpointAnswerGate.await()
     val made =
         """{"id":"$snapshot","name":"$name"${facts(snapshot, snapshots[snapshot].orEmpty())}}"""
@@ -604,6 +627,7 @@ internal class FakePropelHost : AutoCloseable {
             "instances.clock_offset",
             "instances.metadata",
             "instances.owner",
+            "instances.reset_snapshot",
             "networks",
             "plugins.resolve",
             "snapshots.cool",

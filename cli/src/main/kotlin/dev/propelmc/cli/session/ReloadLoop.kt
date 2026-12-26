@@ -57,7 +57,8 @@ internal fun shownPaths(projectDir: File, paths: Set<String>): String {
  * 2. **Swap**: the base snapshot is restored again in the place of the old server. Also where the
  *    recipe or a file that it names has changed, if that is nothing that the snapshot knows of.
  * 3. **Replace**: a server from another snapshot, since `propel.toml` changed or the plugin is part
- *    of the snapshot. This is also how the first server starts.
+ *    of the snapshot. It takes the old one's place as in a swap where Propel can do that. This is
+ *    also how the first server starts.
  *
  * Whatever fails leaves the session running: with the old server as it was, or with none, and then
  * the next round starts one.
@@ -389,8 +390,8 @@ internal class ReloadLoop(
   /**
    * A server from [made] or from another snapshot, in the place of the current one if there is one.
    * That one stays as long as it can: until its state is needed, which natively is in the snapshot,
-   * or until Propel has no room for both. Where it turns out to be from the very snapshot, it makes
-   * way as in a [swap], and its players are handed over.
+   * or until Propel has no room for both. Where it turns out to be from the very snapshot, this is
+   * a [swap].
    */
   private fun replace(made: Base?, delivery: Delivery): PhaseEnd {
     val next = delivery.plan
@@ -414,12 +415,15 @@ internal class ReloadLoop(
         return replace(null, delivery)
       }
     } else if (!states.handOver(server, next)) return PhaseEnd.Waiting
+    val old = server.takeIf { found != null }
+    if (found == null) drop(server)
     base = null
-    if (server != null || found == null) drop(server)
+    server = null
+    baseline.reset()
     val snapshot = found ?: prepareAlone(next)
     val fresh =
         try {
-          starting { host.spawn(snapshot, next) }
+          starting { host.spawn(snapshot, next, old) }
         } catch (e: PropelApiException) {
           val isNew = !isReused && !snapshot.isRemembered
           if (isNew || !e.isSnapshotUnusable) throw e

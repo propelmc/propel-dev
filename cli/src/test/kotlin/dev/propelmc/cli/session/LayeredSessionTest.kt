@@ -194,7 +194,7 @@ internal class LayeredSessionTest : SessionTestBase() {
     val events = eventsOf {
       write("propel.toml", "$twoPlugins\n[server.properties]\nlevel-name = \"arena\"\n")
     }
-    assertEquals(listOf("kill", "spawn snp_2"), events.ofServers().take(2))
+    assertEquals(listOf("metadata", "reset snp_2"), events.ofServers().take(2))
     assertEquals("arena", host.live!!.metadata!!.get("dev_world").asString)
     assertEquals(1, host.recipes.size)
   }
@@ -230,11 +230,16 @@ internal class LayeredSessionTest : SessionTestBase() {
             "spawn snp_1",
             "install [Lib.jar], waiting []",
             "checkpoint snp_3",
-            "kill",
             "metadata",
+            "reset snp_3",
+            "install [], waiting [Carts]",
+            "pushFiles",
+            "refresh",
+            "status ready",
+            "kill",
         ),
-        events.ofServers().take(5),
-        "the old server goes once the new one is there",
+        events.filter { it == "status ready" || it in events.ofServers() },
+        "who was handed over does not wait for the end of the one that it was made in",
     )
     assertFalse(before.isUp)
     assertEquals("a house", serverHas()["world/region/r.0.0.mca"])
