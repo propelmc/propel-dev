@@ -457,9 +457,9 @@ arguments that name a file there, or with one of the settings below.
 
 Where a plugin has to be there as the server starts, or the recipe says something about that start
 (`warmup`, `ready`, `settle`, `prep` or `bake = true` under `[snapshot]`), the snapshot is built as a
-whole instead, and the session says why. `--no-layers` asks for that every time, for example to see whether
-a plugin minds being loaded late. One that refuses is not tried again until it changes, or `--refresh` asks
-for it.
+whole instead, and the session says why. `layers = false` under `[snapshot]` asks for that every time, in
+Propel itself as well, and `--no-layers` for one session, for example to see whether a plugin minds being
+loaded late. One that refuses is not tried again until it changes, or `--refresh` asks for it.
 
 On Paper 1.20.5 to 1.21.11, one reason is "Paper first has to translate Addon.jar". Paper does that with
 every plugin that doesn't say by which names it calls Minecraft's classes. With one that you build yourself,

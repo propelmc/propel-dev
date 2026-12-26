@@ -53,7 +53,9 @@ logic in `buildSrc/`.
   - `config/`: `PropelToml` and its strict reader and writer, and `RecipeSynthesizer`, which turns
     a project's recipe into the one the base snapshot is built from, or into layers. **Mirrors Propel's
     `docs/recipe.md` and `recipe.rs`**: a new recipe field there needs one here, in the model, the
-    reader, the writer and, if it has rules, `PropelTomlRules`. What only says something here (`[dev]`,
+    reader, the writer and, if it has rules, `PropelTomlRules`. `RecipeKeysTest` tells which are missing:
+    the gate goes by recorded answers of Propel's, and `:cli:liveTest` asks the one that runs, so run it
+    with each new Propel. What only says something here (`[dev]`,
     `if_missing`) stays here, as an older Propel refuses it (up to 0.3.1 and 0.2.0): `SnapshotOrder` leaves
     it out, and Box has to do so, too. `PluginJar`, `PluginGraph`
     and `PluginClassifier` read from the plugins' jars which of them have to wait for their data and
@@ -192,7 +194,7 @@ gone, so that all of them can be used is checked as the snapshot is prepared.
 
 `LayerPlanner` refuses what would not come to the same server:
 
-- a `[snapshot]` with `warmup`, `ready`, `settle`, `prep` or `bake = true`;
+- a `[snapshot]` with `warmup`, `ready`, `settle`, `prep`, `bake = true` or `layers = false`;
 - a server jar of the project's own, and JVM arguments that name a file in `plugins/`;
 - whatever takes a first start (see below), and files in `plugins/update/`;
 - beside plugins that don't wait, a `permissions.yml` or `help.yml`, which Paper reads after them;

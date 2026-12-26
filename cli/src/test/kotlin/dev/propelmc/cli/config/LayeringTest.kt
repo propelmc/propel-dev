@@ -281,8 +281,15 @@ class LayeringTest {
         "propel.toml asks for a first start (snapshot.bake)",
         recipe.copy(snapshot = SnapshotSpec(bake = true)),
     )
-    val harmless = SnapshotSpec(settle = HumanDuration(0), prep = false, warmupJoin = true)
-    assertEquals(true, layers(recipe.copy(snapshot = harmless)).server.snapshot.warmupJoin)
+    assertRefused(
+        "propel.toml wants no layers (snapshot.layers)",
+        recipe.copy(snapshot = SnapshotSpec(layers = false)),
+    )
+    val harmless =
+        SnapshotSpec(settle = HumanDuration(0), prep = false, warmupJoin = true, layers = true)
+    val server = layers(recipe.copy(snapshot = harmless)).server
+    assertEquals(true, server.snapshot.warmupJoin)
+    assertNull(server.snapshot.layers, "a Propel from before that key takes this one as well")
   }
 
   @Test
