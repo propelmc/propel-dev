@@ -24,8 +24,9 @@ done
 # A link onto the PATH, as a user would make one, must lead to the archive's own bin/.
 ln -s "$install/bin/propel-dev" "$work/tools/propel-dev"
 
+# Java has the user's home from the system, whatever HOME says.
 run() {
-  env -i HOME="$work/home" PATH="$work/tools" TERM=dumb LANG=C.UTF-8 "$@"
+  env -i HOME="$work/home" PROPEL_HOME="$work/propel-home" PATH="$work/tools" TERM=dumb LANG=C.UTF-8 "$@"
 }
 
 if run sh -c 'command -v java' > /dev/null; then
@@ -66,4 +67,5 @@ if [ $status != 13 ] || [ "$(jq -r .error.code <<< "$said")" != daemon_unreachab
   echo "smoke: --detach ended with $status" >&2
   exit 1
 fi
+test -d "$work/propel-home/dev-cache" || { echo "smoke: the session kept its cache elsewhere" >&2; exit 1; }
 echo "smoke: $archive runs without Java"

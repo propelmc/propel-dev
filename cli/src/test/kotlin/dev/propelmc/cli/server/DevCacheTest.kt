@@ -1,6 +1,7 @@
 package dev.propelmc.cli.server
 
 import dev.propelmc.cli.propel.Blob
+import dev.propelmc.cli.propel.PropelEnvironment
 import dev.propelmc.cli.propel.ResolvedPlugin
 import java.io.IOException
 import java.nio.file.Files
@@ -21,6 +22,16 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
 class DevCacheTest {
+
+  /**
+   * They get it from `build.gradle.kts`, and so do the programs that they start. Without it, each
+   * run of the tests writes into the home of whoever runs them.
+   */
+  @Test
+  fun `the tests have a Propel home of their own`() {
+    val home = checkNotNull(PropelEnvironment().home())
+    assertTrue(home.startsWith(Path.of("build").toAbsolutePath()), "$home")
+  }
 
   // ── What several threads of a session remember ──────────────────────
 

@@ -551,7 +551,9 @@ written by hand are fine for edge cases only.
   and `features` is what it offers (`likeGvisor()`: no checkpoints). `room` is for how many
   servers it has memory. No unit test may start a session with the
   default `SessionServices`, or warm with the default `WarmUp`: they reach the developer's own Propel,
-  and the cache in their home. `testWarmUp` has another one.
+  and share a cache. `testWarmUp` has another one.
+- The tests, and the programs that they start, have `cli/build/test-home` for `PROPEL_HOME`, so that none
+  writes into the developer's own.
 - `PluginJarFixtures` writes plugin jars, down to classes that name an address.
 - `SessionOfItsOwn` is a session in a real process, for `BackgroundSessionTest`. `commandOf` starts one such.
 - `StateTransferLoopbackTest` runs the CLI's real client against the companion's real server. For it

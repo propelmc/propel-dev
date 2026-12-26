@@ -2,6 +2,7 @@ package dev.propelmc.cli.commands
 
 import dev.propelmc.cli.config.RequestedMode
 import dev.propelmc.cli.propel.PropelUnreachableException
+import dev.propelmc.cli.server.DevCache
 import dev.propelmc.cli.server.EmbeddedJars
 import dev.propelmc.cli.session.EulaRecord
 import dev.propelmc.cli.session.SessionLock
@@ -348,6 +349,7 @@ class DevCommandTest : RenderTestBase() {
             FakeGradleBridge(canonicalTempDir, ui),
             { throw PropelUnreachableException("Propel is not set up") },
             EmbeddedJars(ByteArray(0), ByteArray(0)),
+            cache = DevCache(home.toPath().resolve("cache")),
         )
 
     val failure =
