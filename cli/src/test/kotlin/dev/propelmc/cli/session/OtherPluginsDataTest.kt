@@ -35,7 +35,8 @@ internal class OtherPluginsDataTest : SessionTestBase() {
     beginWithTrains()
     assertTrue("reset" in eventsOf { save(1, "added") })
     assertEquals(everything, stateOf())
-    assertTrue("kill" in eventsOf { write("propel.toml", RECIPE + "[vm]\nvcpus = 3\n") })
+    val events = eventsOf { write("propel.toml", RECIPE + "[vm]\nvcpus = 3\n") }
+    assertTrue(events.any { it.startsWith("reset snp_") }, "$events")
     assertEquals(everything, stateOf())
     assertEquals("a train", serverHas()["plugins/Trains/trains.yml"])
   }

@@ -89,7 +89,8 @@ internal class ServerHost(
 
   /**
    * The server that the last [snapshot] was made in, which goes by the [spareName] and is as good
-   * as one restored from it. The next [spawn] takes it over.
+   * as one restored from it. The next [spawn] takes it over if nothing comes of [takePlace], and
+   * otherwise it ends with [discardUnused].
    */
   @Volatile private var successor: Instance? = null
 
@@ -118,6 +119,9 @@ internal class ServerHost(
    * wants it.
    */
   private val loaded = mutableSetOf<String>()
+
+  /** Those of them that can leave it, as the server that runs is from another one. */
+  private val idle = mutableSetOf<String>()
 
   init {
     // Before anything needs their room. Only a session that was killed has left one.
@@ -202,17 +206,16 @@ internal class ServerHost(
   // ── The server that a snapshot was made in ──────────────────────────
 
   /** Makes it the session's, if there is one and it is of any use. */
-  private fun adoptSuccessor(base: BaseSnapshot): DevServer? {
+  private fun adoptSuccessor(base: BaseSnapshot, plan: Plan): DevServer? {
     val next = successor ?: return null
     try {
-      client.killInstance(name) // Its players were not handed over, so it has nothing to wait for.
+      client.killInstance(name) // What an earlier session left behind.
       // It knows the token that it was made with, which is in the snapshot.
-      client.setMetadata(next.id, ServerMetadata.of(token, base.devWorld))
+      client.setMetadata(next.id, metadataFor(base))
       return connections.attach(next, withCompanion = true).also {
         name = spareName
         successor = null
-        worthKeeping = base.snapshot.id
-        dispose(except = base.snapshot.id)
+        settleOn(base, plan)
       }
     } catch (e: IOException) {
       e.rethrowInterrupt() // Otherwise one that is restored from the snapshot may do better.
@@ -227,10 +230,16 @@ internal class ServerHost(
     discard(spareName)
   }
 
-  /** Ends the servers that were started for a [spawn] which never came. */
+  /**
+   * Ends the servers that no [spawn] has taken over, and gives back the memory of the snapshots
+   * that none needs any more. All that takes a moment, so it is for the end of a round: somebody
+   * who was handed over to the new server waits until its plugin is there.
+   */
   fun discardUnused() {
     discardEarly()
     discardSuccessor()
+    idle.forEach(client::coolSnapshot)
+    idle.clear()
   }
 
   // ── Snapshots and servers ───────────────────────────────────────────
@@ -295,23 +304,63 @@ internal class ServerHost(
   /** Whether another server from [base] can be given all that it needs. */
   fun canRepeat(base: BaseSnapshot) = snapshots.isComplete(base)
 
-  /** Starts a server for [plan] from [base], in place of any other that this project has. */
-  fun spawn(base: BaseSnapshot, plan: Plan): DevServer =
-      (adoptEarly() ?: adoptSuccessor(base) ?: restore(base, plan)).also {
-        hasServed = true
-        (loaded - base.snapshot.id).forEach(client::coolSnapshot)
-        loaded.clear()
-        loaded += base.snapshot.id
+  /**
+   * Starts a server for [plan] from [base], in place of any other that this project has. If that is
+   * [old], it takes over its address and its players wherever Propel can do that.
+   */
+  fun spawn(base: BaseSnapshot, plan: Plan, old: DevServer? = null): DevServer =
+      (old?.let { takePlace(it, base, plan) }
+              ?: adoptEarly()
+              ?: adoptSuccessor(base, plan)
+              ?: restore(base, plan))
+          .also {
+            hasServed = true
+            idle += loaded - base.snapshot.id
+            loaded.clear()
+            loaded += base.snapshot.id
+          }
+
+  /**
+   * A server from [base] in the place of [old], which is gone in any case. Null when it could not
+   * take that place, which has been said. The [successor] stays there to go on with.
+   */
+  private fun takePlace(old: DevServer, base: BaseSnapshot, plan: Plan): DevServer? {
+    try {
+      if (client.features.resetsIntoSnapshots) {
+        // The new one has it from the old one, whose world may go by another name.
+        if (plan.hasCompanion) client.setMetadata(old.id, metadataFor(base))
+        return connections.attach(resetInto(base.snapshot.id, old), base, plan).also {
+          settleOn(base, plan)
+        }
       }
+    } catch (e: IOException) {
+      e.rethrowInterrupt()
+      // What Propel says of its room is long, and in numbers.
+      val isFull = (e as? PropelApiException)?.isCapacityExhausted == true
+      val reason = if (isFull) "there is no room for both" else e.message
+      ui.warning(
+          "Players have to join again, as the new server could not take the old one's place: $reason"
+      )
+    }
+    kill(old)
+    return null
+  }
+
+  /** From now on [base] is what servers come from, and nothing runs from any other. */
+  private fun settleOn(base: BaseSnapshot, plan: Plan) {
+    val id = base.snapshot.id
+    worthKeeping = id.takeUnless { plan.isSnapshotOwn }
+    dispose(except = id)
+  }
+
+  private fun metadataFor(base: BaseSnapshot) = ServerMetadata.of(token, base.devWorld)
 
   private fun restore(base: BaseSnapshot, plan: Plan): DevServer = reconnecting {
     warmer.cancel()
     ports.leadNowhere()
     // Their room goes to this one, and so does that of their snapshot.
     names.forEach(it::killInstance)
-    val id = base.snapshot.id
-    worthKeeping = id.takeUnless { plan.isSnapshotOwn }
-    dispose(except = id)
+    settleOn(base, plan)
     val instance = warmer.onceThereIsRoom { isDue ->
       spawn(it, base, plan, capacityMs = if (isDue) 0 else limits.capacityMs)
     }
@@ -330,7 +379,7 @@ internal class ServerHost(
           SpawnRequest(
               snapshot = base.snapshot.id,
               name = name,
-              metadata = if (plan.hasCompanion) ServerMetadata.of(token, base.devWorld) else null,
+              metadata = if (plan.hasCompanion) metadataFor(base) else null,
               timeoutMs = limits.readyMs,
               waitCapacityMs = capacityMs,
               // One whose start was broken off may hold the name for another moment.
@@ -374,11 +423,14 @@ internal class ServerHost(
    * Puts a fresh server in the place of [server], to which its players are handed over. Says it
    * when some of them could not be.
    */
-  fun reset(server: DevServer): DevServer {
+  fun reset(server: DevServer): DevServer =
+      connections.attach(resetInto(snapshot = null, server), withCompanion = true)
+
+  private fun resetInto(snapshot: String?, server: DevServer): Instance {
     server.close()
-    val fresh = client.resetInstance(server.id, limits.readyMs)
+    val fresh = client.resetInstance(server.id, limits.readyMs, snapshot)
     fresh.cutOff?.let { ui.status(it.message) }
-    return connections.attach(fresh, withCompanion = true)
+    return fresh
   }
 
   /** As of [ServerConnections.recover]. */

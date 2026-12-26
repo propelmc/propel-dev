@@ -61,8 +61,6 @@ class Dependencies(
     private val server: Server,
     private val logger: Logger,
     private val directory: File,
-    /** Of the virtual machine. All that Propel shows of a first start that failed is on it. */
-    private val console: File = File("/dev/console"),
     /** Ends the server at once, as only a crash would. */
     private val exit: (code: Int) -> Unit = Runtime.getRuntime()::halt,
 ) {
@@ -183,18 +181,15 @@ class Dependencies(
   /**
    * The next start is without the jars that are listed. If one of the plugins did not come up, it
    * may not have got what it needs, and then nobody may start from this server. Only its exit code
-   * tells Propel so, and its [console] tells the CLI who it was. Whether they run by now says
-   * nothing: Paper may have stopped them already.
+   * tells Propel so, and its log tells the CLI who it was. Whether they run by now says nothing:
+   * Paper may have stopped them already.
    */
   private fun removeDownloading(companion: Plugin) {
     try {
       val installed = InstalledPlugins(server).find(except = companion)
       val notRun = installed.map { it.node.name }.filterNot(::cameUp)
       if (notRun.isNotEmpty()) {
-        for (name in notRun) {
-          logger.severe(DID_NOT_RUN + name)
-          if (console.canWrite()) console.appendText("$DID_NOT_RUN$name\n")
-        }
+        notRun.forEach { logger.severe(DID_NOT_RUN + it) }
         return exit(FAILED)
       }
       val jars = GSON.fromJson(downloading.readText(), Array<String>::class.java).orEmpty()

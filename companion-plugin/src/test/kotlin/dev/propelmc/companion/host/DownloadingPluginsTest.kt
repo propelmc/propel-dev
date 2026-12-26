@@ -21,8 +21,6 @@ class DownloadingPluginsTest {
   private val logged = mutableListOf<String>()
   private val exits = mutableListOf<Int>()
   private lateinit var server: JarServer
-  private val console
-    get() = File(root, "console")
 
   private val waiting
     get() = File(root, ".propel-dev/waiting")
@@ -40,7 +38,7 @@ class DownloadingPluginsTest {
 
   private fun start(vararg plugins: String): Dependencies {
     server.start(*plugins, "Companion")
-    val dependencies = Dependencies(server, recordingLogger(logged), waiting, console, exits::add)
+    val dependencies = Dependencies(server, recordingLogger(logged), waiting, exits::add)
     dependencies.serverStarted(plugin("Companion"))
     return dependencies
   }
@@ -98,13 +96,11 @@ class DownloadingPluginsTest {
     nextServer()
     server.install("Economy")
     server.install("Perms", "version: failing\n")
-    console.writeText("its kernel\n")
 
     firstStart("Economy", "Perms").setAside(plugin("Companion"))
 
     assertEquals(listOf(1), exits)
     val problem = "Nobody can start from this server, as this plugin did not run in it: Perms"
-    assertEquals(listOf("its kernel", problem), console.readLines())
     assertEquals(1, logged.count { it.endsWith(problem) }, "$logged")
     assertEquals(listOf("Companion.jar", "Economy.jar", "Perms.jar"), jars())
   }

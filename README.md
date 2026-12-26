@@ -56,14 +56,19 @@ tested with; `--paper 1.21.11` is another one.
 `propel dev` builds the plugin, starts a server with it and watches the project. A change inside
 method bodies is patched into the running server. Any other change gets a fresh server, with the world,
 the players and the plugin's data as they were, and the data of the plugins that start with it; whoever is
-online is handed over and stays connected. That takes Minecraft 1.20.5 or newer on both sides; the session
-says when somebody has to join again. A change to what only runs as the plugin starts gets a fresh server,
-too, as the running one would never get to it: `onEnable()`, say, and the methods that nothing else calls.
+online is handed over and stays connected, and the address stays the same. That takes Minecraft 1.20.5 or
+newer on both sides; the session says when somebody has to join again. A change to what only runs as the
+plugin starts gets a fresh server, too, as the running one would never get to it: `onEnable()`, say, and the
+methods that nothing else calls.
 
-A change that takes another snapshot starts another server. Whoever is online has to join that one again, and
-its address can be another one; with a `port` of your own (see below) it stays the same. These are the changes to
-the server itself, such as its version, its memory or the plugins in the snapshot, the first change of a plugin
-that starts with yours, and in native mode all that cannot be patched. The session shows the address each time.
+Some changes take another snapshot: those to the server itself, such as its version, its memory or the plugins
+in the snapshot, the first change of a plugin that starts with yours, and in native mode all that cannot be
+patched. The old server goes on while that is made, and whoever is online is handed over then. There are two
+exceptions:
+
+- With another Minecraft version, only players whose Minecraft can join that one stay connected.
+- If the machine has no room for both servers, which the session says, everybody has to join again, and the
+  address can be another one. With a `port` of your own (see below) it stays the same.
 
 Any Gradle build of a plugin will do, from Gradle 7.3 on: it needs the `java` or Kotlin JVM plugin and a
 `plugin.yml` or `paper-plugin.yml` in `src/main/resources`, but nothing of Propel's. So it builds just as

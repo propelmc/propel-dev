@@ -159,8 +159,11 @@ logic in `buildSrc/`.
    are handed over), and state and plugin pushed into it. Also when `propel.toml` or a file it names
    changed, if the snapshot turns out to be the same.
 3. **Replace:** a server from another snapshot, when something in that has changed. The old one runs
-   until the new snapshot is there, or stops first when Propel has no room for both. Its players are
-   not handed over.
+   until the new snapshot is there, or stops first when Propel has no room for both. The new one takes
+   its place as in a swap, by a reset that names the snapshot (`ServerHost.takePlace`). If Propel
+   refuses that or the new one does not come up, the session goes on with the server that the snapshot
+   was made in, or with another one from it. Then the players have to join again, and one line says so
+   and why. A runtime without `instances.reset_snapshot` always takes that way, and nothing is said.
 
 A change to a library on the runtime classpath, a sibling project's output included, is never patched.
 A build can also make a file that `propel.toml` names, such as the jar of a sibling plugin. The round of
@@ -186,7 +189,8 @@ In dynamic mode the snapshot is made in two layers:
 - **Layer 1** is a server from layer 0 in which the companion has loaded the plugins that don't wait,
   with their files (`installPlugins`), as a checkpoint. Its name, `dev-l1-<hash>`, says all that is in
   it, so whoever knows layer 0 can ask for it by name. Without such plugins and files there is none,
-  and layer 0 is the snapshot. The server it was made in goes on as the session's.
+  and layer 0 is the snapshot. The server it was made in goes on as the session's first. With a later
+  change another one from the snapshot takes the old one's place, and it ends with the round.
 
 What waits, what the recipe copies into the data of those plugins or of the project's own (or the state's
 copy in its place, with `if_missing`), and the project's plugin are in neither. `Deployer` brings them to
@@ -221,7 +225,7 @@ they made is in `plugins/<name>` and `libraries`, and they are loaded late like 
   a session is ever in it.
 - If one of them does not run as that start ends, the companion ends Paper with an exit code of 1. Then Propel
   keeps no snapshot, and `LayerZero.build` throws a `LayerException` that holds for the session only. The companion
-  names whom it was about on the VM's console, as an error of Propel's shows that and not Paper's log. Without
+  names whom it was about in Paper's log, the end of which comes with Propel's error. Without
   such a line it was something else, and Propel's message says what.
 - Whoever cannot start without the project's plugin, or without a file of the project that does not
   download, still has the server built as a whole.
@@ -240,7 +244,8 @@ next one if the plugins are to blame (`LayerProblemCache`), unless `--refresh` a
 the next one is free to try, but has what was built instead to start from, as below.
 
 Layer 1 is made beside the running server, under the second of a project's two names
-(`ServerHost.names`), and takes its place from there. Without room for both, the old one stops first.
+(`ServerHost.names`). The one that it was made in is the session's from there if no other can take the old
+one's place. Without room for both, the old one stops first.
 Its first token is in the snapshot's memory, so it is good for that one server: the successor gets
 the session's with its metadata.
 
