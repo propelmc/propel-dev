@@ -107,16 +107,24 @@ internal class Detach(
     val start =
         spin("Starting the session...") {
           startInBackground(projectDir, inBackground, limit) {
-            if (printError == null) shown.show(it) else said += it
+            if (isShown(it)) shown.show(it) else said += it
           }
         }
     val session = start.session
-    if (session == null && start.exitCode != RUNS_ALREADY) throw ended(start, said)
+    if (session == null && start.exitCode != RUNS_ALREADY) {
+      // Then nothing of it is too much, for whoever wanted to hear little as well.
+      if (printError == null) said.forEach(shown::show)
+      throw ended(start, said)
+    }
     session
         ?.let { NoServerException.notReady(it, limit) }
         ?.let { throw commandFailed(it, isNew = true) }
     return session
   }
+
+  /** With `--quiet` only what is not as it should be. The log of the server is most of the rest. */
+  private fun isShown(line: String) =
+      printError == null && (!ui.quiet || line.trimStart().startsWith(WARNING))
 
   private fun ended(start: BackgroundSession.Start, said: List<String>): Exception {
     // As by `propel dev stop`, whether its world could be saved or not.
@@ -169,6 +177,9 @@ internal class Detach(
 
     /** It ends with this, without a word, when another one was faster. Nobody else sees it. */
     const val RUNS_ALREADY = 75
+
+    /** What [TerminalUI.warning] begins with. */
+    private const val WARNING = "⚠"
 
     /** A program that a signal has ended has this and the signal's number as its exit code. */
     private const val KILLED = 128

@@ -531,10 +531,13 @@ internal class ReloadLoop(
       return true
     }
     if (Thread.interrupted()) throw InterruptedException() // Then that is why.
-    companion.sendStatus(CompanionWire.STATE_ERROR, message = failure.problem)
+    val took = since(began)
+    val own = if (failure.isOwn) notices.whyNotEnabled(fresh.id, plan.metadata) else null
+    val problem = own?.let { "$plugin did not load: ${it.error}" } ?: failure.problem
+    companion.sendStatus(CompanionWire.STATE_ERROR, message = problem)
     companion.sendDeployFailed()
-    val hint = listOfNotNull(failure.hint)
-    problems.say(RoundProblem.PLUGIN_FAILED, failure.problem, since(began), hint)
+    val lines = listOfNotNull(own?.place?.let { "at $it" }, failure.hint)
+    problems.say(RoundProblem.PLUGIN_FAILED, problem, took, lines)
     notices.started(fresh.id, plan, made.snapshot, deployer.notRunning)
     if (!fresh.seemsUp) drop(fresh)
     return false

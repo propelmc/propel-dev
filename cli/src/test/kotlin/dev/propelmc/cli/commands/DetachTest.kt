@@ -113,6 +113,21 @@ class DetachTest : RenderTestBase() {
   }
 
   @Test
+  fun `quietly it shows only warnings, but all of it when it comes to nothing`() {
+    says = listOf("  ✓  Build succeeded 2s", "[12:00:00 INFO]: Hello", "  ⚠  Not running: Maps")
+    assertEquals(0, run("--detach", "-q").statusCode)
+    val said = terminal.writes.joinToString("\n")
+    assertTrue("Not running: Maps" in said, said)
+    assertFalse("Hello" in said || "Build succeeded" in said, said)
+    assertEquals(listOf(ADDRESS), terminal.data)
+
+    says = listOf("[12:00:00 ERROR]: no", "  ✗  Shop did not load")
+    start = BackgroundSession.Start(null, 12)
+    assertEquals(12, run("--detach", "-q").statusCode)
+    terminal.assertEmittedInOrder("[12:00:00 ERROR]: no", "Shop did not load")
+  }
+
+  @Test
   fun `for a program it is the line of status, and that it was started`() {
     says = listOf("  ✓  Build succeeded 2s")
     val result = run("--detach", "--json")

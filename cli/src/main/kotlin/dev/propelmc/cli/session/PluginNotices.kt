@@ -110,12 +110,32 @@ internal class PluginNotices(
       val errors = LoggedErrors(logOf(id))
       return plugins.mapNotNull { plugin -> errors.of(plugin)?.let { plugin to it } }.toMap()
     }
-    val errors = look()
-    if (plugins.all { it in errors || it.name in silent }) return errors
-    // A server writes its log beside its work, so the last lines may have been on their way.
+    return lookTwice(::look) { errors -> plugins.all { it in errors || it.name in silent } }
+  }
+
+  /** A server writes its log beside its work, so the last lines may have been on their way. */
+  private fun <T> lookTwice(look: () -> T, isEnough: (T) -> Boolean): T {
+    val first = look()
+    if (isEnough(first)) return first
     Thread.sleep(LOG_DELAY_MS)
     return look()
   }
+
+  /**
+   * Why the project's own plugin did not enable on the server [id], or null when its log does not
+   * say. The server disables such a plugin, and has the exception nowhere else.
+   */
+  fun whyNotEnabled(id: String, plugin: ProjectMetadata): OwnError? {
+    val own = NotRunning(plugin.pluginName)
+    fun look(): OwnError? {
+      val errors = LoggedErrors(logOf(id))
+      return errors.of(own)?.let { OwnError(it, errors.placeOf(own, plugin.recordedPackages)) }
+    }
+    return lookTwice(::look) { it != null }
+  }
+
+  /** An error of the project's plugin, and the [place] in its code, if it was there. */
+  class OwnError(val error: String, val place: String?)
 
   /**
    * The plugins that start over with the project's on every fresh server of [plan], with why and in

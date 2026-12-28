@@ -35,8 +35,8 @@ internal class Deployer(
     private val base: BaseSnapshot,
     private val limits: SessionLimits,
 ) {
-  /** [problem] and [hint] are for the user. */
-  class Failure(val problem: String, val hint: String? = null)
+  /** [problem] and [hint] are for the user. If it [isOwn], the project's plugin is the reason. */
+  class Failure(val problem: String, val hint: String? = null, val isOwn: Boolean = false)
 
   private val inputs = LocalInputs(projectDir.toPath())
   private val state = plan.state
@@ -158,7 +158,8 @@ internal class Deployer(
     val hint = failed?.let {
       "If its data is the reason, ${Key.RESET_DEPENDENCIES.howToAnywhere} starts it over"
     }
-    return Failure(problem, hint ?: loadFailureHint(result))
+    val isOwn = result is LoadWaitResult.Failed && failed == null
+    return Failure(problem, hint ?: loadFailureHint(result), isOwn)
   }
 
   /** Those that start with it are enabled in the same step, before it and after it. */

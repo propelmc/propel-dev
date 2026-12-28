@@ -213,6 +213,25 @@ internal class ReloadLoopTest : SessionTestBase() {
   }
 
   @Test
+  fun `a plugin that throws as it is enabled is reported with its error and the place`() {
+    host.behavior =
+        FakeCompanion.Behavior(
+            loadProblem = "'Shop' did not enable; see the server log for its exception",
+            logged =
+                listOf(
+                    "[12:00:01 ERROR]: Error occurred while enabling Shop v1.0 (Is it up to date?)",
+                    "java.lang.IllegalStateException: no till",
+                    "\tat com.example.shop.Shop.onEnable(Shop.java:22) ~[?:?]",
+                ),
+        )
+    round(WAITING) { begin() }
+    assertSaid("Shop did not load: IllegalStateException: no till")
+    assertSaid("at com.example.shop.Shop.onEnable(Shop.java:22)")
+    assertSaid("The whole error is in the log")
+    assertNotSaid("did not enable; see")
+  }
+
+  @Test
   fun `a world that does not load is reported with the way out`() {
     host.behavior = FakeCompanion.Behavior(worldProblem = "it is from a newer version")
     round(WAITING) { begin() }
