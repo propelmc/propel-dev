@@ -8,6 +8,7 @@ import dev.propelmc.cli.propel.PropelApiException
 import dev.propelmc.cli.ui.TerminalUI
 import dev.propelmc.cli.util.ProcessIds
 import dev.propelmc.cli.util.formatAge
+import dev.propelmc.cli.util.patiently
 import dev.propelmc.cli.util.replaceFile
 import java.io.File
 import java.io.IOException
@@ -184,8 +185,6 @@ internal data class SessionRecord(
     const val NO_DATA = "No other plugin had any data to start over"
     val NOTHING_RUNS =
         RoundProblem(RoundProblem.PLUGIN_FAILED, "The plugin is not running on any server")
-    private const val ATTEMPTS = 10
-    private const val PAUSE_MS = 10L
     private val gson =
         GsonBuilder().setFieldNamingPolicy(FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES).create()
 
@@ -207,18 +206,6 @@ internal data class SessionRecord(
 
     /** Whether a session has left anything: one whose world is saved has not. */
     fun isThere(projectDir: File): Boolean = Files.exists(fileIn(projectDir))
-
-    /** Windows replaces and deletes no file that somebody is just reading. */
-    private fun patiently(work: () -> Unit) {
-      repeat(ATTEMPTS - 1) {
-        try {
-          return work()
-        } catch (_: IOException) {
-          Thread.sleep(PAUSE_MS)
-        }
-      }
-      work()
-    }
 
     /** Null when there is none, or none that can be read just now. */
     fun read(projectDir: File): SessionRecord? =
@@ -255,6 +242,14 @@ internal data class RoundProblem(
         RoundProblem(
             FLUSH_FAILED,
             "The session has ended, but what changed in its world since the last reload is lost",
+        )
+
+    /** For one that was killed, and has left its server to the next one ([UnsavedServer]). */
+    val WORLD_LEFT =
+        RoundProblem(
+            FLUSH_FAILED,
+            "The session was killed before it could save its world",
+            listOf("The next 'propel dev' goes on with its server, as long as that runs"),
         )
 
     /** For one that has left no word of it, as with a full disk, or whose word is gone already. */

@@ -7,12 +7,14 @@ import dev.propelmc.cli.ipc.CompanionClient
 import dev.propelmc.cli.ipc.CompanionClient.ConnectOutcome
 import dev.propelmc.cli.ipc.CompanionEndpoint
 import dev.propelmc.cli.propel.Instance
+import dev.propelmc.cli.propel.LogLine
 import dev.propelmc.cli.propel.PropelClient
 import dev.propelmc.cli.propel.PropelUnreachableException
 import dev.propelmc.cli.server.BaseSnapshot
 import dev.propelmc.cli.ui.TerminalUI
 import dev.propelmc.cli.util.rethrowInterrupt
 import java.io.IOException
+import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** A server that Propel started, but that the session cannot use. The message is for the user. */
@@ -41,19 +43,21 @@ internal class ServerConnections(
 
   /**
    * The server that Propel answers with as [instance], once its companion has answered, too. Where
-   * [plugin] was there from its first start on, its log is shown from there: as of a [ServerLog].
+   * [plugin] was there from its first start on, its log is shown from there, and otherwise from
+   * [logFrom] on: as of a [ServerLog].
    */
   fun attach(
       instance: Instance,
       withCompanion: Boolean,
       plugin: ProjectMetadata? = null,
       startEnd: Long = 0,
+      logFrom: Long? = null,
   ): DevServer {
     ports.check(instance)
     val game =
         instance.forwarded(PropelTomlRules.GAME_PORT)
             ?: throw ServerStartException("Propel does not forward the game port")
-    val log = ServerLog(client, instance.id, ui, plugin, startEnd)
+    val log = ServerLog(client, instance.id, ui, plugin, startEnd, logFrom)
     var attached = false
     try {
       val companion = if (withCompanion) connectTo(instance, log) else null
@@ -64,6 +68,29 @@ internal class ServerConnections(
     } finally {
       if (!attached) log.close()
     }
+  }
+
+  /** The same for one that another session was connected to, which has shown its log until now. */
+  fun attachAgain(instance: Instance): DevServer {
+    val logFrom = linesOf(instance.id, from = null).lastOrNull()?.next
+    return attach(instance, withCompanion = true, logFrom = logFrom)
+  }
+
+  /**
+   * All that the server [id] has logged from its first start on, so also before its snapshot was
+   * taken. Nothing where Propel does not tell: it is only asked for to explain something.
+   */
+  fun logOf(id: String): List<String> = linesOf(id, from = 0).map { it.text }
+
+  /** [from] as of a [ServerLog]. */
+  private fun linesOf(id: String, from: Long?): List<LogLine> {
+    val lines = Collections.synchronizedList(mutableListOf<LogLine>())
+    try {
+      client().streamLogs(id, follow = false, from) { lines += it }.use { it.join(LOG_MS) }
+    } catch (e: IOException) {
+      e.rethrowInterrupt()
+    }
+    return lines.toList()
   }
 
   private fun connectTo(
@@ -95,10 +122,13 @@ internal class ServerConnections(
   }
 
   /**
-   * Whether [server] is still there, for when it has stopped [seeming][DevServer.seemsUp] so. Lost
+   * Whether [server] is still there. Where it does not [seem][DevServer.seemsUp] so, lost
    * connections to one that is are made again, for which the companion gets [timeoutMs].
    */
-  fun recover(server: DevServer, timeoutMs: Long): Boolean =
+  fun isThere(server: DevServer, timeoutMs: Long = limits.connectMs): Boolean =
+      server.seemsUp || recover(server, timeoutMs)
+
+  private fun recover(server: DevServer, timeoutMs: Long): Boolean =
       try {
         val instance = look(server.id)
         if (instance?.isUp != true) false
@@ -140,6 +170,7 @@ internal class ServerConnections(
 
   private companion object {
     const val LOOKS = 3
+    const val LOG_MS = 5_000L
     const val LOOK_PAUSE_MS = 200L
   }
 }

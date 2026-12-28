@@ -337,6 +337,11 @@ Once it is ready, the session goes on when the terminal is closed, and reloads o
 you log out or shut the machine down: Propel itself may end first then, and what has changed in the world
 since the last reload is lost.
 
+A session that is killed itself, by `kill -9` or as the machine runs out of memory, cannot save its world. Its
+server goes on, though, and the next `propel dev` goes on with that one: it saves the world, and whoever is
+online stays. Only if that server is gone or does not answer is what has changed since the last reload lost,
+and the session says so.
+
 Where a session runs already, in a terminal too, `--detach` waits until that one is ready and prints its
 address. So it does no harm to run it once more. It only fails if you give an option that the session was not
 started with, such as another `--port`. It says whether it has started the session: a script should end it

@@ -101,6 +101,9 @@ logic in `buildSrc/`.
     so `--port` and each of the recipe's `network.ports` have a `PortRelay` that outlives the servers.
     `SessionRecord` (`.propel/session.json`) tells other processes, such as `propel dev exec`, which server
     has the plugin, whether a round is under way and why the last one failed (`Problems`).
+    `UnsavedServer` (`.propel/unsaved.json`) names the server whose world is newer than the one here, for the
+    next session: one that was killed has left that server behind, and `LastSession` goes on with it.
+    It must be gone before a server that does not have the whole state yet can go by the same name.
     `LookRequests` has the session look for changes first, once for all who wait, and `SessionRequest`
     is what else it can be asked for: a file in `.propel/`, and then a look. `RunningSession` is that side
     of all three, and `RunningServer` what `exec` adds to it. `SessionLog` (`.propel/session.log`) has all

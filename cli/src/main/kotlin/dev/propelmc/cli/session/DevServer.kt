@@ -35,9 +35,12 @@ internal class DevServer(
    */
   var plan: Plan? = null
 
+  /** The state of a server that this session did not start, but has taken over. */
+  var leftState: DevState? = null
+
   /** The state that this server got, if what it holds may take the place of that. */
   val state: DevState?
-    get() = plan?.state
+    get() = plan?.state ?: leftState
 
   /** What it was restored from. Null until it has been made the session's. */
   var base: BaseSnapshot? = null
@@ -88,8 +91,9 @@ internal class DevServer(
 }
 
 /**
- * Shows a server's log in the terminal, from its restore on. From the beginning if [plugin] was
- * already there: as [StartLog] does it up to [startEnd], and then all of it.
+ * Shows a server's log in the terminal, from its restore on, or from the offset [from]. From the
+ * beginning if [plugin] was already there: as [StartLog] does it up to [startEnd], and then all of
+ * it.
  */
 internal class ServerLog(
     /** The one to ask now: a session connects to Propel again when it has to. */
@@ -98,10 +102,11 @@ internal class ServerLog(
     private val ui: TerminalUI,
     plugin: ProjectMetadata? = null,
     startEnd: Long = 0,
+    from: Long? = null,
 ) : AutoCloseable {
   private val running = RunningLog(::print)
   private val start = plugin?.let { StartLog(it, startEnd, ::show) }
-  @Volatile private var next: Long? = if (start == null) null else 0
+  @Volatile private var next: Long? = if (start == null) from else 0
   private var stream: LogStream = open()
 
   val isRunning: Boolean

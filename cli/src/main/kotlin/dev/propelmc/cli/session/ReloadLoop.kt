@@ -74,7 +74,7 @@ internal class ReloadLoop(
   private val planner = Planner(options.mode, recipe, build)
   private val runs = BuildRuns(ui, build, recipe)
   private val buildNotices = BuildNotices(ui, recipe)
-  private val notices = PluginNotices(ui, host::split, host::logOf)
+  private val notices = PluginNotices(ui, host::split, host.connections::logOf)
   private val news = ServerNews(ui, host, notices)
   private val problems = Problems(ui)
   /** What the next server gets of the world and the data, and what starts over. */
@@ -95,6 +95,9 @@ internal class ReloadLoop(
   private class Delivery(val plan: Plan, val output: BuildCandidate, val began: Long)
 
   private var server: DevServer? = null
+
+  /** As long as the world of [server] is not saved, it is named there. */
+  private val lastSession = LastSession(options.projectDir, ui, host, states)
 
   /** Why the last round left the project's newest code on no server. Null when it runs. */
   val problem: RoundProblem?
@@ -126,15 +129,19 @@ internal class ReloadLoop(
    * plugin: there is nothing that a session could run.
    *
    * If an earlier session has left all that a server needs, one starts while Gradle compiles. It is
-   * used if the build needs that very server, and is gone by the end of the round if not.
+   * used if the build needs that very server, and is gone by the end of the round if not. One that
+   * was killed has left its server as well, which is then this session's until there is another.
    */
   fun start(): PhaseEnd = reload(Changes.NONE)
 
   /** Brings [changes] to the server, or to a new one if there is none. */
   fun reload(changes: Changes): PhaseEnd = round { began ->
     take(changes)
+    takeOver()
     val current = liveServer()
-    if (isFirstRound && options.parallelStart) planner.foresee()?.let(host::startEarly)
+    if (isFirstRound && options.parallelStart && current == null) {
+      planner.foresee()?.let(host::startEarly)
+    }
     val compiled = compile(current, began) ?: return@round PhaseEnd.Waiting
     val next = planner.plan(compiled)
     if (current != null && !changes.force && !states.isToStartOver) {
@@ -256,7 +263,7 @@ internal class ReloadLoop(
    * Looks after the server between two rounds, and prints nothing. False when it is gone: then a
    * round with [reportCrash] follows.
    */
-  fun isServerWell(): Boolean = server?.let(::isThere) ?: true
+  fun isServerWell(): Boolean = server?.let(host.connections::isThere) ?: true
 
   /**
    * Uses the time between two rounds to have made what the next snapshot can do with. Prints
@@ -280,6 +287,7 @@ internal class ReloadLoop(
    */
   fun close(): Boolean {
     host.warmer.cancel()
+    takeOver() // Whoever broke off the start before that has not given up the world.
     val current = server
     server = null
     if (current == null) {
@@ -297,6 +305,7 @@ internal class ReloadLoop(
       } finally {
         isStopped = host.killAll(current)
       }
+      if (isStopped || saved == StateKeeper.Saved.YES) lastSession.leaveNothing()
       if (isStopped) success("Server stopped")
     }
     return saved == StateKeeper.Saved.YES
@@ -311,7 +320,10 @@ internal class ReloadLoop(
     problems.clear()
     try {
       val end = sayingProblems { work(began) }
-      if (end == PhaseEnd.Watching) codeFrom = began
+      if (end == PhaseEnd.Watching) {
+        codeFrom = began
+        server?.let { lastSession.leave(it, began) }
+      }
       return end
     } finally {
       host.discardUnused()
@@ -344,7 +356,7 @@ internal class ReloadLoop(
   /** The server, if it is there. A round may come before [reportCrash] can say that it is not. */
   private fun liveServer(): DevServer? {
     val current = server ?: return null
-    if (isThere(current)) return current
+    if (host.connections.isThere(current)) return current
     ui.warning("The server has stopped unexpectedly")
     dropCrashed()
     return null
@@ -356,20 +368,30 @@ internal class ReloadLoop(
     ui.status("What changed in the world since the last reload is lost")
   }
 
-  private fun isThere(current: DevServer) = current.seemsUp || host.recover(current)
+  /** Has the server of a session that was killed, if there is one and nobody took it over yet. */
+  private fun takeOver() {
+    val left = lastSession.takeOver() ?: return
+    server = left.server
+    codeFrom = left.codeFrom
+  }
 
-  private fun drop(current: DevServer?) {
+  /** The [server] is about to go, and what it has is here or given up. */
+  private fun letGo() {
+    lastSession.leaveNothing()
     server = null
     baseline.reset()
+  }
+
+  private fun drop(current: DevServer?) {
+    letGo()
     if (current == null) host.killAll() else host.kill(current)
   }
 
   /** The snapshot of [current] again, in its place, with whatever else [made] has. */
   private fun swap(current: DevServer, made: BaseSnapshot, delivery: Delivery): PhaseEnd {
     if (!states.handOver(current, delivery.plan)) return PhaseEnd.Waiting
+    letGo()
     base = null
-    server = null
-    baseline.reset()
     val fresh =
         try {
           starting { host.reset(current) }
@@ -416,11 +438,14 @@ internal class ReloadLoop(
       }
     } else if (!states.handOver(server, next)) return PhaseEnd.Waiting
     val old = server.takeIf { found != null }
-    if (found == null) drop(server)
+    if (found == null) drop(server) else letGo()
     base = null
-    server = null
-    baseline.reset()
-    val snapshot = found ?: prepareAlone(next)
+    val snapshot =
+        found
+            ?: run {
+              host.dispose()
+              prepare(next, isBeside = false)
+            }
     val fresh =
         try {
           starting { host.spawn(snapshot, next, old) }
@@ -447,11 +472,6 @@ internal class ReloadLoop(
         }
         null
       }
-
-  private fun prepareAlone(next: Plan): BaseSnapshot {
-    host.dispose()
-    return prepare(next, isBeside = false)
-  }
 
   private fun prepare(next: Plan, isBeside: Boolean): BaseSnapshot {
     val began = System.currentTimeMillis()

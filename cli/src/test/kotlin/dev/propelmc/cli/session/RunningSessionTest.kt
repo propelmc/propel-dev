@@ -415,10 +415,10 @@ internal class RunningSessionTest : AskedSessionTestBase() {
       assertTrue("does not answer" in refusal.problem.message)
       val pid = ProcessHandle.current().pid()
       assertTrue(
-          Regex("or end it with '.* $pid'\\. What").containsMatchIn(refusal.hint),
+          Regex("or end it with '.* $pid'\\. The next").containsMatchIn(refusal.hint),
           refusal.hint,
       )
-      assertTrue("since the last reload is lost" in refusal.hint, refusal.hint)
+      assertTrue("goes on with its server" in refusal.hint, refusal.hint)
     }
     lock.close()
     assertEquals(emptyList<String>(), requests())
@@ -439,7 +439,7 @@ internal class RunningSessionTest : AskedSessionTestBase() {
         write(".propel/session.json", json)
         val hint = refusal { RunningSession(project, 100).now() }.hint
         assertTrue("run in a container or on another machine" in hint, hint)
-        assertTrue("since the last reload is lost" in hint, hint)
+        assertTrue("goes on with its server" in hint, hint)
         assertFalse("$pid" in hint, hint)
       }
     }

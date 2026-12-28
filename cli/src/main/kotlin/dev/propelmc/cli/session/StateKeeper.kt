@@ -217,7 +217,7 @@ internal class StateKeeper(
     val result =
         ui.spin("Saving the world...") {
           val deadline = began + timeoutMs
-          val isThere = current.seemsUp || host.recover(current, timeoutMs)
+          val isThere = host.connections.isThere(current, timeoutMs)
           val companion = current.companion
           if (!isThere || companion == null) TransferResult.ServerExited
           else {
@@ -236,7 +236,8 @@ internal class StateKeeper(
         if (result.value.skipped.isNotEmpty()) {
           ui.warning("Left out, as no other system could read it: ${result.value.skipped.first()}")
         }
-        current.plan?.let { notices.lost(result.value.lost, was = it, next = next ?: it) }
+        // Of one that was taken over, nobody knows any more what it was for.
+        (current.plan ?: next)?.let { notices.lost(result.value.lost, was = it, next = next ?: it) }
         return Saved.YES
       }
       is TransferResult.Failed -> {

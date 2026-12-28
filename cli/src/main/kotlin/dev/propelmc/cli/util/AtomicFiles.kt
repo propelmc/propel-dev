@@ -1,5 +1,6 @@
 package dev.propelmc.cli.util
 
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
@@ -19,4 +20,19 @@ internal fun replaceFile(target: Path, write: (Path) -> Unit) {
   } finally {
     unfinished.deleteIfExists()
   }
+}
+
+private const val ATTEMPTS = 10
+private const val PAUSE_MS = 10L
+
+/** Tries [work] a few times: Windows replaces and deletes no file that somebody is just reading. */
+internal fun patiently(work: () -> Unit) {
+  repeat(ATTEMPTS - 1) {
+    try {
+      return work()
+    } catch (_: IOException) {
+      Thread.sleep(PAUSE_MS)
+    }
+  }
+  work()
 }
