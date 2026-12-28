@@ -423,8 +423,19 @@ It prints what the server logs in answer, also messages that a plugin sends as c
 `--expect` it waits for a line that matches the regular expression and prints that one alone. Use it for
 anything that answers late: without it, the command ends as soon as the log is quiet.
 
-The exit code is 0 as soon as the server has taken the command, also if it says "Unknown command". Only
-`--expect` makes it a check.
+A command that throws an exception fails. Its answer is printed as always, the exception behind it is named,
+and the exit code is 12:
+
+```
+✗ "shop load" threw java.lang.IllegalStateException: no such shop
+```
+
+With `--expect`, a line that matches before the exception still passes. One in its stack trace or after it
+doesn't. An exception that a plugin catches and logs itself doesn't count, nor does one in a task that the
+command starts.
+
+Otherwise the exit code is 0 as soon as the server has taken the command, also if it says "Unknown command".
+Only `--expect` makes it a check.
 
 It meets the plugin as you last saved it, also right after the save: the session looks at the files first,
 and the command waits for the build and the reload that follow. A command that a reload interrupts is sent
@@ -589,7 +600,7 @@ command that has a question ends with 14 and names the option that answers it.
 | `1`          | a bug in Propel Dev, or a check of `propel doctor` that failed                   |
 | `10`         | what `--expect` waits for did not come, or `--timeout` is over                   |
 | `11`         | the server crashed, or could not be made or started, or a download failed; `stop` could not save the world |
-| `12`         | the last save did not build, or the plugin did not load                          |
+| `12`         | the last save did not build, the plugin did not load, or a command of `exec` threw |
 | `13`         | the Propel runtime doesn't answer, is too old or has no room for the server; another session runs here; the port is taken |
 | `14`         | a wrong argument, a `propel.toml` that is refused, or no project or session here |
 | `130`, `143` | stopped by Ctrl-C or `kill` before the end, or a question was answered with no   |

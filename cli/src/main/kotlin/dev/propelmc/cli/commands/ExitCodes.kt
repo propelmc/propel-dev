@@ -36,7 +36,7 @@ internal object ExitCodes {
                   "remote_store_failed",
                   "server_busy",
               ),
-          PLUGIN to setOf("build_failed", "plugin_failed", "plugin_load_failed"),
+          PLUGIN to setOf("build_failed", "plugin_failed", "plugin_load_failed", "command_failed"),
           RUNTIME to
               setOf(
                   "daemon_unreachable",

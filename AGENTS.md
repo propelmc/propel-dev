@@ -134,7 +134,8 @@ logic in `buildSrc/`.
     has the options that every module takes and ends a command that comes to nothing: whoever cannot go
     on throws a `CommandFailed` with one of Propel's error codes, and `ExitCodes` has the exit code for each.
     `failureOf` is how an error of Propel's gets there, by its class and error code alone, never its words.
-    `ExecCommand` **mirrors `propel box exec`**: its JSON is the same, but for `--allow-old`.
+    `ExecCommand` **mirrors `propel box exec`**: its JSON is the same, but for `--allow-old`, and so is
+    how it knows that a command threw (`ThrownByCommand`): by the stack trace, not by any server's words.
 - **`gradle-plugin`** — `id("dev.propelmc")`, which generates `plugin.yml` from a `propel { }` block. Nothing
   here needs it, and no new project has it.
 - **`companion-plugin`** — the Bukkit plugin in the base snapshot. Loads the developer's plugin once
