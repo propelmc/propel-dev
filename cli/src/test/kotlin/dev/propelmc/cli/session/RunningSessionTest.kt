@@ -201,7 +201,7 @@ internal class RunningSessionTest : AskedSessionTestBase() {
     gate.countDown()
     assertEquals("build_failed", other.atRest().problem?.code)
     assertSaid("The server has stopped unexpectedly")
-    assertSaid("What changed in the world since the last reload is lost")
+    assertSaid("What changed in the world since it was last saved is lost")
     assertNotSaid("The next save starts a new server") // As it does when nothing else is going on.
     assertEquals("flush_failed", other.stop().lostWorld?.code)
   }

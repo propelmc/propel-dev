@@ -519,6 +519,8 @@ The README has them for the user, under "Switches for trouble".
   of ones in the carried world, and Paper crashes over that. `:cli:liveTest` checks it.
 - **A pull disables those that build on the plugin, then the plugin, then those it builds on**, so that
   `onDisable` writes what they have in memory. A server that was pulled from is only good for being replaced.
+  A copy of a running server (`RunningCopier`, `RunningCopies`) is the exception: once a minute it takes what is
+  on the disk, and stops, saves and says nothing. So a server that is lost costs what a normal one would.
 - **Only a server whose deploy succeeded is ever pulled from.** One that failed halfway must not
   overwrite the state it was given. Nor does the data of another plugin that did not come up. A
   pull that fails keeps the old server; one that is never

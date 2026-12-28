@@ -251,7 +251,7 @@ internal class StateKeeper(
       }
       TransferResult.TimedOut,
       TransferResult.ServerExited -> {
-        ui.warning("The server did not save its world. What changed since the last reload is lost")
+        ui.warning("The server did not save its world. What changed since the last time is lost")
         isWorldLost = true
         return Saved.LOST
       }

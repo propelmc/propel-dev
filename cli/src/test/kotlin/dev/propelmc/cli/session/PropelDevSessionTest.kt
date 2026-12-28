@@ -535,7 +535,7 @@ internal class PropelDevSessionTest : SessionTestBase() {
     val running = beginAndWatch()
     running.stop()
     assertSaid("The world could not be saved: the disk is full")
-    assertSaid("What changed in the world since the last reload is lost")
+    assertSaid("What changed in the world since it was last saved is lost")
     assertNull(host.live)
   }
 

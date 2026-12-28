@@ -123,7 +123,7 @@ internal class CtrlCTest : SessionTestBase() {
     val crash = { round(WAITING) { host.live!!.end() } }
 
     assertEquals(ExitCodes.CANCELLED, endedByCtrlC(happens = crash))
-    assertSaid("What changed in the world since the last reload is lost")
+    assertSaid("What changed in the world since it was last saved is lost")
     val crashAndAnother = {
       crash()
       round(WATCHING) { save(body = 2) }

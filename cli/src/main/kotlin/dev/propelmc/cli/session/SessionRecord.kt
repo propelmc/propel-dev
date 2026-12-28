@@ -241,7 +241,7 @@ internal data class RoundProblem(
     val WORLD_LOST =
         RoundProblem(
             FLUSH_FAILED,
-            "The session has ended, but what changed in its world since the last reload is lost",
+            "The session has ended, but what changed in its world since it was last saved is lost",
         )
 
     /** For one that was killed, and has left its server to the next one ([UnsavedServer]). */

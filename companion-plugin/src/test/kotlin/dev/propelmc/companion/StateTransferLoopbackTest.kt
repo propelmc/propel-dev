@@ -226,6 +226,22 @@ class StateTransferLoopbackTest {
   }
 
   @Test
+  fun `a server that goes on is copied as its disk is, and saved later all the same`() {
+    aProject()
+    ok(sync.push(scope))
+    refresh()
+    remote("plugins/Sample/config.yml").writeText("a: 2")
+
+    assertTrue(ok(sync.copy(scope)))
+
+    assertEquals("a: 2", File(state, "dev-world/@plugins/Sample/config.yml").readText())
+    assertFalse(ok(sync.copy(scope)), "nothing is new")
+    remote("plugins/Sample/config.yml").writeText("a: 3")
+    ok(sync.pull(scope))
+    assertEquals("a: 3", File(state, "dev-world/@plugins/Sample/config.yml").readText())
+  }
+
+  @Test
   fun `only what the server has changed comes back`() {
     aProject()
     ok(sync.push(scope))

@@ -115,6 +115,7 @@ internal class ReloadLoop(
   /** What was said of snapshots that were made without a test player. */
   private val joinWarnings = mutableSetOf<String>()
 
+  private val copier = RunningCopier(limits)
   private val lane = InstantLane(ui, options.instant)
   private val baseline = BaselineTracker()
   private var isFirstRound = true
@@ -266,10 +267,12 @@ internal class ReloadLoop(
   fun isServerWell(): Boolean = server?.let(host.connections::isThere) ?: true
 
   /**
-   * Uses the time between two rounds to have made what the next snapshot can do with. Prints
-   * nothing, does not wait, and may be called whenever nothing else is to be done.
+   * Uses the time between two rounds to have made what the next snapshot can do with, and to copy
+   * what has changed in the world. Prints nothing, does not wait, and may be called whenever
+   * nothing else is to be done.
    */
   fun useQuietTime() {
+    server?.let(copier::beginIfDue)
     if (server?.state != null) base?.snapshot?.toWarm?.let(host.warmer::begin)
   }
 
@@ -287,6 +290,7 @@ internal class ReloadLoop(
    */
   fun close(): Boolean {
     host.warmer.cancel()
+    copier.stop()
     takeOver() // Whoever broke off the start before that has not given up the world.
     val current = server
     server = null
@@ -300,7 +304,7 @@ internal class ReloadLoop(
       try {
         saved = states.save(current, limits.finalSaveMs)
         if (saved == StateKeeper.Saved.NOT_YET) {
-          warning("What changed in the world since the last reload is lost")
+          warning("What changed in the world since it was last saved is lost")
         }
       } finally {
         isStopped = host.killAll(current)
@@ -317,6 +321,7 @@ internal class ReloadLoop(
    */
   private fun round(work: (began: Long) -> PhaseEnd): PhaseEnd {
     val began = System.currentTimeMillis()
+    copier.stop()
     problems.clear()
     try {
       val end = sayingProblems { work(began) }
@@ -365,7 +370,7 @@ internal class ReloadLoop(
   private fun dropCrashed() {
     drop(server)
     states.isWorldLost = true
-    ui.status("What changed in the world since the last reload is lost")
+    ui.status("What changed in the world since it was last saved is lost")
   }
 
   /** Has the server of a session that was killed, if there is one and nobody took it over yet. */
@@ -520,6 +525,7 @@ internal class ReloadLoop(
       fresh.plan = plan
       lane.confirmFullSwap(baseline, delivery.output, plan.metadata)
       fresh.companion?.sendDeployComplete()
+      copier.started()
       sayWhatIsKept(plan)
     }
     undelivered.clear()

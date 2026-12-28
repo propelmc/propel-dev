@@ -349,12 +349,13 @@ command that is cut off before that, with Ctrl-C or by `timeout`. Only one that 
 `--fresh-world` also starts the world over. `propel dev stop` ends it.
 
 Once it is ready, the session goes on when the terminal is closed, and reloads on every save. Stop it before
-you log out or shut the machine down: Propel itself may end first then, and what has changed in the world
-since the last reload is lost.
+you log out or shut the machine down, as Propel itself may end first then. What is lost with a server that ends
+like that is what a normal one would lose with its machine: Minecraft saves the world every five minutes, and
+once a minute the session copies what is on the server's disk by then, without stopping or slowing anything.
 
 A session that is killed itself, by `kill -9` or as the machine runs out of memory, cannot save its world. Its
 server goes on, though, and the next `propel dev` goes on with that one: it saves the world, and whoever is
-online stays. Only if that server is gone or does not answer is what has changed since the last reload lost,
+online stays. Only if that server is gone or does not answer is what has changed since the last such copy lost,
 and the session says so.
 
 Where a session runs already, in a terminal too, `--detach` waits until that one is ready and prints its

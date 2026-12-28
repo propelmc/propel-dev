@@ -38,6 +38,8 @@ internal class SessionLimits(
     val saveMs: Long = 30_000,
     /** For the same at the end of the session, while somebody waits for their prompt. */
     val finalSaveMs: Long = 15_000,
+    /** Between two copies of the world of a server that goes on. */
+    val copyEveryMs: Long = 60_000,
     /** For everything that happens after Ctrl-C. */
     val shutdownMs: Long = 25_000,
     /** For the server to be ended when [shutdownMs] was not enough. */

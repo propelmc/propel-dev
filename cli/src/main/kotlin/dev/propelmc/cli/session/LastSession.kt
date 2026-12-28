@@ -7,7 +7,7 @@ import java.io.IOException
 
 /**
  * What a session that was killed leaves to this one, and this one to the next should it be killed:
- * the server that has all that happened in the world since the last reload ([UnsavedServer]).
+ * the server that has all that happened in the world since it was last saved ([UnsavedServer]).
  */
 internal class LastSession(
     private val projectDir: File,
@@ -52,7 +52,7 @@ internal class LastSession(
 
   private fun lost(why: String): Left? {
     ui.warning("The last session was killed, and its server $why")
-    ui.status("What changed in the world since the last reload is lost")
+    ui.status("What changed in the world since it was last saved is lost")
     return null
   }
 

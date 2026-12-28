@@ -126,7 +126,7 @@ internal class UnsavedServerTest : SessionTestBase() {
     host.live!!.end()
     beginAndWatch()
     assertSaid("The last session was killed, and its server is gone")
-    assertSaid("What changed in the world since the last reload is lost")
+    assertSaid("What changed in the world since it was last saved is lost")
   }
 
   @Test

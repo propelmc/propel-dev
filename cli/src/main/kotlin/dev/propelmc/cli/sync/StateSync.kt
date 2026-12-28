@@ -82,6 +82,21 @@ internal class StateSync(
     }
   }
 
+  /**
+   * The same from a server that goes on, and is not stopped for it: what its disk has by now. A
+   * server saves its worlds by itself every few minutes. True if anything has changed.
+   */
+  fun copy(scope: SyncScope): TransferResult<Boolean> {
+    val manifest = store.manifest(scope, rereadAll = false)
+    val request =
+        PullDeltaRequest(newRequestId(), scope.world, scope.plugin, manifest, running = true)
+    return companion.pullDelta(request, timeoutMs) { header, bundle ->
+      val isNews = header.changed + header.deleted > 0
+      if (isNews) store.apply(scope, bundle)
+      isNews
+    }
+  }
+
   /** Loads the world that was pushed, or generates it when the project has none yet. */
   fun refreshRequest(world: DevWorld): WorldRefreshRequest {
     val exists = store.hasOverworld(world.name)

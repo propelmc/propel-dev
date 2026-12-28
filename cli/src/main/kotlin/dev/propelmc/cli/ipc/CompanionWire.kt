@@ -40,7 +40,7 @@ internal object CompanionWire {
    * changed data is not kept, version 11 the other plugins that do not run, version 13 those that
    * have data which is not kept.
    */
-  const val PROTOCOL_VERSION = 13
+  const val PROTOCOL_VERSION = 14
 
   const val STATE_SAVING = "saving"
   const val STATE_BUILDING = "building"

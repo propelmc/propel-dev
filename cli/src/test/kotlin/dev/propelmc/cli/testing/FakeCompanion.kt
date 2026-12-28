@@ -159,6 +159,7 @@ internal class FakeCompanion(
           val later = message.getAsJsonArray("waiting").map { it.asJsonObject.get("name").asString }
           "install $now, waiting $later"
         }
+        "pullDelta" -> if (message.get("running")?.asBoolean == true) "copy" else type
         "worldRefresh" -> if (message.has("generation")) "generate" else "refresh"
         else -> type
       }
@@ -226,26 +227,27 @@ internal class FakeCompanion(
    */
   private fun give(out: FakeCompanionSocket, request: PullDeltaRequest) {
     behavior.duringPull()
-    out.reply("filesDelta", request.requestId, behavior.pullProblem) {
-      add("skipped", gson.toJsonTree(behavior.skipped))
-      add("lost", gson.toJsonTree(behavior.lost))
-      add("lostFiles", gson.toJsonTree(behavior.lostFiles))
-    }
-    if (behavior.pullProblem != null) return
     val isShared = { path: String ->
       val root = SyncPaths.rootOf(path)
       isNative || root in sharedRoots || request.manifest.keys.none { SyncPaths.rootOf(it) == root }
     }
     val mine = contents().filterKeys { !it.startsWith("build/") && isShared(it) }
+    val changed = mine.filter { (path, text) ->
+      stampOf(text.byteInputStream()) != request.manifest[path]
+    }
+    val deleted = request.manifest.keys.filter { it !in mine && isShared(it) }
+    out.reply("filesDelta", request.requestId, behavior.pullProblem) {
+      addProperty("changed", changed.size)
+      addProperty("deleted", deleted.size)
+      add("skipped", gson.toJsonTree(behavior.skipped))
+      add("lost", gson.toJsonTree(behavior.lost))
+      add("lostFiles", gson.toJsonTree(behavior.lostFiles))
+    }
+    if (behavior.pullProblem != null) return
     val bytes = ByteArrayOutputStream()
     val bundle = BundleWriter(bytes)
-    for ((path, text) in mine) {
-      if (stampOf(text.byteInputStream()) == request.manifest[path]) continue
-      bundle.file(path, text.byteInputStream())
-    }
-    for (path in request.manifest.keys - mine.keys) {
-      if (isShared(path)) bundle.deleted(path)
-    }
+    for ((path, text) in changed) bundle.file(path, text.byteInputStream())
+    deleted.forEach(bundle::deleted)
     sharedRoots += mine.keys.map(SyncPaths::rootOf)
     bundle.finish()
     out.send(Chunks.encode(request.requestId, bytes.size(), last = true), bytes.toByteArray())

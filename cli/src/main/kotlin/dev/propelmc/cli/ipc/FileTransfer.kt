@@ -20,14 +20,16 @@ internal data class PushFilesRequest(
 
 /**
  * Asks for what has changed on the server (`pullDelta`). [manifest] is what the CLI has, by logical
- * path. The companion saves the world and the players first. Mirror of the companion's
- * `HostPullDeltaRequest`.
+ * path. The companion stops the plugin first, and saves the world and the players. Not so if the
+ * server goes on [running]: then it only gives what is on the disk by now. Mirror of the
+ * companion's `HostPullDeltaRequest`.
  */
 internal data class PullDeltaRequest(
     val requestId: String,
     val worldName: String,
     val pluginName: String,
     val manifest: Map<String, FileStamp>,
+    val running: Boolean = false,
 )
 
 /** Mirror of the companion's `HostTransferStatus`. */
