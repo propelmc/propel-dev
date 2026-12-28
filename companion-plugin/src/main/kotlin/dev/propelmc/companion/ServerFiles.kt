@@ -30,7 +30,20 @@ internal class ServerFiles(
 
   /** The first files are about to be put in place, for a server that plays in [devWorld]. */
   fun filesCome(devWorld: String) {
-    if (snapshots == null) snapshots = entries(devWorld).keys - LISTS
+    if (snapshots != null) return
+    // Another session's plugin may have made a world by the name that this one plays in.
+    val worlds = worldsOfTheServer(devWorld).mapNotNull(::rootAt)
+    snapshots = entries(devWorld).keys + worlds - LISTS
+  }
+
+  /** The reverse of [placeOf]. Null for a [place] that is no root. */
+  private fun rootAt(place: File): String? {
+    val worlds = dimensions?.absoluteFile?.normalize()
+    return when {
+      place.parentFile == serverRoot.absoluteFile.normalize() -> "${SyncPaths.SERVER}/${place.name}"
+      worlds == null || place.parentFile?.parentFile != worlds -> null
+      else -> "${SyncPaths.DIMENSIONS}/${place.parentFile.name}/${place.name}"
+    }
   }
 
   /** Whether the file or directory [root] may be replaced, or is the snapshot's. */
@@ -107,6 +120,9 @@ internal class ServerFiles(
           name.startsWith("hs_err_pid")
 
   companion object {
+    /** What the roots that are for this begin with. */
+    val KINDS = setOf(SyncPaths.SERVER, SyncPaths.DIMENSIONS)
+
     private const val WORLD_OF_WARMUP = WorldRefresher.WARMUP_WORLD_NAME
 
     /** The files that every server has, and yet what is in them is the project's. */

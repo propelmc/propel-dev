@@ -135,7 +135,7 @@ class WorldSyncHandler(
               path.startsWith("$root/") &&
                   root.substringAfter('/').let { it == pluginName || it in dependencies.names }
           SyncPaths.SERVER,
-          SyncPaths.DIMENSIONS -> files.mayBe(root)
+          SyncPaths.DIMENSIONS -> true // This server may still have no use for it.
           else -> path == SyncPaths.OPS || path == SyncPaths.LEVEL_DAT
         }
     if (!allowed) throw IOException("no place for \"$path\" in this server")
@@ -172,15 +172,20 @@ class WorldSyncHandler(
     if (SyncPaths.BUILD in roots) {
       move(File(unpacked.directory, SyncPaths.BUILD), File(state, SyncPaths.BUILD))
     }
-    shared += roots - placeServerFiles(roots.filter(files::mayBe), unpacked.directory)
+    shared += roots - placeServerFiles(roots, unpacked.directory)
   }
 
-  /** Puts those of [roots] in place that the snapshot has none of, and answers the others. */
-  private fun placeServerFiles(roots: List<String>, from: File): Set<String> {
-    val (ours, snapshots) = roots.partition(files::isProjects)
+  /**
+   * Puts those of [roots] in place that are the project's beside its world and `plugins`, and
+   * answers those that are not in this server. The CLI keeps them for one where they are: what a
+   * kind of server has of its own differs, and so do the worlds that it plays in.
+   */
+  private fun placeServerFiles(roots: Set<String>, from: File): Set<String> {
+    val beside = roots.filter { it.substringBefore('/') in ServerFiles.KINDS }
+    val (ours, others) = beside.partition { files.mayBe(it) && files.isProjects(it) }
     ours.forEach { move(File(from, it), files.placeOf(it)) }
     if (ours.any(ServerFiles.LISTS::contains)) lists.read()
-    return snapshots.toSet()
+    return others.toSet()
   }
 
   /**
@@ -353,7 +358,7 @@ class WorldSyncHandler(
       val delta = Delta(request.manifest, BundleWriter(out))
       places.roots.forEach { delta.add(places.find(it)) }
       places.contents.forEach(delta::add)
-      delta.finish(request, places.covered, start)
+      delta.answer(request, places.covered, start)
     }
   }
 
@@ -426,6 +431,7 @@ class WorldSyncHandler(
     stop.plugins(dependencies.stopOrder(name))
     stop.players()
     server.savePlayers()
+    stop.sharedVehicles()
     lists.finishWriting()
     return saveWorlds().also { stop.shutdownHooks() }
   }
@@ -469,17 +475,18 @@ class WorldSyncHandler(
   /** The roots of these [paths] that this server gives back, of what the CLI has [known]. */
   private fun coveredBy(paths: Set<String>, native: Boolean, known: Set<String>): Set<String> {
     // One of these that is not here any more was deleted, if it ever was here.
-    val gone = known.map(SyncPaths::rootOf).filter { files.mayBe(it) && (native || it in shared) }
-    val roots = (paths.map(SyncPaths::rootOf) + gone).toSet()
-    return if (native) roots else roots.filterTo(mutableSetOf()) { isOurs(it, known) }
+    val roots = known.mapTo(mutableSetOf(), SyncPaths::rootOf)
+    val gone = roots.filter { files.mayBe(it) && (native || it in shared) }
+    val here = (paths.map(SyncPaths::rootOf) + gone).toSet()
+    return if (native) here else here.filterTo(mutableSetOf()) { isOurs(it, roots) }
   }
 
   /**
    * Whether this server's files of [root] go on from the CLI's: it got them from there, or the CLI
-   * has none. Otherwise a push went wrong, and what is here must not replace what is there.
+   * has none among its [known] roots. Otherwise a push went wrong, and what is here must not
+   * replace what is there.
    */
-  private fun isOurs(root: String, known: Set<String>): Boolean =
-      root in shared || known.none { SyncPaths.rootOf(it) == root }
+  private fun isOurs(root: String, known: Set<String>): Boolean = root in shared || root !in known
 
   /** Null when there is none to make it from. The dev world is worth saving without it. */
   private fun levelDatOf(world: World): ByteArray? {

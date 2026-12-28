@@ -1,6 +1,5 @@
 package dev.propelmc.companion
 
-import dev.propelmc.companion.sync.stampOf
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -9,14 +8,13 @@ import org.junit.jupiter.api.Test
 internal class RunningCopiesTest : WorldSyncTestBase() {
 
   private fun copy(vararg manifest: Pair<String, String>): HostFilesDelta {
-    val stamps = manifest.toMap().mapValues { stampOf(it.value.byteInputStream()) }
-    sync.handlePull(HostPullDeltaRequest("c", "dev", "MyPlugin", stamps, running = true))
+    val header = pull(*manifest, running = true)
     assertEquals(
         emptyList<String>(),
         file(".propel-dev").list().orEmpty().filter { it.startsWith("copy") },
         "nothing of it stays behind",
     )
-    return ipc.deltas.last()
+    return header
   }
 
   /** A world needs one, or it is none. */

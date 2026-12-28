@@ -57,7 +57,7 @@ internal class ServerFilesTest : WorldSyncTestBase() {
   }
 
   @Test
-  fun `what every server has is no part of it, and refused`() {
+  fun `what every server has is no part of it, and what another kind has is left to the CLI`() {
     push("plugins/MyPlugin/a.yml" to "a")
     val servers =
         listOf("server.properties", "logs/latest.log", "ops.json", ".cache/x", "paper.jar")
@@ -67,7 +67,10 @@ internal class ServerFilesTest : WorldSyncTestBase() {
 
     assertEquals(emptyMap<String, String>(), pulled())
     for (path in servers) {
-      assertTrue(push("server/$path" to "x").message!!.contains("no place for"), path)
+      assertEquals(HostTransferStatus.OK, push("server/$path" to "x").status, path)
+      assertEquals("the server's", file(path).readText())
+      pull("server/$path" to "x")
+      assertEquals(emptyList<String>(), ipc.deleted, "$path is still the CLI's")
     }
   }
 
@@ -140,6 +143,32 @@ internal class ServerFilesTest : WorldSyncTestBase() {
     assertEquals(mapOf("dimensions/minecraft/arena/region/r.0.0.mca" to "arena"), pulled())
     assertTrue("arena" in server.saved, "${server.saved}")
     assertFalse("_propel_void" in server.saved)
+  }
+
+  @Test
+  fun `one by the name of the world that is played in now stays with the CLI`() {
+    for (modern in listOf(false, true)) {
+      start(modern)
+      val root = if (modern) "dimensions/minecraft/dev" else "server/dev"
+
+      assertEquals(HostTransferStatus.OK, push("$root/region/r.mca" to "arena").status)
+
+      assertFalse(file(".").walk().any { it.name == "r.mca" }, "modern: $modern")
+      loadDevWorld()
+      pull("$root/region/r.mca" to "arena")
+      assertEquals(emptyMap<String, String>(), pulled())
+      assertEquals(emptyList<String>(), ipc.deleted)
+    }
+  }
+
+  @Test
+  fun `worlds of 26 stay with the CLI while an older server runs`() {
+    val world = "dimensions/minecraft/arena/region/r.mca" to "arena"
+
+    assertEquals(HostTransferStatus.OK, push(world).status)
+
+    pull(world)
+    assertEquals(emptyList<String>(), ipc.deleted)
   }
 
   @Test

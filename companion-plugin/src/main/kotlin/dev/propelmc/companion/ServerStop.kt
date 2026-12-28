@@ -1,10 +1,12 @@
 package dev.propelmc.companion
 
+import dev.propelmc.companion.host.fieldsOf
 import java.lang.reflect.Field
 import java.util.logging.Level
 import java.util.logging.Logger
 import org.bukkit.Server
 import org.bukkit.Statistic
+import org.bukkit.entity.Entity
 import org.bukkit.entity.Player
 import org.bukkit.event.inventory.InventoryCloseEvent
 import org.bukkit.plugin.Plugin
@@ -26,6 +28,9 @@ internal class ServerStop(
 ) {
   private val stopped = mutableSetOf<Plugin>()
 
+  /** Who was counted as having left. This server may be saved more than once. */
+  private var left = emptyList<Player>()
+
   /**
    * Disables the plugins of these [names] in this order, so that the `onDisable` of each saves what
    * it only has in memory, and waits for their last tasks.
@@ -37,9 +42,9 @@ internal class ServerStop(
 
   private fun stopPlugin(name: String, deadline: Long) {
     val plugin = server.pluginManager.getPlugin(name) ?: return
+    stopped += plugin // Also one that has disabled itself: its hooks are still to run.
     if (!plugin.isEnabled) return
     server.pluginManager.disablePlugin(plugin)
-    stopped += plugin
     // What it saves on other threads is not stopped with it, and would be cut short.
     while (server.scheduler.activeWorkers.any { it.owner == plugin }) {
       if (System.currentTimeMillis() >= deadline) {
@@ -52,6 +57,7 @@ internal class ServerStop(
 
   /** Ends whatever the players are in the middle of, before they and their worlds are saved. */
   fun players() {
+    left = left.filter { it.isOnline }
     for (player in server.onlinePlayers) {
       try {
         endActionsOf(player)
@@ -62,23 +68,51 @@ internal class ServerStop(
   }
 
   private fun endActionsOf(player: Player) {
-    val handle = handleOf(player)
-    val isLeaving = handle?.let { fieldOf(it, "disconnected") }
     // Only who leaves drops what is in their hands. Others get it back into the inventory.
-    whileTrue(isLeaving, handle) {
+    whileTrue(handleOf(player), "disconnected") {
       player.eject()
       if (player.isSleeping) player.wakeup(false)
       // Also without an open one: that is the crafting grid of their own.
       player.closeInventory(InventoryCloseEvent.Reason.DISCONNECT)
     }
-    player.incrementStatistic(Statistic.LEAVE_GAME)
+    if (left.none { it === player }) player.incrementStatistic(Statistic.LEAVE_GAME)
+    left += player
   }
+
+  /**
+   * To be called once the players are saved. A vehicle is saved with the player who is alone in it,
+   * and with nobody if there are more. As they leave one after the other, the last one is alone.
+   * The others stay where they were saved, as some ways to save a world save its players again.
+   */
+  fun sharedVehicles() {
+    val riders = server.onlinePlayers.filter { it.vehicle != null }.groupBy { outermostOf(it) }
+    for (shared in riders.values.filter { it.size > 1 }) {
+      for (player in shared.dropLast(1)) {
+        val place = player.location
+        // Minecraft saves a rider in the middle of the vehicle, as high as they sit.
+        player.vehicle?.location?.let { place.set(it.x, place.y, it.z) }
+        player.leaveVehicle()
+        player.teleport(place)
+      }
+      shared.last().saveData()
+    }
+  }
+
+  private fun outermostOf(rider: Entity): Entity = generateSequence(rider) { it.vehicle }.last()
 
   /**
    * Runs the shutdown hooks of the plugins that were [stopped][plugins], which some databases close
    * their files in. The JVM comes to them last, but this one never does.
    */
-  fun shutdownHooks() = asStopping {
+  fun shutdownHooks() {
+    try {
+      asStopping(::runHooks)
+    } catch (@Suppress("TooGenericExceptionCaught") e: Exception) { // The state is worth more.
+      logger.log(Level.WARNING, "Could not run the shutdown hooks of the plugins", e)
+    }
+  }
+
+  private fun runHooks() {
     val ours = stopped.mapTo(mutableSetOf()) { it.javaClass.classLoader }
     val others = server.pluginManager.plugins.map { it.javaClass.classLoader }.toSet() - ours
     hooks.runExceptOf(others + server.javaClass.classLoader, HOOKS_MS)?.let {
@@ -87,12 +121,11 @@ internal class ServerStop(
   }
 
   /** Plugins ask `isStopping()` whether they are disabled for good. */
-  private fun <T> asStopping(work: () -> T): T {
-    val minecraft = handleOf(server)
-    return whileTrue(minecraft?.let { fieldOf(it, "hasStopped") }, minecraft, work)
-  }
+  private fun <T> asStopping(work: () -> T): T = whileTrue(handleOf(server), "hasStopped", work)
 
-  private fun <T> whileTrue(field: Field?, owner: Any?, work: () -> T): T {
+  /** Does [work] while the [flag] of [owner] is set, where it has one. */
+  private fun <T> whileTrue(owner: Any?, flag: String, work: () -> T): T {
+    val field = owner?.let { fieldOf(it, flag) }
     if (field == null || field.getBoolean(owner)) return work()
     field.setBoolean(owner, true)
     try {
@@ -111,8 +144,7 @@ internal class ServerStop(
       }
 
   private fun fieldOf(owner: Any, name: String): Field? =
-      generateSequence<Class<*>>(owner.javaClass) { it.superclass }
-          .flatMap { it.declaredFields.asSequence() }
+      fieldsOf(owner)
           .firstOrNull { it.name == name && it.type == Boolean::class.javaPrimitiveType }
           ?.takeIf { it.trySetAccessible() }
 

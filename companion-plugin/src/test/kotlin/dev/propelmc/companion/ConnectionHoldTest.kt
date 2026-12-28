@@ -40,7 +40,7 @@ class ConnectionHoldTest {
     val channels = mutableListOf<Channel>()
 
     override fun afterInitChannel(channel: Channel) {
-      check(!fails) { "made to" }
+      if (fails) throw NoSuchMethodError("made for another version")
       channels += channel
     }
   }
@@ -175,23 +175,20 @@ class ConnectionHoldTest {
   }
 
   @Test
-  fun `one who left does not come back, and a plugin that fails keeps nobody out`() {
+  fun `one who left does not come back, and a plugin that fails keeps out the others`() {
     latch.observe(1, pending = true)
     val (gone, stays) = connect() to connect()
     gone.send(login("Alice"))
     stays.send(login("Bob"))
     stays.until("held") { latch.held == 2 }
-    val late = Translator()
     listen("broken", Translator(fails = true))
-    listen("late", late)
     gone.close()
 
     latch.complete()
 
-    stays.until("let in") { stays.pipeline().get("propel-dev-hold") == null }
+    stays.until("closed, as in any server") { !stays.isOpen }
     gone.runPendingTasks()
-    assertEquals(0, gone.arrived().size)
-    assertEquals(listOf<Channel>(stays), late.channels)
+    assertEquals(0, gone.arrived().size + stays.arrived().size)
   }
 
   @Test

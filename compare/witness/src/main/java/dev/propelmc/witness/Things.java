@@ -181,11 +181,14 @@ final class Things {
                 }
                 player.sleep(foot.getRelative(((Bed) foot.getBlockData()).getFacing()).getLocation(), true);
             }
-            case "Erin_boats" -> {
+            case "Erin_boats", "Gina_shares" -> {
                 var boat = world.spawn(place, org.bukkit.entity.boat.OakChestBoat.class);
                 boat.getInventory().addItem(new ItemStack(Material.IRON_INGOT, 9));
                 boat.addPassenger(player);
             }
+            // Who comes with somebody else: of a vehicle with two, each server has to give one back.
+            case "Hugo_joins" -> Objects.requireNonNull(Objects.requireNonNull(
+                    Bukkit.getPlayerExact("Gina_shares")).getVehicle()).addPassenger(player);
             default -> {}
         }
     }

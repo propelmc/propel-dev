@@ -11,13 +11,14 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
 /** Files that somebody writes to while they are copied. */
-internal class RunningCopyTest {
+internal class SteadyCopyTest {
 
   @TempDir lateinit var temp: File
   private val data
     get() = File(temp, "data")
 
-  private val copy = RunningCopy(pauseMs = 1)
+  private val copy = SteadyCopy(pauseMs = 1) { room }
+  private var room = Long.MAX_VALUE
   private var takes = 0
 
   private fun write(name: String, text: String) =
@@ -123,6 +124,17 @@ internal class RunningCopyTest {
     Files.setLastModifiedTime(file.toPath(), now)
 
     assertEquals(mapOf("p/a" to "new"), take("p/a" to "old"))
+  }
+
+  @Test
+  fun `files that there is no room for are left alone, and what was copied of them is gone`() {
+    write("a", "12345")
+    write("b", "12345")
+    room = 9
+
+    assertNull(take())
+    assertEquals(emptyList<String>(), temp.list().orEmpty().filter { it.startsWith("copy") })
+    assertEquals(mapOf("p/a" to null, "p/b" to "12345"), take("p/a" to "12345"))
   }
 
   @Test

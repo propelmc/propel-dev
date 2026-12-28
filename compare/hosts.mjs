@@ -174,17 +174,15 @@ export class Box {
     return run(this.box[0], [...this.box.slice(1), ...args], LARGE);
   }
 
-  async #findPort() {
-    const boxes = JSON.parse((await this.#propel('ls', '--json')).stdout);
-    const found = JSON.stringify(boxes.boxes?.find(it => it.name === this.#box) ?? boxes);
-    this.port = Number(/(?:127\.0\.0\.1|localhost):(\d+)/.exec(found)?.[1]);
-    if (!this.port) throw new Error(`no address of the box in ${found}`);
+  /** Starts it with [args], which says where it is. */
+  async #begin(...args) {
+    const { instance } = JSON.parse((await this.#propel('start', ...args, '--name', this.#box, '--json')).stdout);
+    this.port = Number(instance.address.split(':').at(-1));
   }
 
   async start() {
     await this.stop();
-    await this.#propel('start', '--recipe', this.project, '--plugin', this.jar, '--name', this.#box);
-    await this.#findPort();
+    await this.#begin('--recipe', this.project, '--plugin', this.jar);
   }
 
   async command(text) {
@@ -194,8 +192,7 @@ export class Box {
   async restart() {
     this.#before = await this.log();
     await this.#propel('snapshot', this.#box, '--name', this.#saved, '--stop', '--yes');
-    await this.#propel('start', '--from', this.#saved, '--name', this.#box);
-    await this.#findPort();
+    await this.#begin('--from', this.#saved);
   }
 
   async stop() {

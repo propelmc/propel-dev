@@ -1,35 +1,11 @@
 package dev.propelmc.companion
 
+import dev.propelmc.companion.host.FreeMemory
 import dev.propelmc.companion.sync.BundleWriter
 import dev.propelmc.companion.sync.Delta
-import dev.propelmc.companion.sync.Found
-import dev.propelmc.companion.sync.RunningCopy
-import dev.propelmc.companion.sync.SyncPaths
-import dev.propelmc.companion.sync.messageOf
+import dev.propelmc.companion.sync.SteadyCopy
 import java.io.File
 import java.nio.file.Files
-
-/** Where all is that a pull gives to the CLI, by logical path. */
-internal class Places(
-    private val directories: Map<String, File>,
-    private val mayBeLinks: Set<String>,
-    /** What is made for the pull, and not a file that is copied. */
-    val contents: Map<String, ByteArray>,
-    /** The roots that this server gives back. */
-    val covered: Set<String>,
-) {
-  /** Those of the [directories]. */
-  val roots = directories.keys.map(SyncPaths::rootOf).distinct()
-
-  /** What there is of [root] now. */
-  fun find(root: String) =
-      Found().apply {
-        for ((path, place) in directories) {
-          if (SyncPaths.rootOf(path) != root) continue
-          if (path in mayBeLinks) add(path, place.toPath()) else addTree(path, place.toPath())
-        }
-      }
-}
 
 /**
  * Copies the state out of a server that goes on, on a [background] thread. The CLI asks for it
@@ -43,7 +19,7 @@ internal class RunningCopies(
   /** The request that a copy is being made for. */
   @Volatile private var current: String? = null
 
-  private val copy = RunningCopy()
+  private val copy = SteadyCopy(room = ::room)
 
   /** Has the one that is being made end early: nobody waits for it any more. */
   fun stop() {
@@ -101,45 +77,22 @@ internal class RunningCopies(
           directory.deleteRecursively()
         }
         places.contents.forEach(delta::add)
-        delta.finish(request, places.covered - busy, start)
+        delta.answer(request, places.covered - busy, start)
       }
 
-  private companion object {
-    const val GIVEN_UP = "nobody waits for this copy any more"
+  /**
+   * What the copies of a root may take. They are in the VM's memory, as all files of the server
+   * are, and are there twice as they get into the bundle. Whoever plays there needs the rest.
+   */
+  private fun room(): Long {
+    val onDisk = Files.getFileStore(state.toPath()).usableSpace
+    val inMemory = FreeMemory.mib()?.let { it * BYTES_IN_MIB } ?: onDisk
+    return minOf(onDisk, inMemory) / SHARE
   }
-}
 
-/** Finishes this one and its bundle, of which the roots [covered] are complete. */
-internal fun Delta.finish(
-    request: HostPullDeltaRequest,
-    covered: Set<String>,
-    start: Long,
-): HostFilesDelta {
-  val deleted = finish(covered)
-  return HostFilesDelta(
-      requestId = request.requestId,
-      status = HostTransferStatus.OK,
-      changed = changed,
-      deleted = deleted,
-      durationMs = System.currentTimeMillis() - start,
-      skipped = skipped,
-  )
-}
-
-internal fun HostPullDeltaRequest.failed(start: Long, e: Exception) =
-    HostFilesDelta(
-        requestId = requestId,
-        status = HostTransferStatus.FAILED,
-        durationMs = System.currentTimeMillis() - start,
-        message = messageOf(e),
-    )
-
-/** Sends [bundle] after [header] unless that says that it failed. */
-internal fun CompanionIpc.sendAndDelete(header: HostFilesDelta, bundle: File) {
-  try {
-    val isOk = header.status == HostTransferStatus.OK
-    sendFilesDelta(header, bundle.takeIf { isOk && it.exists() })
-  } finally {
-    bundle.delete()
+  private companion object {
+    const val BYTES_IN_MIB = 1L shl 20
+    const val SHARE = 4
+    const val GIVEN_UP = "nobody waits for this copy any more"
   }
 }

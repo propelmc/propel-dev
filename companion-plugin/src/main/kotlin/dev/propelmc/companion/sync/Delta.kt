@@ -59,7 +59,7 @@ internal class Delta(private val known: Map<String, FileStamp>, private val bund
 
   private fun addFile(path: String, file: Path) {
     val before = known[path]
-    if (before != null) {
+    if (before != null && before.size == sizeOf(file)) {
       val stream = openIfPresent(file) ?: return
       if (stream.use(::stampOf) == before) {
         seen += path
@@ -79,11 +79,12 @@ internal class Delta(private val known: Map<String, FileStamp>, private val bund
     changed++
   }
 
-  /** [path] is as it was, or its new content is in [copy]. */
+  /** [path] is as it was, or its new content is in [copy], which is gone after this. */
   fun addCopy(path: String, copy: Path?) {
     seen += path
     if (copy == null) return
     Files.newInputStream(copy).use { bundle.file(path, it) }
+    Files.delete(copy)
     changed++
   }
 
@@ -94,6 +95,14 @@ internal class Delta(private val known: Map<String, FileStamp>, private val bund
     bundle.finish()
     return deleted.size
   }
+
+  /** Null if it is gone, which is for [openIfPresent] to find. */
+  private fun sizeOf(file: Path): Long? =
+      try {
+        Files.size(file)
+      } catch (_: NoSuchFileException) {
+        null
+      }
 
   private fun openIfPresent(file: Path): InputStream? =
       try {

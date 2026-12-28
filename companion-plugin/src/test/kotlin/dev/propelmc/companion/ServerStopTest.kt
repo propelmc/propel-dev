@@ -2,6 +2,7 @@ package dev.propelmc.companion
 
 import org.bukkit.Material
 import org.bukkit.Statistic
+import org.bukkit.entity.Boat
 import org.bukkit.inventory.ItemStack
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -43,6 +44,36 @@ internal class ServerStopTest : WorldSyncTestBase() {
     pull()
 
     assertFalse(isOpenAtTheSave)
+    assertEquals(1, player.getStatistic(Statistic.LEAVE_GAME))
+  }
+
+  @Test
+  fun `of those who share a vehicle, the last one is saved with it`() {
+    val saved = mutableListOf<Pair<String, Int>>()
+    val boat = server.addSimpleWorld("sea").spawn(server.worlds[0].spawnLocation, Boat::class.java)
+    val riders =
+        listOf("Alice", "Bob").map { name ->
+          object : PlayerMock(server, name) {
+            override fun saveData() {
+              saved += name to boat.passengers.size
+            }
+          }
+        }
+    riders.forEach(server::addPlayer)
+    riders.forEach { boat.addPassenger(it) }
+
+    pull()
+
+    assertEquals(listOf("Bob" to 1), saved)
+    assertEquals(boat.location, riders[0].location, "where Alice sat")
+  }
+
+  @Test
+  fun `whoever stays for a second save has left only once`() {
+    val player = server.addPlayer()
+
+    repeat(2) { pull() }
+
     assertEquals(1, player.getStatistic(Statistic.LEAVE_GAME))
   }
 

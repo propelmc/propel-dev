@@ -8,6 +8,7 @@ import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.FileTime
 import java.util.zip.CRC32
+import java.util.zip.CheckedInputStream
 
 /**
  * Copies files that the server may be writing to. Each root is taken as it was at one moment, as a
@@ -17,7 +18,13 @@ import java.util.zip.CRC32
  * Remembers what was in the files that have not been touched since, so that a world is only read
  * once. Used by one thread at a time.
  */
-internal class RunningCopy(private val pauseMs: Long = PAUSE_MS) {
+internal class SteadyCopy(
+    private val pauseMs: Long = PAUSE_MS,
+    /**
+     * How many bytes the copies of a root may take: they are where the server has its own files.
+     */
+    private val room: () -> Long,
+) {
   private data class Seen(val size: Long, val time: FileTime)
 
   private class Known(val seen: Seen, val stamp: FileStamp)
@@ -26,8 +33,8 @@ internal class RunningCopy(private val pauseMs: Long = PAUSE_MS) {
 
   /**
    * What [find] finds, compared to [known]: with a copy in [directory] for each file that differs,
-   * and null for one that doesn't. Null in all if the files change all the time. Calls [goOn]
-   * before each one, which ends this if it throws.
+   * and null for one that doesn't. Null in all if the files change all the time, or there is no
+   * [room] for the copies. Calls [goOn] before each one, which ends this if it throws.
    */
   fun take(
       known: Map<String, FileStamp>,
@@ -38,8 +45,9 @@ internal class RunningCopy(private val pauseMs: Long = PAUSE_MS) {
     repeat(TRIES) { attempt ->
       if (attempt > 0) Thread.sleep(pauseMs)
       val before = lookAt(find())
-      val copies = copy(before, known, File(directory, "$attempt"), goOn)
+      val copies = copy(before, known, directory, goOn)
       if (copies != null && lookAt(find()) == before) return copies
+      directory.deleteRecursively() // Never two attempts at a time.
     }
     return null
   }
@@ -55,7 +63,7 @@ internal class RunningCopy(private val pauseMs: Long = PAUSE_MS) {
         null
       }
 
-  /** Null when a file has gone meanwhile. */
+  /** Null when a file is not as it was any more, or they are too much. */
   private fun copy(
       files: Map<String, Pair<Path, Seen?>>,
       known: Map<String, FileStamp>,
@@ -63,23 +71,20 @@ internal class RunningCopy(private val pauseMs: Long = PAUSE_MS) {
       goOn: () -> Unit,
   ): Map<String, Path?>? {
     val copies = linkedMapOf<String, Path?>()
+    var left = room()
     for ((path, at) in files) {
       goOn()
       val (file, seen) = at
-      if (seen == null) return null
+      seen ?: return null
       val before = known[path]
       if (before != null && stamps[file]?.takeIf { it.seen == seen }?.stamp == before) {
         copies[path] = null
         continue
       }
       val copy = File(directory, "${copies.size}").toPath()
-      val stamp =
-          try {
-            before?.takeIf { it == Files.newInputStream(file, NOFOLLOW_LINKS).use(::stampOf) }
-                ?: copyTo(copy, file)
-          } catch (_: NoSuchFileException) {
-            return null
-          }
+      val stamp = readOrCopy(file, seen, before, copy, left)
+      if (stamp == null || seen(file) != seen) return null
+      if (stamp != before) left -= stamp.size
       // A clock with coarse steps may not tell one that is written to right after this.
       if (System.currentTimeMillis() - seen.time.toMillis() > SETTLED_MS) {
         stamps[file] = Known(seen, stamp)
@@ -89,23 +94,30 @@ internal class RunningCopy(private val pauseMs: Long = PAUSE_MS) {
     return copies
   }
 
+  /** What is in [file], and unless that is as [before], a [copy] of it if there is room [left]. */
+  private fun readOrCopy(
+      file: Path,
+      seen: Seen,
+      before: FileStamp?,
+      copy: Path,
+      left: Long,
+  ): FileStamp? =
+      try {
+        before?.takeIf { it.size == seen.size && it == read(file) }
+            ?: if (seen.size > left) null else copyTo(copy, file)
+      } catch (_: NoSuchFileException) {
+        null
+      }
+
+  private fun read(file: Path) = Files.newInputStream(file, NOFOLLOW_LINKS).use(::stampOf)
+
   private fun copyTo(copy: Path, file: Path): FileStamp {
     Files.createDirectories(copy.parent)
-    val crc = CRC32()
-    var size = 0L
-    val buffer = ByteArray(BUFFER)
     Files.newInputStream(file, NOFOLLOW_LINKS).use { input ->
-      Files.newOutputStream(copy).use { output ->
-        while (true) {
-          val count = input.read(buffer)
-          if (count < 0) break
-          output.write(buffer, 0, count)
-          crc.update(buffer, 0, count)
-          size += count
-        }
-      }
+      val read = CheckedInputStream(input, CRC32())
+      val size = Files.newOutputStream(copy).use { read.copyTo(it, BUFFER) }
+      return FileStamp(size, read.checksum.value)
     }
-    return FileStamp(size, crc.value)
   }
 
   private companion object {

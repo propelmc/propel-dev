@@ -70,12 +70,15 @@ class ConnectionHold(
 
     private fun letIn(context: ChannelHandlerContext) {
       if (context.isRemoved) return // They left.
-      for (listener in listeners.all().filter { now -> told.none { it === now } }) {
-        try {
-          listeners.tell(listener, context.channel())
-        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
-          logger.log(Level.WARNING, "$listener failed on a player's connection", e)
-        }
+      try {
+        val late = listeners.all().filter { now -> told.none { it === now } }
+        late.forEach { listeners.tell(it, context.channel()) }
+      } catch (@Suppress("TooGenericExceptionCaught") e: Throwable) {
+        // As in a normal server, where nobody would get in: a plugin made for another version fails
+        // with an Error, and has left the connection half done.
+        logger.log(Level.WARNING, "A plugin failed on a player's connection, which ends it", e)
+        context.close()
+        return
       }
       readOn(context)
       context.channel().config().isAutoRead = true

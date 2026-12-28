@@ -53,6 +53,22 @@ class ShutdownHooksTest {
   }
 
   @Test
+  fun `one that its plugin has run itself does not keep the others from running`() {
+    val ran = CopyOnWriteArrayList<String>()
+    plugin { ran += "first" }
+        .hook
+        .apply {
+          start()
+          join()
+        }
+    plugin { ran += "second" }
+
+    assertNull(hooks.runExceptOf(emptySet(), timeoutMs = 5_000))
+
+    assertEquals(listOf("first", "second"), ran)
+  }
+
+  @Test
   fun `one that takes too long is named`() {
     val end = CountDownLatch(1)
     val slow = plugin { end.await() }.hook.apply { name = "slow" }

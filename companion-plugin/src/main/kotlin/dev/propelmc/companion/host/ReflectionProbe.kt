@@ -319,9 +319,6 @@ private constructor(
           .firstNotNullOfOrNull(PaperDependencyTree::of)
     }
 
-    private fun fieldsOf(owner: Any): Sequence<Field> =
-        classesOf(owner).flatMap { it.declaredFields.asSequence() }
-
     /** Every non-null object a field of [owner] refers to; an inaccessible field is skipped. */
     private fun fieldValues(owner: Any): Sequence<Any> =
         fieldsOf(owner)
@@ -480,6 +477,10 @@ class PaperDependencyTree private constructor(private val tree: Any, private val
     }
   }
 }
+
+/** The fields of [owner], whatever class of its own declares them. */
+internal fun fieldsOf(owner: Any): Sequence<Field> =
+    classesOf(owner).flatMap { it.declaredFields.asSequence() }
 
 /** The class of [any], and all that it extends. */
 private fun classesOf(any: Any): Sequence<Class<*>> =

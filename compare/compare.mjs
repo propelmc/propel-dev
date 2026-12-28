@@ -17,7 +17,7 @@ import { known } from './known.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WORK = path.join(HERE, 'build');
 const PROJECT = path.join(HERE, 'witness');
-const PLAYERS = ['Alice_rides', 'Bob_carries', 'Carol_crafts', 'Dave_sleeps', 'Erin_boats'];
+const PLAYERS = ['Alice_rides', 'Bob_carries', 'Carol_crafts', 'Dave_sleeps', 'Erin_boats', 'Gina_shares', 'Hugo_joins'];
 // Has an older Minecraft, which takes ViaVersion, and never leaves: they're back as soon as the next server lets them.
 const STAYS = 'Frank_stays';
 const JAR = path.join(PROJECT, 'build/libs/witness-1.jar');

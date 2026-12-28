@@ -1,6 +1,5 @@
 package dev.propelmc.companion.sync
 
-import com.google.gson.JsonParser
 import java.io.File
 import java.io.IOException
 import java.lang.reflect.InvocationTargetException
@@ -24,18 +23,19 @@ internal class PlayerLists(
 ) {
   fun read() {
     server.reloadWhitelist()
-    reflecting {
+    reflecting("Could not read who is known to the server") {
       val players = call(call(server, "getServer"), "getPlayerList")
-      for (list in listOf("getBans", "getIpBans")) call(players, list).let { call(it, "load") }
+      for (list in listOf("getBans", "getIpBans")) get(call(players, list), "load")
       remember(names(), File(serverRoot, USER_CACHE))
     }
   }
 
   /** The server writes who was here on another thread, a moment after they came. */
-  fun finishWriting() = reflecting {
-    val names = names()
-    names.javaClass.getMethod("save", Boolean::class.javaPrimitiveType).invoke(names, false)
-  }
+  fun finishWriting() =
+      reflecting("The server could not write who it knows") {
+        val names = names()
+        names.javaClass.getMethod("save", Boolean::class.javaPrimitiveType).invoke(names, false)
+      }
 
   /** Whoever `getOfflinePlayerIfCached` knows. Until 1.21.8 they were in another place. */
   private fun names(): Any {
@@ -48,34 +48,28 @@ internal class PlayerLists(
   }
 
   private fun remember(cache: Any, file: File) {
+    if (!file.isFile) return
     val add = cache.javaClass.methods.single { it.name == "add" && it.parameterCount == 1 }
     val entry = add.parameterTypes[0].getConstructor(UUID::class.java, String::class.java)
     // The file has the latest first, and the cache forgets who came first.
-    for ((uuid, name) in listed(file).reversed()) add.invoke(cache, entry.newInstance(uuid, name))
+    for ((uuid, name) in playersIn(file.readText(), file.name).entries.reversed()) {
+      if (name.isNotEmpty()) add.invoke(cache, entry.newInstance(uuid, name))
+    }
   }
 
-  private fun listed(file: File): List<Pair<UUID, String>> =
-      try {
-        if (!file.isFile) emptyList()
-        else
-            JsonParser.parseString(file.readText()).asJsonArray.map {
-              val user = it.asJsonObject
-              UUID.fromString(user["uuid"].asString) to user["name"].asString
-            }
-      } catch (@Suppress("TooGenericExceptionCaught") e: RuntimeException) { // Whatever is in it.
-        throw IOException("$file is no list of players", e)
-      }
+  private fun call(on: Any, name: String): Any =
+      get(on, name) ?: throw ReflectiveOperationException("$name() of $on has nothing")
 
-  private fun call(on: Any, name: String): Any = on.javaClass.getMethod(name).invoke(on) ?: Unit
+  private fun get(on: Any, name: String): Any? = on.javaClass.getMethod(name).invoke(on)
 
-  /** None of this is worth a deploy. */
-  private fun reflecting(work: () -> Unit) {
+  /** None of this is worth a deploy. [problem] is for the log. */
+  private fun reflecting(problem: String, work: () -> Unit) {
     try {
       work()
     } catch (e: InvocationTargetException) {
-      logger.log(Level.WARNING, "Could not read who is known to the server", e.targetException)
+      logger.log(Level.WARNING, problem, e.targetException)
     } catch (e: IOException) {
-      logger.log(Level.WARNING, "Could not read who is known to the server", e)
+      logger.log(Level.WARNING, problem, e)
     } catch (_: ReflectiveOperationException) {
       // See above.
     }

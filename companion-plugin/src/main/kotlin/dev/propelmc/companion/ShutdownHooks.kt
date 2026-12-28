@@ -21,6 +21,8 @@ internal class ShutdownHooks(private val registered: () -> Collection<Thread>) {
             .filter { loaderOf(it) !in system + loaders }
             // False for one that somebody has taken back meanwhile.
             .filter(Runtime.getRuntime()::removeShutdownHook)
+            // Its plugin may have run it by itself. That is no reason to leave out the others.
+            .filter { it.state == Thread.State.NEW }
     hooks.forEach(Thread::start) // All at once, as the JVM does it.
     return hooks
         .firstOrNull {

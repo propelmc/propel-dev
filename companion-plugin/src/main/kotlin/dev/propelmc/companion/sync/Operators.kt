@@ -1,5 +1,6 @@
 package dev.propelmc.companion.sync
 
+import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
@@ -24,7 +25,7 @@ class Operators(private val server: Server) {
    * Makes exactly the players in [json] operators. Throws an [IOException] when it isn't a list.
    */
   fun replaceWith(json: String) {
-    val listed = parse(json)
+    val listed = playersIn(json, SyncPaths.OPS)
     for (player in server.operators) if (player.uniqueId !in listed) player.isOp = false
     for (uuid in listed.keys) server.getOfflinePlayer(uuid).isOp = true
     names += listed
@@ -48,30 +49,34 @@ class Operators(private val server: Server) {
     return gson.toJson(list) + "\n"
   }
 
-  private fun parse(json: String): Map<UUID, String> {
-    val list =
-        try {
-          gson.fromJson(json, JsonArray::class.java) ?: JsonArray()
-        } catch (e: JsonParseException) {
-          throw IOException("ops.json is no list of operators: ${e.message}", e)
-        }
-    return list.associate { uuidIn(it) to it.text("name").orEmpty() }
-  }
-
-  private fun uuidIn(entry: JsonElement): UUID {
-    val uuid = entry.text("uuid") ?: throw IOException("ops.json has an entry without a uuid")
-    return try {
-      UUID.fromString(uuid)
-    } catch (e: IllegalArgumentException) {
-      throw IOException("ops.json has an entry with an invalid uuid", e)
-    }
-  }
-
-  private fun JsonElement.text(name: String): String? =
-      (this as? JsonObject)?.get(name)?.takeIf { it.isJsonPrimitive }?.asString
-
   private companion object {
     /** What the server gives a new operator, unless told otherwise. */
     const val LEVEL = 4
   }
 }
+
+/**
+ * The names in [json], a list of players as the server's [file] is one, by who they are and in its
+ * order. Throws an [IOException] when it isn't one.
+ */
+internal fun playersIn(json: String, file: String): Map<UUID, String> {
+  val list =
+      try {
+        Gson().fromJson(json, JsonArray::class.java) ?: JsonArray()
+      } catch (e: JsonParseException) {
+        throw IOException("$file is no list of players: ${e.message}", e)
+      }
+  return list.associate { uuidIn(it, file) to it.text("name").orEmpty() }
+}
+
+private fun uuidIn(entry: JsonElement, file: String): UUID {
+  val uuid = entry.text("uuid") ?: throw IOException("$file has an entry without a uuid")
+  return try {
+    UUID.fromString(uuid)
+  } catch (e: IllegalArgumentException) {
+    throw IOException("$file has an entry with an invalid uuid", e)
+  }
+}
+
+private fun JsonElement.text(name: String): String? =
+    (this as? JsonObject)?.get(name)?.takeIf { it.isJsonPrimitive }?.asString
