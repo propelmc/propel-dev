@@ -84,14 +84,22 @@ class DeployLoginLatch(
     phase == Phase.OPEN
   }
 
+  /**
+   * Whether [player] may join, once that is known. Any thread but the server's own and those of its
+   * network: it asks for the metadata, and waits.
+   */
+  fun letsIn(player: String): Boolean {
+    // Propel joins once while it builds the snapshot. No CLI is there to let it in.
+    if (player == WARMUP_PLAYER) return true
+    refresh()
+    return await()
+  }
+
   /** First of all listeners, so that the others see a login only once it goes on. */
   @EventHandler(priority = EventPriority.LOWEST)
   fun onPreLogin(event: AsyncPlayerPreLoginEvent) {
-    // Propel joins once while it builds the snapshot. No CLI is there to let it in.
-    if (event.name == WARMUP_PLAYER) return
     val known = event.handlers.registeredListeners.toSet()
-    refresh()
-    if (await()) {
+    if (letsIn(event.name)) {
       // Bukkit took the list of listeners before it called the first. The plugins that came while
       // this login was held are not on it, and some load a player's data here.
       tellLate(event, event.handlers.registeredListeners.filter { it !in known }, manager, logger)

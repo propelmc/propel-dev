@@ -15,6 +15,7 @@ jline = "3.30.4"
 tomlj = "1.1.1"
 checker-qual = "3.21.2"
 snakeyaml = "2.5"
+netty = "4.1.97.Final"
 
 [libraries]
 clikt = { module = "com.github.ajalt.clikt:clikt", version.ref = "clikt" }
@@ -33,6 +34,7 @@ jline-terminal-jni = { module = "org.jline:jline-terminal-jni", version.ref = "j
 tomlj = { module = "org.tomlj:tomlj", version.ref = "tomlj" }
 checker-qual = { module = "org.checkerframework:checker-qual", version.ref = "checker-qual" }
 snakeyaml = { module = "org.yaml:snakeyaml", version.ref = "snakeyaml" }
+netty-transport = { module = "io.netty:netty-transport", version.ref = "netty" }
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

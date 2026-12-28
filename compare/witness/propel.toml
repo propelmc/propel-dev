@@ -1,4 +1,7 @@
 # compare.mjs starts the plain server from this, too: the same build and the same properties.
+# So that a player with an older Minecraft can be one of the witnesses.
+plugins = ["modrinth:viaversion@5.11.0", "modrinth:viabackwards@5.11.0"]
+
 [server]
 type = "paper@26.1.2#74"
 eula = true

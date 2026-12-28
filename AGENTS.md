@@ -142,7 +142,8 @@ logic in `buildSrc/`.
   method bodies, reloads the dev world, shows the build's state in the game. `PluginInstaller` takes
   plugins into a server that has started, and `LatePlugins` loads them. `InstalledPlugins` and
   `PluginGraph` tell who waits, where the CLI could not, and `UnkeptData` whose data nobody keeps, and whose changes get lost. `MdsClient` reads the session's metadata,
-  `DeployLoginLatch` holds logins until the deploy is complete, `WorldSyncHandler` is the server's
+  `DeployLoginLatch` holds logins until the deploy is complete, and `ConnectionHold` the connection itself, before
+  its first byte is read, so that ViaVersion gets into it although it starts later. `WorldSyncHandler` is the server's
   end of `StateSync`, and `WorldLayout` knows where a Paper version keeps its worlds and players.
   `LevelDat` writes the `level.dat` that Paper since 26 has for its first world alone.
   It is built for Java 17: Papers before 1.20.5 log an error for each class that is newer.

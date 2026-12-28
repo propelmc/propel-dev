@@ -60,6 +60,7 @@ final class Things {
         world.setGameRule(GameRules.ADVANCE_TIME, false);
         world.setGameRule(GameRules.ADVANCE_WEATHER, false);
         world.setGameRule(GameRules.KEEP_INVENTORY, true);
+        world.setGameRule(GameRules.SPAWN_MOBS, false); // A slime would hurt whoever is there the longest.
         world.setGameRule(GameRules.NATURAL_HEALTH_REGENERATION, false);
         world.setTime(13_000);
         world.setStorm(true);

@@ -6,9 +6,11 @@ plugins { id("propel-dev.minecraft-plugin") }
 
 dependencies {
   compileOnly(libs.paper.api)
+  compileOnly(libs.netty.transport) // The server has it, in a version of its own.
   implementation(libs.gson)
 
   testImplementation(libs.paper.api)
+  testImplementation(libs.netty.transport)
   testImplementation(libs.junit.jupiter)
   testRuntimeOnly(libs.junit.platform.launcher)
   testImplementation(libs.mockbukkit)
@@ -43,6 +45,9 @@ for (version in otherPapers) {
         }
       }
   dependencies.add(api.name, "io.papermc.paper:paper-api:$version")
+  // Each server has a netty beside its API: 4.1.82 or newer, and since 26 a 4.2.
+  val netty = if (version.startsWith("1.")) "4.1.82.Final" else "4.2.16.Final"
+  dependencies.add(api.name, "io.netty:netty-transport:$netty")
   tasks.test { jvmArgumentProviders += PaperApi(version, files(api)) }
 }
 

@@ -20,14 +20,16 @@ export async function until(what, isSo, { timeout = 60_000, every = 100 } = {}) 
   }
 }
 
-/** A line of the recipe, which is the only place that says which server this is about. */
+/** What the recipe says, which is the only place that tells which server this is about. */
 export async function recipeOf(project) {
   const text = await fs.readFile(path.join(project, 'propel.toml'), 'utf8');
   const [, version, build] = /^type = "paper@([^#"]+)#(\d+)"/m.exec(text);
   const table = text.split('[server.properties]')[1].split(/^\[/m)[0];
   const properties = {};
   for (const [, key, value] of table.matchAll(/^([\w.-]+) = "?([^"\n]*)"?$/gm)) properties[key] = value;
-  return { version, build, properties };
+  const list = /^plugins = \[(.*)\]$/m.exec(text)[1];
+  const plugins = [...list.matchAll(/"modrinth:([\w-]+)@([^"]+)"/g)].map(([, id, version]) => ({ id, version }));
+  return { version, build, properties, plugins };
 }
 
 /** Paper as anybody runs it: its jar, a folder, and `stop` on the console. */
@@ -43,22 +45,34 @@ export class Plain {
   async start() {
     await fs.rm(this.directory, { recursive: true, force: true });
     await fs.mkdir(path.join(this.directory, 'plugins'), { recursive: true });
-    await fs.copyFile(this.jar, path.join(this.directory, 'plugins', path.basename(this.jar)));
+    const jars = [this.jar, ...(await Promise.all(this.recipe.plugins.map(it => this.#plugin(it))))];
+    for (const jar of jars) await fs.copyFile(jar, path.join(this.directory, 'plugins', path.basename(jar)));
     await fs.writeFile(path.join(this.directory, 'eula.txt'), 'eula=true\n');
     const properties = { ...this.recipe.properties, 'server-ip': '127.0.0.1', 'server-port': this.port };
     const text = Object.entries(properties).map(([key, value]) => `${key}=${value}\n`).join('');
     await fs.writeFile(path.join(this.directory, 'server.properties'), text);
-    this.server = await this.#download();
+    this.server = await this.#paper();
     await this.#launch();
   }
 
-  async #download() {
+  async #paper() {
     const { version, build } = this.recipe;
-    const file = path.join(this.downloads, `paper-${version}-${build}.jar`);
+    const about = `https://fill.papermc.io/v3/projects/paper/versions/${version}/builds/${build}`;
+    return this.#download(`paper-${version}-${build}.jar`, about, it => it.downloads['server:default'].url);
+  }
+
+  async #plugin({ id, version }) {
+    const about = `https://api.modrinth.com/v2/project/${id}/version/${version}`;
+    return this.#download(`${id}-${version}.jar`, about, it => (it.files.find(file => file.primary) ?? it.files[0]).url);
+  }
+
+  /** The file [name], from where [urlIn] the answer of [about] says. */
+  async #download(name, about, urlIn) {
+    const file = path.join(this.downloads, name);
     if (await fs.stat(file).catch(() => null)) return file;
-    const about = await fetch(`https://fill.papermc.io/v3/projects/paper/versions/${version}/builds/${build}`);
-    if (!about.ok) throw new Error(`Paper ${version} build ${build}: HTTP ${about.status}`);
-    const jar = await fetch((await about.json()).downloads['server:default'].url);
+    const answer = await fetch(about);
+    if (!answer.ok) throw new Error(`${about}: HTTP ${answer.status}`);
+    const jar = await fetch(urlIn(await answer.json()));
     if (!jar.ok) throw new Error(`${jar.url}: HTTP ${jar.status}`);
     await fs.mkdir(this.downloads, { recursive: true });
     await fs.writeFile(`${file}.part`, Buffer.from(await jar.arrayBuffer()));

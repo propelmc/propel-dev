@@ -18,6 +18,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WORK = path.join(HERE, 'build');
 const PROJECT = path.join(HERE, 'witness');
 const PLAYERS = ['Alice_rides', 'Bob_carries', 'Carol_crafts', 'Dave_sleeps', 'Erin_boats'];
+// Has an older Minecraft, which takes ViaVersion, and never leaves: they're back as soon as the next server lets them.
+const STAYS = 'Frank_stays';
 const JAR = path.join(PROJECT, 'build/libs/witness-1.jar');
 
 const words = process.argv.slice(2);
@@ -37,14 +39,36 @@ if (unknown.length) {
   process.exit(2);
 }
 
-function join(port, name) {
+function join(port, name, version = '26.1') {
   return new Promise((resolve, reject) => {
-    const bot = mineflayer.createBot({ host: '127.0.0.1', port, username: name, auth: 'offline', version: '26.1', physicsEnabled: false });
-    const late = setTimeout(() => reject(new Error(`${name} did not get in within 30 s`)), 30_000);
+    const bot = mineflayer.createBot({ host: '127.0.0.1', port, username: name, auth: 'offline', version, physicsEnabled: false, hideErrors: true });
+    const late = setTimeout(() => (bot.end(), reject(new Error(`${name} did not get in within 30 s`))), 30_000);
+    const fail = error => (clearTimeout(late), reject(error));
     bot.once('spawn', () => (clearTimeout(late), resolve(bot)));
-    bot.on('kicked', why => reject(new Error(`${name} was kicked: ${JSON.stringify(why)}`)));
-    bot.on('error', reject);
+    bot.on('kicked', why => fail(new Error(`${name} was kicked: ${JSON.stringify(why)}`)));
+    bot.on('error', fail);
+    bot.on('end', () => fail(Object.assign(new Error(`${name} lost the connection`), { code: 'ENDED' })));
   });
+}
+
+/**
+ * [STAYS] joins, or joins again once [last] is over. What a server says that turns them away gets
+ * into [refusals]; errors with a code are those of a connection that nobody answers.
+ */
+async function stay(host, refusals, last) {
+  if (last) {
+    await new Promise(resolve => (last.once('end', resolve), last._client.once('transfer', () => last.end())));
+  }
+  const end = Date.now() + 180_000;
+  for (;;) {
+    try {
+      return await join(host.port, STAYS, '1.21.11');
+    } catch (e) {
+      if (!e.code) refusals.push(e.message);
+      if (Date.now() > end) throw e;
+      await pause(0.1);
+    }
+  }
 }
 
 const pause = seconds => new Promise(resolve => setTimeout(resolve, seconds * 1000));
@@ -57,6 +81,8 @@ async function witness(host) {
     await until(`"${done}" in ${host.name}`, async () => (await host.log()).some(line => line.includes(done)));
   };
   let bots = [];
+  let stays;
+  const refusals = [];
   const everybodyJoins = async () => {
     for (const name of PLAYERS) bots.push(await join(host.port, name));
     await pause(1);
@@ -65,17 +91,21 @@ async function witness(host) {
     await host.start();
     await step('prepare');
     await everybodyJoins();
+    stays = await stay(host, refusals);
     await step('players');
     await pause(1);
     await step('task');
-    await host.restart();
+    const back = stay(host, refusals, stays);
+    await Promise.all([host.restart(), back]);
+    stays = await back;
     bots.forEach(bot => bot.end());
     bots = [];
     await pause(1);
     await everybodyJoins();
     await step('look');
-    return facts(await host.log());
+    return facts(await host.log()).set(`again.${STAYS}.refusals`, refusals.join(' | ') || 'none');
   } finally {
+    stays?.end();
     bots.forEach(bot => bot.end());
     await host.stop();
   }
