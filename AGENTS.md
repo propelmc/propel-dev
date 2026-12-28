@@ -34,6 +34,7 @@ Gradle plugin of ours.
 ./gradlew ktfmtFormat                             # formats Kotlin and the build scripts
 ./gradlew :cli:test --tests "*.RecipeSynthesizerTest"
 ./gradlew :cli:liveTest [-PlivePaper=1.21.11] [-PliveEgress=nat]  # a whole session on a real, running Propel
+(cd compare && npm install && node compare.mjs)   # one plugin in a plain server, in dev and in a box: what differs
 ./propel-dev --help                               # runs the CLI jar built by :cli:shadowJar
 ./gradlew :cli:bundleArchive                      # build/dist: the release archive, with its own Java
 scripts/smoke-bundle.sh cli/build/dist/*.tar.gz   # runs that archive with no Java on the PATH
@@ -416,6 +417,11 @@ swap in dynamic mode. The server reads those files once, as it starts, and write
 from then on; files put there later would be ignored and overwritten. For the same reason
 `getWorlds()[0]` is the snapshot's empty world there, not the dev world.
 
+**A server that is saved from is stopped, as far as anybody in it can tell** (`ServerStop`), in the order of
+Paper's own `stopServer`: `isStopping()` is true while the plugins are disabled, players close what they have open
+and drop what is on their cursor, then all is saved, and then the plugins' shutdown hooks run. Only the players
+stay, as Propel sends them on with a command of this very server.
+
 **What is saved has to be on the disk when the save returns**: the CLI fetches the files right after it.
 Only `WorldSaver` saves worlds. Paper has had a way to do that with one world since 1.21.4 (`save(true)`; the
 plain `save()` does not wait). Before, `save-all flush` does it with all of them, also with `save-off`.
@@ -624,6 +630,12 @@ written by hand are fine for edge cases only.
   for which 26.3 starts the server once, and 1.21.11 twice. `LiveLayersTest` runs whole sessions in
   layers, one that comes to them from a cold start, and one that has to do without them. What MockBukkit does
   not implement skips a test instead of failing it.
+- **A bug that a plugin shows here has to be the plugin's.** `compare/` finds out: its plugin `Witness` puts things
+  into the server, its worlds and its players, and notes what it finds after a restart, in a plain Paper with its
+  own `stop` and in `propel dev` and a box. What differs is a bug here, or is in `known.mjs` with the reason, and
+  then in the README as well. Whatever a user finds to be different goes into `Things.java` first. Run it
+  after a change to what is saved, to how a server stops, or to what a plugin meets as it starts. It takes Java 25, Node and
+  a running Propel, and the jars of the checkout: build `:cli:shadowJar` first.
 - A newer Paper goes into `Versions.PAPER` once `:cli:liveTest` passes on it, and a new project in Java and in
   Kotlin builds for it. The first in that list is what new projects get, and all examples name it.
 

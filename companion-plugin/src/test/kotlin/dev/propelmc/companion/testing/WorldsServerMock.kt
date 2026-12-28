@@ -105,7 +105,24 @@ internal class WorldsServerMock(val root: File, private val modern: Boolean = fa
     return FolderWorld(creator, folder).also(::addWorld)
   }
 
+  /** Minecraft's own server behind this one, as CraftBukkit has it, but for the field's owner. */
+  open class Minecraft {
+    private var hasStopped = false
+
+    fun hasStopped() = hasStopped
+  }
+
+  private val minecraft = object : Minecraft() {}
+
+  @Suppress("unused") // By reflection.
+  fun getServer(): Minecraft = minecraft
+
+  override fun isStopping() = minecraft.hasStopped()
+
+  var onSavePlayers: () -> Unit = {}
+
   override fun savePlayers() {
+    onSavePlayers()
     playerSaves++
   }
 

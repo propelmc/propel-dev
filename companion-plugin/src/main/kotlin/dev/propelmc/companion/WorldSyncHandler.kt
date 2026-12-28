@@ -46,6 +46,7 @@ class WorldSyncHandler(
   private val state = File(serverRoot, PropelDevCompanionPlugin.STATE_DIR)
   private val operators = Operators(server)
   private val saver = WorldSaver(server)
+  private val stop = ServerStop(server, logger)
   private val layout: WorldLayout
     get() = WorldLayout.of(server, serverRoot)
 
@@ -374,10 +375,12 @@ class WorldSyncHandler(
    * says where everything is.
    */
   private fun saveDevWorld(request: HostPullDeltaRequest, directory: File?): Map<String, File> {
-    stopPlugins(request.pluginName)
-    server.savePlayers()
-    val visited = others.visited()
-    saver.save(listOfNotNull(server.getWorld(request.worldName)) + visited.values)
+    val visited =
+        stopping(request.pluginName) {
+          others.visited().also {
+            saver.save(listOfNotNull(server.getWorld(request.worldName)) + it.values)
+          }
+        }
     return buildMap {
       if (directory?.isDirectory == true) put(SyncPaths.WORLD, directory)
       visited.forEach { (root, dimension) -> put(root, dimension.worldFolder) }
@@ -386,11 +389,22 @@ class WorldSyncHandler(
     }
   }
 
+  /**
+   * Stops all but the server itself, in the order of an ordinary stop, with [saveWorlds] in its
+   * place. That is the plugin [name] and those whose data is kept with it, each before those it
+   * needs itself. The CLI asks for the files when this server is about to go, and it goes without a
+   * shutdown: Propel just stops the VM.
+   */
+  private fun <T> stopping(name: String, saveWorlds: () -> T): T {
+    stop.plugins(dependencies.stopOrder(name))
+    stop.players()
+    server.savePlayers()
+    return saveWorlds().also { stop.shutdownHooks() }
+  }
+
   /** The same for a server that is all the project's: its whole level, with the players in it. */
   private fun saveLevel(request: HostPullDeltaRequest): Map<String, File> {
-    stopPlugins(request.pluginName)
-    server.savePlayers()
-    saver.saveLevel()
+    stopping(request.pluginName, saver::saveLevel)
     return buildMap {
       put(SyncPaths.WORLD, layout.level)
       // Up to 1.21 the nether and the end are beside the level. In it, under the names they have
@@ -410,31 +424,6 @@ class WorldSyncHandler(
     for (name in dependencies.names.filter(dependencies::cameUp) + plugin) {
       val data = "${SyncPaths.PLUGINS}/$name"
       put(data, File(serverRoot, data))
-    }
-  }
-
-  /**
-   * Disables the developer's plugin [name] and those whose data is kept with it, each before those
-   * it needs itself, so that the `onDisable` of each saves what it only has in memory. The CLI asks
-   * for the files when this server is about to go, and it goes without a shutdown: Propel just
-   * stops the VM.
-   */
-  private fun stopPlugins(name: String) {
-    val deadline = System.currentTimeMillis() + LAST_TASKS_MS
-    dependencies.stopOrder(name).forEach { stopPlugin(it, deadline) }
-  }
-
-  private fun stopPlugin(name: String, deadline: Long) {
-    val plugin = server.pluginManager.getPlugin(name) ?: return
-    if (!plugin.isEnabled) return
-    server.pluginManager.disablePlugin(plugin)
-    // What it saves on other threads is not stopped with it, and would be cut short.
-    while (server.scheduler.activeWorkers.any { it.owner == plugin }) {
-      if (System.currentTimeMillis() >= deadline) {
-        logger.warning("$name still runs tasks. What they save from here on is lost")
-        return
-      }
-      Thread.sleep(LAST_TASKS_POLL_MS)
     }
   }
 
@@ -524,10 +513,6 @@ class WorldSyncHandler(
 
     /** The chunks of the other dimensions, in the level or in a world of their own. */
     val LEGACY_DIMENSIONS = mapOf(SyncPaths.NETHER to "DIM-1", SyncPaths.THE_END to "DIM1")
-
-    /** Less than the CLI waits for the whole answer. The server stands still meanwhile. */
-    const val LAST_TASKS_MS = 5_000L
-    const val LAST_TASKS_POLL_MS = 20L
   }
 }
 
