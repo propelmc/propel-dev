@@ -1,0 +1,8 @@
+{
+  "name": "propel-compare",
+  "private": true,
+  "type": "module",
+  "description": "Runs one plugin through the same steps in a plain server, in 'propel dev' and in a box, and compares",
+  "scripts": { "start": "node compare.mjs" },
+  "dependencies": { "mineflayer": "4.39.1" }
+}

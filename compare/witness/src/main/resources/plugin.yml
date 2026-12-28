@@ -1,0 +1,7 @@
+name: Witness
+version: '1'
+main: dev.propelmc.witness.Witness
+api-version: '26.1'
+commands:
+  witness:
+    description: prepare, players or look
