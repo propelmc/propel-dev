@@ -57,6 +57,8 @@ internal data class LoadReport(
     val loopbackPorts: List<Int> = emptyList(),
     /** The other plugins that have data which nobody keeps. */
     val unkept: List<String> = emptyList(),
+    /** What is left of the VM's memory, where the server can tell. */
+    val freeMemoryMib: Int? = null,
 )
 
 /** Another plugin that the server has and does not run. Mirror of its `HostNotRunning`. */

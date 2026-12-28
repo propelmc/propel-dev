@@ -51,6 +51,9 @@ internal class DevServer(
   /** The plugins on it that have data which the next server does not get. */
   var unkept: List<String> = emptyList()
 
+  /** Whether next to nothing is left of its memory. Then it can be too slow for anything. */
+  var isShortOfMemory = false
+
   /** Saving the state stops the plugin, so that it writes what it has in memory. */
   var isPluginStopped = false
 

@@ -55,6 +55,10 @@ internal class Deployer(
   var unkept: List<String> = emptyList()
     private set
 
+  /** What is left of the server's memory, once ours was loaded. Null if it cannot tell. */
+  var freeMemoryMib: Int? = null
+    private set
+
   /** Returns why the plugin does not run, or null when it does. */
   fun deploy(): Failure? {
     // Natively all of it was in the snapshot, and the server has started with it.
@@ -146,6 +150,7 @@ internal class Deployer(
             notRunning = result.report.notRunning
             loopbackPorts = result.report.loopbackPorts
             unkept = result.report.unkept
+            freeMemoryMib = result.report.freeMemoryMib
             return null
           }
           is LoadWaitResult.Failed -> {

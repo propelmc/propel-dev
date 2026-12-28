@@ -531,6 +531,8 @@ tasks.jar { manifest { attributes("paperweight-mappings-namespace" to "mojang") 
 Where `propel.toml` says nothing else, the server has 1.5 GiB of memory, which is less than Propel's own
 default as the server is made often, and Propel's default number of CPUs. Both can be set under `[vm]`,
 with `memory_mib` and `vcpus`. With a `heap` under `[java]` alone, the memory is Propel's default.
+What the server changes on its disk since its snapshot is held in that memory too. Where next to none is left,
+the session says so, as a server gets very slow then and nothing in its log says why.
 
 Some plugins download their libraries as they start. Propel Dev recognizes them by the addresses in
 their jars, and has them do it while the snapshot is made. If one goes unrecognized and fails without a

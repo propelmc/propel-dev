@@ -57,6 +57,7 @@ internal class FakeCompanion(
       val notRunning: List<NotRunning> = emptyList(),
       /** The ports that it listens on for nobody but itself. */
       val loopbackPorts: List<Int> = emptyList(),
+      val freeMemoryMib: Int? = null,
       /** The other plugins that have data which nobody keeps. */
       val unkept: List<String> = emptyList(),
       /** What the server has logged before its snapshot was taken. */
@@ -142,6 +143,7 @@ internal class FakeCompanion(
           add("notRunning", gson.toJsonTree(behavior.notRunning))
           add("loopbackPorts", gson.toJsonTree(behavior.loopbackPorts))
           add("unkept", gson.toJsonTree(behavior.unkept))
+          addProperty("freeMemoryMib", behavior.freeMemoryMib)
         }
       }
       "instantSwap" -> swap(out, message, id)

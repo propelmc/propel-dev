@@ -554,6 +554,8 @@ internal class ReloadLoop(
       notices.started(fresh.id, plan, made.snapshot, deployer.notRunning)
       fresh.loopbackPorts = deployer.loopbackPorts
       fresh.unkept = deployer.unkept
+      fresh.isShortOfMemory =
+          deployer.freeMemoryMib?.let { it < ServerNews.LITTLE_MEMORY_MIB } == true
       return true
     }
     if (Thread.interrupted()) throw InterruptedException() // Then that is why.

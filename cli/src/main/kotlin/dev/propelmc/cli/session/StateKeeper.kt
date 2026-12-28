@@ -252,6 +252,7 @@ internal class StateKeeper(
       TransferResult.TimedOut,
       TransferResult.ServerExited -> {
         ui.warning("The server did not save its world. What changed since the last time is lost")
+        if (current.isShortOfMemory) ui.status("It is short of memory. ${ServerNews.MORE_MEMORY}")
         isWorldLost = true
         return Saved.LOST
       }
