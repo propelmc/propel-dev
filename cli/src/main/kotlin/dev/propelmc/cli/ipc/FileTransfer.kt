@@ -69,6 +69,8 @@ internal data class FilesDelta(
     val skipped: List<String> = emptyList(),
     /** Plugins that changed their data in that server, which no other one will get. */
     val lost: List<String> = emptyList(),
+    /** What has changed beside that, by its name in the server's directory. */
+    val lostFiles: List<String> = emptyList(),
     val message: String? = null,
 )
 

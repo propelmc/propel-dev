@@ -46,6 +46,7 @@ internal class FakeCompanion(
       val skipped: List<String> = emptyList(),
       /** The plugins that have changed data which nobody keeps. */
       val lost: List<String> = emptyList(),
+      val lostFiles: List<String> = emptyList(),
       val hidesGamePort: Boolean = false,
       val hidesCompanionPort: Boolean = false,
       /** The plugins that the developer's builds on. Each has a file of its own once it runs. */
@@ -228,6 +229,7 @@ internal class FakeCompanion(
     out.reply("filesDelta", request.requestId, behavior.pullProblem) {
       add("skipped", gson.toJsonTree(behavior.skipped))
       add("lost", gson.toJsonTree(behavior.lost))
+      add("lostFiles", gson.toJsonTree(behavior.lostFiles))
     }
     if (behavior.pullProblem != null) return
     val isShared = { path: String ->

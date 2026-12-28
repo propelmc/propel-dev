@@ -238,6 +238,7 @@ internal class StateKeeper(
         }
         // Of one that was taken over, nobody knows any more what it was for.
         (current.plan ?: next)?.let { notices.lost(result.value.lost, was = it, next = next ?: it) }
+        notices.lostFiles(result.value.lostFiles)
         return Saved.YES
       }
       is TransferResult.Failed -> {

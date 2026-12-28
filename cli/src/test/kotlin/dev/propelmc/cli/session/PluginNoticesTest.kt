@@ -46,6 +46,15 @@ internal class PluginNoticesTest : SessionTestBase() {
   }
 
   @Test
+  fun `so is what has changed in the server's directory and is not kept`() {
+    plugin("Maps")
+    host.behavior = FakeCompanion.Behavior(lostFiles = listOf("bluemap"))
+    beginAndWatch()
+    round(WATCHING) { press('s') }
+    assertSaid("What has changed in bluemap is lost: the next server has it as in the snapshot.")
+  }
+
+  @Test
   fun `whose data is not kept is said as the server starts, with the way to keep it`() {
     plugin("Shops")
     plugin("Maps")

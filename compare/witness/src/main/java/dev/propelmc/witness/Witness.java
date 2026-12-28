@@ -5,11 +5,13 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.bukkit.Bukkit;
+import org.bukkit.OfflinePlayer;
 import org.bukkit.World;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
@@ -52,6 +54,9 @@ public class Witness extends JavaPlugin implements Listener {
         say("enable.players", () -> Bukkit.getOnlinePlayers().size());
         say("enable.dataFolder", this::getDataFolder);
         say("enable.worldContainer", Bukkit::getWorldContainer);
+        say("enable.offlinePlayers", () -> Bukkit.getOfflinePlayers().length);
+        say("enable.nameOfOffline", () -> Arrays.stream(Bukkit.getOfflinePlayers()).map(OfflinePlayer::getName).sorted().toList());
+        say("enable.isCached", () -> Bukkit.getOfflinePlayerIfCached("Alice_rides") != null);
         say("enable.permissionOfOps", () -> Bukkit.getPluginManager().getDefaultPermissions(true).size() > 0);
         // What a database and many a library do to put their files in order.
         Runtime.getRuntime().addShutdownHook(new Thread(() -> mark("shutdown hook ran")));

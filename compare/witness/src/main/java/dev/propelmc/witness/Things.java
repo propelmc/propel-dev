@@ -6,10 +6,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Date;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import net.kyori.adventure.text.Component;
+import io.papermc.paper.ban.BanListType;
 import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.GameRules;
@@ -80,6 +83,7 @@ final class Things {
         Bukkit.createBossBar(key, "Witness", BarColor.BLUE, BarStyle.SOLID);
         Bukkit.getOfflinePlayer("Somebody").setWhitelisted(true);
         Bukkit.getOfflinePlayer("Somebody").setOp(true);
+        Bukkit.getBanList(BanListType.PROFILE).addBan(Bukkit.createProfile(new UUID(1, 1), "Banned"), "for the test", (Date) null, "witness");
         Bukkit.banIP(java.net.InetAddress.ofLiteral("203.0.113.7"));
         World arena = Bukkit.createWorld(new WorldCreator("arena"));
         arena.getBlockAt(0, -50, 0).setType(Material.GOLD_BLOCK);
@@ -123,6 +127,7 @@ final class Things {
         say(moment, "whitelist", () -> Bukkit.getWhitelistedPlayers().size());
         say(moment, "ops", () -> Bukkit.getOperators().size());
         say(moment, "ipBans", () -> Bukkit.getIPBans().size());
+        say(moment, "bans", () -> Bukkit.getBannedPlayers().size());
         say(moment, "arena", () -> {
             World arena = Bukkit.createWorld(new WorldCreator("arena"));
             return Objects.requireNonNull(arena).getBlockAt(0, -50, 0).getType();

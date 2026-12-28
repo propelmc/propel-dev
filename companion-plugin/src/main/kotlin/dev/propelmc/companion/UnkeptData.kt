@@ -26,11 +26,12 @@ class UnkeptData(
   }
 
   /**
-   * Whose data that is in a server for the developer's [plugin], to be looked at on any thread.
-   * Nobody's before the plugin runs. Main thread only.
+   * Whose data that is in a server for the developer's [plugin], to be looked at on any thread, and
+   * the [others] in the server's directory that nobody keeps. Nobody's before the plugin runs. Main
+   * thread only.
    */
-  fun of(plugin: String): Look =
-      deployedAt?.let { Look(it, directories(plugin)) } ?: Look(0, emptyMap())
+  fun of(plugin: String, others: Map<String, File>): Look =
+      deployedAt?.let { Look(it, directories(plugin), others) } ?: Look(0, emptyMap(), emptyMap())
 
   /** Who of them has any data, whether or not it changes. Main thread only. */
   fun withData(plugin: String): List<String> =
@@ -47,14 +48,17 @@ class UnkeptData(
   internal constructor(
       private val since: Long,
       private val directories: Map<String, File>,
+      private val others: Map<String, File>,
   ) {
-    /** The plugins that have changed theirs. */
-    fun changed(): List<String> = directories.filterValues { hasChanged(it.toPath()) }.keys.toList()
+    fun changed() = Changed(changedOf(directories), changedOf(others))
+
+    private fun changedOf(files: Map<String, File>): List<String> =
+        files.filterValues { hasChanged(it.toPath()) }.keys.toList()
 
     /** A file that is gone or new changes the time of its directory. */
     private fun hasChanged(directory: Path): Boolean =
         try {
-          Files.isDirectory(directory) &&
+          Files.exists(directory) &&
               Files.find(
                       directory,
                       Int.MAX_VALUE,
@@ -66,5 +70,12 @@ class UnkeptData(
         } catch (_: UncheckedIOException) {
           true
         }
+  }
+
+  /** The [plugins] that have changed their data, and the [files] beside it that have changed. */
+  class Changed(val plugins: List<String>, val files: List<String>) {
+    companion object {
+      val NOTHING = Changed(emptyList(), emptyList())
+    }
   }
 }

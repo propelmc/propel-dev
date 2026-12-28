@@ -30,7 +30,7 @@ servers that are thrown away.
 | The plugin              | built by the session after each save          | the jar that your build made last              |
 | `onEnable()` runs       | on each fresh server, once that is up         | once, while the server starts for its snapshot |
 | `Bukkit.getWorlds()[0]` | an empty world; the dev world comes after it  | the world of `propel.toml`                     |
-| Afterwards there is     | the world, its players and the plugin's data  | nothing, once the server is stopped            |
+| Afterwards there is     | all of [what is kept](#what-is-kept)          | nothing, once the server is stopped            |
 
 So a plugin can work in one and fail in the other. One that takes the first world for the one with the
 players needs `--mode native` in `propel dev`, which starts the server with the plugin in it, as Box does.
@@ -120,7 +120,22 @@ and the mode that the table has as it starts, and tells you when they change. Th
 alone: the server doesn't know it, and `propel box` leaves it out. It can also have
 [`keep_data`](#the-data-of-other-plugins).
 
-Scoreboards, command storage and maps start over with every fresh server, except in native mode. The
+### What is kept
+
+A fresh server goes on with what the one before it had, as after a normal stop and start. That is the world with its nether
+and end, the players, the operators, the whitelist, the bans, the data of your plugin and of those
+that [start with it](#the-data-of-other-plugins), the worlds that plugins have made, and whatever else is new in the
+server's directory, such as the folder of a plugin that keeps its files outside of `plugins/`.
+
+The old server stops as any server does: `isStopping()` is true in `onDisable`, players close what they have
+open, and shutdown hooks run. Your server's settings (`server.properties`, `bukkit.yml` and the like) come from
+`propel.toml` each time.
+
+What a plugin that doesn't start with yours changes in the server's directory is not kept, and the session says so.
+With `keep_data` it is.
+Up to Paper 1.20.4, bans start over as well.
+
+Scoreboards, boss bars, command storage and maps start over with every fresh server, except in native mode. The
 dev world is loaded under its own name there, after an empty default world: a plugin that takes
 `getWorlds()[0]` for the one that players are in needs `--mode native`. Folia and Fabric only run
 natively, and there the world starts over with every change.

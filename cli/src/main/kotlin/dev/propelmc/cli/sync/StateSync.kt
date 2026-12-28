@@ -33,12 +33,14 @@ internal class StateSync(
 ) {
   /**
    * [changes] were applied. [skipped] files have names that only the server can have, and the
-   * plugins [lost] have changed data that is not kept.
+   * plugins [lost] have changed data that is not kept. Neither is what has changed in [lostFiles],
+   * which are in the server's directory.
    */
   data class Pulled(
       val changes: AppliedDelta,
       val skipped: List<String>,
       val lost: List<String>,
+      val lostFiles: List<String> = emptyList(),
   )
 
   /**
@@ -48,15 +50,16 @@ internal class StateSync(
    * [ofRecipe] is what the recipe copies into these plugins' data, with the source of each. Whose
    * files win is told by [mergedWith]. Where the state has nothing, the server has the recipe's
    * already, beside what the plugin made there itself. But of the plugins that are [bare] it has
-   * none, and gets them all.
+   * none, and gets them all. What is [overruled] stays here.
    */
   fun push(
       scope: SyncScope,
       build: Map<String, Path> = emptyMap(),
       ofRecipe: Map<FileCopy, Path> = emptyMap(),
       bare: Set<String> = emptySet(),
+      overruled: Set<String> = emptySet(),
   ): TransferResult<FilesPushed> {
-    val kept = store.files(scope)
+    val kept = store.files(scope) - overruled
     val roots = bare.map { "${SyncPaths.PLUGINS}/$it" }.toSet() + kept.keys.map(SyncPaths::rootOf)
     val state =
         ofRecipe.keys
@@ -75,7 +78,7 @@ internal class StateSync(
   fun pull(scope: SyncScope): TransferResult<Pulled> {
     val request = PullDeltaRequest(newRequestId(), scope.world, scope.plugin, store.manifest(scope))
     return companion.pullDelta(request, timeoutMs) { header, bundle ->
-      Pulled(store.apply(scope, bundle), header.skipped, header.lost)
+      Pulled(store.apply(scope, bundle), header.skipped, header.lost, header.lostFiles)
     }
   }
 

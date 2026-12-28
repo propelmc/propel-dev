@@ -412,7 +412,15 @@ settings. Paper has more of a world in files of each dimension than Minecraft it
 the whole level. A level from elsewhere gets those before it is used: `StoreLayout.shareLevelData` copies
 the seed and the game rules, and the companion's `LevelDat` writes the spawn, the difficulty and the age.
 
-What the level itself keeps in `data/` (scoreboards, command storage, maps, raids) starts over with a
+**What else is in the server's directory is the project's if the snapshot had nothing of that name**
+(`ServerFiles`, `server/<entry>` between the two sides, `@server/` in the store). Nobody can tell which plugin made a file, but one that
+was there before the first push is from the recipe or from a plugin that runs in the snapshot, which has read it by
+now. If such a one changes, the session says that this is lost. Four files are in every snapshot and yet go along: the
+whitelist, the bans and the names of who was here, which `PlayerLists` has the running server read again.
+A new kind of Paper may make a file of its own there: natively it would be kept, so it goes into `SERVERS_OWN`.
+The worlds that plugins make are such entries up to 1.21, and `dimensions/<namespace>/<key>` from 26 on.
+
+What the level itself keeps in `data/` (scoreboards, boss bars, command storage, maps, raids) starts over with a
 swap in dynamic mode. The server reads those files once, as it starts, and writes them from memory
 from then on; files put there later would be ignored and overwritten. For the same reason
 `getWorlds()[0]` is the snapshot's empty world there, not the dev world.

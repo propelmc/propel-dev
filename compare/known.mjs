@@ -12,4 +12,14 @@ export const known = [
     what: /\.PropelWarmup\./,
     why: 'Before the snapshot, Propel logs in a test player once, so that the first real one does not wait.',
   },
+  {
+    in: ['dev'],
+    what: /\.(load\.worlds|(enable|disable)\.(worlds|firstWorld))$/,
+    why: 'The server runs already when the dev world comes into it, after an empty first world. Not so natively.',
+  },
+  {
+    in: ['dev'],
+    what: /\.look\.(score|team|bossBar)$/,
+    why: 'A running server does not read these again, so they start over. Not so natively.',
+  },
 ];

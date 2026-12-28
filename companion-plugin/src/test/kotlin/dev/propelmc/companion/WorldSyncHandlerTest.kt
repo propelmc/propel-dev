@@ -307,7 +307,7 @@ internal class WorldSyncHandlerTest : WorldSyncTestBase() {
     write("plugins/MyPlugin/fine.yml", "fine")
     write("plugins/MyPlugin/a:b.yml", "no")
     write("plugins/MyPlugin/back\\slash.yml", "no")
-    val secret = write("secret.txt", "secret")
+    val secret = write("logs/secret.txt", "secret")
     Files.createSymbolicLink(file("plugins/MyPlugin/link.txt").toPath(), secret.toPath())
     Files.createSymbolicLink(file("plugins/MyPlugin/dir").toPath(), root.toPath())
 

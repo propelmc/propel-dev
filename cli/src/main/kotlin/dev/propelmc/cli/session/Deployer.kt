@@ -100,7 +100,8 @@ internal class Deployer(
             .filter { file -> scope.plugins.any { file.isIn("${SyncPaths.PLUGINS}/$it") } }
             .associateWith(inputs::pathOf)
     val bare = if (base.isLayered) scope.plugins.toSet() - base.downloaded else emptySet()
-    return when (val result = sync.push(scope, build.files(), ofRecipe, bare)) {
+    val overruled = state.overruled(plan.recipe.files)
+    return when (val result = sync.push(scope, build.files(), ofRecipe, bare, overruled)) {
       is TransferResult.Ok -> null
       is TransferResult.Failed -> Failure("The server did not take the files: ${result.message}")
       TransferResult.TimedOut -> Failure("Sending the world and the plugin took too long")

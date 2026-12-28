@@ -27,6 +27,7 @@ internal class PluginNotices(
     KEPT_FROM_NOW,
     KEPT_IF_ASKED,
     KEPT_NATIVELY,
+    FILES_FROM_SNAPSHOT,
     NOT_THERE,
     CANNOT_WAIT,
     NEEDS_NO_ASKING,
@@ -230,6 +231,17 @@ internal class PluginNotices(
       "What $it saved is lost: the next server does not have it. Only --mode native keeps it"
     }
   }
+
+  /**
+   * What these [names] in the server's directory have in them has changed, and they are from the
+   * snapshot: whoever made them runs there already, or `propel.toml` has them.
+   */
+  fun lostFiles(names: List<String>) =
+      tell(Notice.FILES_FROM_SNAPSHOT, names) {
+        "What has changed in $it is lost: the next server has it as in the snapshot. To keep it, " +
+            "name the plugin that it is from in keep_data under [dev] in propel.toml, or use " +
+            "--mode native"
+      }
 
   private fun tell(notice: Notice, plugins: List<String>, message: (String) -> String) {
     val news = plugins.filter { told.add(notice to it) }

@@ -33,6 +33,7 @@ internal enum class StoreLayout {
             SyncPaths.WORLD to world.resolve(OVERWORLD),
             SyncPaths.NETHER to world.resolve(THE_NETHER),
             SyncPaths.THE_END to world.resolve(THE_END),
+            SyncPaths.DIMENSIONS to world.resolve(DIMENSIONS),
         ) + PLAYER_FILES.associate { "${SyncPaths.PLAYERS}/$it" to world.resolve("$PLAYERS/$it") }
   },
 
@@ -190,6 +191,8 @@ internal enum class StoreLayout {
       // go after what Bukkit had beside them, so that they replace it.
       val order = compareBy<Map.Entry<String, Path>>({ it.value == world }, { it.key.length })
       for ((prefix, source) in from.places(store, world).entries.sortedWith(order)) {
+        // The worlds of plugins stay where they are, as nothing else has a place for them.
+        if (prefix == SyncPaths.DIMENSIONS) continue
         // A modern one has the chunks right in the dimension's directory, not in one below it.
         val path =
             if (to == MODERN) prefix.removeSuffix("/$DIM_NETHER").removeSuffix("/$DIM_END")

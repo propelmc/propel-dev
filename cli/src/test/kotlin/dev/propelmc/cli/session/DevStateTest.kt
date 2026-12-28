@@ -187,6 +187,30 @@ class DevStateTest {
   }
 
   @Test
+  fun `natively, so is what else the server's directory had, unless the recipe has it`() {
+    val kept = ".propel/native/dev-world/@server"
+    write("$kept/bluemap/web/index.html")
+    write("$kept/whitelist.json")
+    write("$kept/usercache.json")
+    val own = FileCopy("dev/whitelist.json", "whitelist.json")
+    val files = listOf(own, ifMissing("usercache.json"))
+    write("dev/usercache.json")
+    val native = state(ReloadMode.NATIVE)
+
+    assertEquals(
+        setOf(
+            own,
+            FileCopy("$kept/bluemap/web/index.html", "bluemap/web/index.html"),
+            FileCopy("$kept/usercache.json", "usercache.json"),
+        ),
+        native.builtInto(recipe.copy(files = files)).files.toSet(),
+    )
+    assertEquals(setOf("server/whitelist.json"), native.overruled(files))
+    val withoutAll = native.builtInto(recipe.copy(files = files), StartOver.EVERYTHING)
+    assertEquals(files.toSet(), withoutAll.files.toSet())
+  }
+
+  @Test
   fun `the other plugins' data can go without the project's own`() {
     fun kept() = state(ReloadMode.DYNAMIC).store.pluginsWithData()
     for (plugin in listOf("Shop", "Vault", "Perms")) {

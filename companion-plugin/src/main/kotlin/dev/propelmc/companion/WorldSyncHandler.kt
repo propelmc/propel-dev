@@ -5,6 +5,7 @@ import dev.propelmc.companion.host.Dependencies
 import dev.propelmc.companion.sync.BundleWriter
 import dev.propelmc.companion.sync.FileStamp
 import dev.propelmc.companion.sync.Operators
+import dev.propelmc.companion.sync.PlayerLists
 import dev.propelmc.companion.sync.SyncPaths
 import dev.propelmc.companion.sync.messageOf
 import dev.propelmc.companion.sync.stampOf
@@ -47,6 +48,8 @@ class WorldSyncHandler(
   private val operators = Operators(server)
   private val saver = WorldSaver(server)
   private val stop = ServerStop(server, logger)
+  private val files = ServerFiles(server, serverRoot, others)
+  private val lists = PlayerLists(server, serverRoot, logger)
   private val layout: WorldLayout
     get() = WorldLayout.of(server, serverRoot)
 
@@ -133,6 +136,8 @@ class WorldSyncHandler(
           SyncPaths.PLUGINS ->
               path.startsWith("$root/") &&
                   root.substringAfter('/').let { it == pluginName || it in dependencies.names }
+          SyncPaths.SERVER,
+          SyncPaths.DIMENSIONS -> files.mayBe(root)
           else -> path == SyncPaths.OPS || path == SyncPaths.LEVEL_DAT
         }
     if (!allowed) throw IOException("no place for \"$path\" in this server")
@@ -140,6 +145,7 @@ class WorldSyncHandler(
   }
 
   private fun place(request: HostPushFilesRequest, unpacked: Unpacked) {
+    files.filesCome(request.worldName)
     val roots = unpacked.files.keys.mapTo(sortedSetOf()) { rootOf(it, request.pluginName) }
     // Everything that can refuse comes first, so that a refusal has changed nothing.
     val world = if (SyncPaths.WORLD in roots) placeForWorld(request.worldName, unpacked) else null
@@ -168,7 +174,15 @@ class WorldSyncHandler(
     if (SyncPaths.BUILD in roots) {
       move(File(unpacked.directory, SyncPaths.BUILD), File(state, SyncPaths.BUILD))
     }
-    shared += roots
+    shared += roots - placeServerFiles(roots.filter(files::mayBe), unpacked.directory)
+  }
+
+  /** Puts those of [roots] in place that the snapshot has none of, and answers the others. */
+  private fun placeServerFiles(roots: List<String>, from: File): Set<String> {
+    val (ours, snapshots) = roots.partition(files::isProjects)
+    ours.forEach { move(File(from, it), files.placeOf(it)) }
+    if (ours.any(ServerFiles.LISTS::contains)) lists.read()
+    return snapshots.toSet()
   }
 
   /**
@@ -311,11 +325,15 @@ class WorldSyncHandler(
               message = messageOf(e),
           )
         }
-    val look = unkept.of(request.pluginName)
+    val look = unkept.of(request.pluginName, files.snapshots(request.worldName))
     threads.background {
       try {
-        val lost = if (header.status == HostTransferStatus.OK) look.changed() else emptyList()
-        ipc.sendFilesDelta(header.copy(lost = lost), spool.takeIf { it.exists() })
+        val isOk = header.status == HostTransferStatus.OK
+        val lost = if (isOk) look.changed() else UnkeptData.Changed.NOTHING
+        ipc.sendFilesDelta(
+            header.copy(lost = lost.plugins, lostFiles = lost.files),
+            spool.takeIf { it.exists() },
+        )
       } finally {
         spool.delete()
       }
@@ -344,10 +362,12 @@ class WorldSyncHandler(
     return spool.outputStream().buffered().use { out ->
       val delta = Delta(request.manifest, BundleWriter(out))
       val single = listOfNotNull(SyncPaths.OPS, SyncPaths.LEVEL_DAT.takeIf { levelDat != null })
-      val roots = (directories.keys.map(SyncPaths::rootOf) + single).toSet()
-      val covered = roots.filter { native || isOurs(it, request.manifest) }
+      val covered = coveredBy(directories.keys + single, native, request.manifest.keys)
       for ((path, directory) in directories) {
-        if (SyncPaths.rootOf(path) in covered) delta.addTree(path, directory)
+        if (SyncPaths.rootOf(path) !in covered) continue
+        // Of those with names of their own, the user may have linked one in.
+        if (files.mayBe(path)) delta.addAny(path, directory.toPath())
+        else delta.addTree(path, directory)
       }
       if (SyncPaths.OPS in covered) {
         delta.add(SyncPaths.OPS, operators.export().toByteArray())
@@ -378,7 +398,8 @@ class WorldSyncHandler(
     val visited =
         stopping(request.pluginName) {
           others.visited().also {
-            saver.save(listOfNotNull(server.getWorld(request.worldName)) + it.values)
+            val made = files.worldsIn(files.projects(request.worldName))
+            saver.save(listOfNotNull(server.getWorld(request.worldName)) + it.values + made)
           }
         }
     return buildMap {
@@ -386,6 +407,7 @@ class WorldSyncHandler(
       visited.forEach { (root, dimension) -> put(root, dimension.worldFolder) }
       layout.players.forEach { (name, place) -> put("${SyncPaths.PLAYERS}/$name", place) }
       putPluginData(request.pluginName)
+      putAll(files.projects(request.worldName))
     }
   }
 
@@ -399,6 +421,7 @@ class WorldSyncHandler(
     stop.plugins(dependencies.stopOrder(name))
     stop.players()
     server.savePlayers()
+    lists.finishWriting()
     return saveWorlds().also { stop.shutdownHooks() }
   }
 
@@ -417,6 +440,12 @@ class WorldSyncHandler(
         }
       }
       putPluginData(request.pluginName)
+      // The worlds of plugins are in the level already, where that is the place for them.
+      putAll(
+          files.projects(request.worldName).filterKeys {
+            !it.startsWith("${SyncPaths.DIMENSIONS}/")
+          }
+      )
     }
   }
 
@@ -427,12 +456,20 @@ class WorldSyncHandler(
     }
   }
 
+  /** The roots of these [paths] that this server gives back, of what the CLI has [known]. */
+  private fun coveredBy(paths: Set<String>, native: Boolean, known: Set<String>): Set<String> {
+    // One of these that is not here any more was deleted, if it ever was here.
+    val gone = known.map(SyncPaths::rootOf).filter { files.mayBe(it) && (native || it in shared) }
+    val roots = (paths.map(SyncPaths::rootOf) + gone).toSet()
+    return if (native) roots else roots.filterTo(mutableSetOf()) { isOurs(it, known) }
+  }
+
   /**
    * Whether this server's files of [root] go on from the CLI's: it got them from there, or the CLI
    * has none. Otherwise a push went wrong, and what is here must not replace what is there.
    */
-  private fun isOurs(root: String, known: Map<String, FileStamp>): Boolean =
-      root in shared || known.keys.none { SyncPaths.rootOf(it) == root }
+  private fun isOurs(root: String, known: Set<String>): Boolean =
+      root in shared || known.none { SyncPaths.rootOf(it) == root }
 
   private fun Delta.addTree(path: String, directory: File) {
     val children =
@@ -446,13 +483,16 @@ class WorldSyncHandler(
     for (child in children) {
       val fileName = child.fileName.toString()
       if (fileName in IGNORED) continue
-      val name = "$path/$fileName"
-      when {
-        !SyncPaths.isSafe(name) -> skipped += name
-        Files.isDirectory(child, NOFOLLOW_LINKS) -> addTree(name, child.toFile())
-        Files.isRegularFile(child, NOFOLLOW_LINKS) -> addFile(name, child)
-        Files.exists(child, NOFOLLOW_LINKS) -> skipped += name // A link or stranger.
-      }
+      addAny("$path/$fileName", child)
+    }
+  }
+
+  private fun Delta.addAny(path: String, file: Path) {
+    when {
+      !SyncPaths.isSafe(path) -> skipped += path
+      Files.isDirectory(file, NOFOLLOW_LINKS) -> addTree(path, file.toFile())
+      Files.isRegularFile(file, NOFOLLOW_LINKS) -> addFile(path, file)
+      Files.exists(file, NOFOLLOW_LINKS) -> skipped += path // A link or stranger.
     }
   }
 
@@ -561,5 +601,7 @@ data class HostFilesDelta(
     val skipped: List<String> = emptyList(),
     /** Plugins that changed their data in this server, which no other one will get. */
     val lost: List<String> = emptyList(),
+    /** What has changed beside that, by its name in the server's directory. */
+    val lostFiles: List<String> = emptyList(),
     val message: String? = null,
 )

@@ -43,6 +43,7 @@ internal data class AppliedDelta(val changed: Int, val deleted: Int, val bytes: 
  * .propel/ops.json
  * .propel/dev-world/<world>/
  * .propel/dev-world/@plugins/<plugin>/
+ * .propel/dev-world/@server/<entry of the server's directory>
  * ```
  *
  * The world is a level like any other server's, with the nether, the end and the players in it. Its
@@ -61,6 +62,7 @@ internal class DevWorldStore(
 ) {
   val root: Path = stateDir.resolve(DIRECTORY)
   private val plugins = root.resolve("@plugins")
+  private val server = root.resolve("@server")
   private val incoming = root.resolve("@incoming")
   private val gson = Gson()
 
@@ -177,6 +179,7 @@ internal class DevWorldStore(
   private fun places(scope: SyncScope, layout: StoreLayout): Map<String, Path> =
       layout.places(root, worldDir(scope.world)) +
           scope.plugins.associate { "${SyncPaths.PLUGINS}/$it" to plugins.resolve(it) } +
+          (SyncPaths.SERVER to server) +
           (SyncPaths.OPS to stateDir.resolve(SyncPaths.OPS))
 
   /** Every plugin that there is data of, whoever it was kept for. */
