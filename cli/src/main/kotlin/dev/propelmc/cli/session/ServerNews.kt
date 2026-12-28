@@ -13,9 +13,13 @@ internal class ServerNews(
   private var announced: List<Pair<String, String>> = emptyList()
   private var onLoopback: List<Int> = emptyList()
 
+  /** Whether the last server had next to no memory left. */
+  private var wasShortOfMemory = false
+
   fun tell(fresh: DevServer, base: BaseSnapshot, plan: Plan, banner: InstantBanner) {
     announce(fresh, base, plan, banner)
     warnOfLoopback(fresh)
+    warnOfMemory(fresh)
     notices.aboutKeepData(plan)
   }
 
@@ -36,7 +40,9 @@ internal class ServerNews(
             ) +
             listOfNotNull(
                 notices.startingWith(plan)?.let { "Start with it:" to it },
-                notices.notKept(plan, fresh.unkept)?.let { "Data not kept:" to it },
+                notices.notKept(plan, fresh.report?.unkept.orEmpty())?.let {
+                  "Data not kept:" to it
+                },
             )
     if (lines == announced) return
     announced = lines
@@ -55,7 +61,8 @@ internal class ServerNews(
 
   /** Of the ports in `propel.toml` that no connection from here gets to. */
   private fun warnOfLoopback(fresh: DevServer) {
-    val now = host.ports.extra.map { it.number }.filter(fresh.loopbackPorts::contains)
+    val now =
+        host.ports.extra.map { it.number }.filter(fresh.report?.loopbackPorts.orEmpty()::contains)
     for (port in now - onLoopback) {
       ui.warning(
           "Port $port answers only inside the server, as a plugin listens on 127.0.0.1 there"
@@ -65,7 +72,20 @@ internal class ServerNews(
     onLoopback = now
   }
 
-  private companion object {
-    const val SERVER = "Server:"
+  /** Said again only once a server had enough. */
+  private fun warnOfMemory(fresh: DevServer) {
+    if (fresh.isShortOfMemory && !wasShortOfMemory) {
+      ui.warning("The server has next to no memory left, which slows down all that runs on it")
+      ui.status(MORE_MEMORY)
+    }
+    wasShortOfMemory = fresh.isShortOfMemory
+  }
+
+  companion object {
+    private const val SERVER = "Server:"
+
+    /** A small plugin leaves about 400 MiB. */
+    const val LITTLE_MEMORY_MIB = 48
+    const val MORE_MEMORY = "memory_mib under [vm] in propel.toml gives it more, such as 2048"
   }
 }

@@ -434,7 +434,7 @@ internal class CompanionClient(
       if (!connected) pending.connectionDropped()
       return pending.await(timeoutMs, isAlive)
     } finally {
-      pull = null
+      if (pull === pending) pull = null
     }
   }
 

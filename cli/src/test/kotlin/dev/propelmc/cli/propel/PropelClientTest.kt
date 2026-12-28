@@ -79,7 +79,7 @@ abstract class PropelClientContract : PropelClientTestBase() {
     withClient({ json(answer) }) { client, daemon ->
       val result = client.exec("ins_1", ExecRequest("list", "b", timeoutMs = 500))
 
-      assertEquals(ExecResult(matched = true, lines = listOf("a", "b")), result)
+      assertEquals(ExecResult(matched = true, lines = listOf("a", "b"), offsetTo = 9), result)
       val request = daemon.requests.single()
       assertEquals("POST /v1/instances/ins_1/exec", request.toString())
       assertEquals(

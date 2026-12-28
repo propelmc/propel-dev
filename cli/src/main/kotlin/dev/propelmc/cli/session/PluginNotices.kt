@@ -27,6 +27,7 @@ internal class PluginNotices(
     KEPT_FROM_NOW,
     KEPT_IF_ASKED,
     KEPT_NATIVELY,
+    FILES_FROM_SNAPSHOT,
     NOT_THERE,
     CANNOT_WAIT,
     NEEDS_NO_ASKING,
@@ -110,12 +111,32 @@ internal class PluginNotices(
       val errors = LoggedErrors(logOf(id))
       return plugins.mapNotNull { plugin -> errors.of(plugin)?.let { plugin to it } }.toMap()
     }
-    val errors = look()
-    if (plugins.all { it in errors || it.name in silent }) return errors
-    // A server writes its log beside its work, so the last lines may have been on their way.
+    return lookTwice(::look) { errors -> plugins.all { it in errors || it.name in silent } }
+  }
+
+  /** A server writes its log beside its work, so the last lines may have been on their way. */
+  private fun <T> lookTwice(look: () -> T, isEnough: (T) -> Boolean): T {
+    val first = look()
+    if (isEnough(first)) return first
     Thread.sleep(LOG_DELAY_MS)
     return look()
   }
+
+  /**
+   * Why the project's own plugin did not enable on the server [id], or null when its log does not
+   * say. The server disables such a plugin, and has the exception nowhere else.
+   */
+  fun whyNotEnabled(id: String, plugin: ProjectMetadata): OwnError? {
+    val own = NotRunning(plugin.pluginName)
+    fun look(): OwnError? {
+      val errors = LoggedErrors(logOf(id))
+      return errors.of(own)?.let { OwnError(it, errors.placeOf(own, plugin.recordedPackages)) }
+    }
+    return lookTwice(::look) { it != null }
+  }
+
+  /** An error of the project's plugin, and the [place] in its code, if it was there. */
+  class OwnError(val error: String, val place: String?)
 
   /**
    * The plugins that start over with the project's on every fresh server of [plan], with why and in
@@ -210,6 +231,17 @@ internal class PluginNotices(
       "What $it saved is lost: the next server does not have it. Only --mode native keeps it"
     }
   }
+
+  /**
+   * What these [names] in the server's directory have in them has changed, and they are from the
+   * snapshot: whoever made them runs there already, or `propel.toml` has them.
+   */
+  fun lostFiles(names: List<String>) =
+      tell(Notice.FILES_FROM_SNAPSHOT, names) {
+        "What has changed in $it is lost: the next server has it as in the snapshot. With --mode " +
+            "native it is kept, and also if it is from a plugin that you name in keep_data under " +
+            "[dev] in propel.toml"
+      }
 
   private fun tell(notice: Notice, plugins: List<String>, message: (String) -> String) {
     val news = plugins.filter { told.add(notice to it) }

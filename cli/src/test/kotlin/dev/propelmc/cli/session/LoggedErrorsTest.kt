@@ -49,6 +49,31 @@ internal class LoggedErrorsTest {
   }
 
   @Test
+  fun `the place is the first in the plugin's own code, best where it all began`() {
+    val trace =
+        """
+        [04:43:00 ERROR]: Error occurred while enabling Shop v1 (Is it up to date?)
+        java.lang.RuntimeException: no shop
+        	at me.dev.shop.Shop.onEnable(Shop.java:22) ~[?:?]
+        	at org.bukkit.plugin.java.JavaPlugin.setEnabled(JavaPlugin.java:279) ~[paper-api.jar:?]
+        Caused by: java.io.IOException: no file
+        	at java.base/java.io.Files.read(Files.java:1) ~[?:?]
+        	at shop.jar/me.dev.shop.store.Store.<init>(Store.java:7) ~[shop.jar:?]
+        	... 3 more
+        [04:43:00 INFO]: [Shop] Disabling Shop v1
+        """
+            .trimIndent()
+            .lines()
+    fun place(vararg packages: String) =
+        LoggedErrors(log + trace).placeOf(NotRunning("Shop"), packages.toList())
+    assertEquals("me.dev.shop.store.Store.<init>(Store.java:7)", place("me.dev.shop"))
+    assertEquals("me.dev.shop.Shop.onEnable(Shop.java:22)", place("me.dev.shop.Shop"))
+    assertNull(place("me.dev.sho"))
+    assertNull(place())
+    assertNull(LoggedErrors(log).placeOf(NotRunning("Shop"), listOf("me.dev.shop")))
+  }
+
+  @Test
   fun `also what the companion says of a plugin`() {
     assertEquals(
         "IOException: only a starting server can load Trains.jar",

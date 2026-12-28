@@ -133,6 +133,25 @@ class StateSyncTest {
   }
 
   @Test
+  fun `what the server's directory had beside goes along, but not over the recipe's`() {
+    write("dev-world/@server/bluemap/web/index.html", "map")
+    write("dev-world/@server/whitelist.json", "[1]")
+    write("dev-world/dev/dimensions/minecraft/overworld/region/a.mca", "blocks")
+    write("dev-world/dev/dimensions/minecraft/arena/region/a.mca", "arena")
+
+    answering({ sync.push(scope, overruled = setOf("server/whitelist.json")) }, pushOk, after = 3)
+
+    assertEquals(
+        mapOf(
+            "dimensions/minecraft/arena/region/a.mca" to "arena",
+            "server/bluemap/web/index.html" to "map",
+            "world/region/a.mca" to "blocks",
+        ),
+        pushed(),
+    )
+  }
+
+  @Test
   fun `a push takes the data of the plugins it builds on`() {
     write("dev-world/@plugins/Vault/money.yml", "rich")
     write("dev-world/@plugins/Else/config.yml", "another project's")

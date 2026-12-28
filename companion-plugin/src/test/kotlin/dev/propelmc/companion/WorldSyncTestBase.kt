@@ -143,9 +143,12 @@ internal abstract class WorldSyncTestBase {
     return report
   }
 
-  protected fun pull(vararg manifest: Pair<String, String>): HostFilesDelta {
+  protected fun pull(
+      vararg manifest: Pair<String, String>,
+      running: Boolean = false,
+  ): HostFilesDelta {
     val stamps = manifest.toMap().mapValues { stampOf(it.value.byteInputStream()) }
-    sync.handlePull(HostPullDeltaRequest("d", "dev", "MyPlugin", stamps))
+    sync.handlePull(HostPullDeltaRequest("d", "dev", "MyPlugin", stamps, running))
     val header = ipc.deltas.last()
     assertEquals("d", header.requestId)
     assertEquals(

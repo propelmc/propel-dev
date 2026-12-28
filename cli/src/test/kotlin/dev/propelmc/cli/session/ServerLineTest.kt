@@ -115,7 +115,7 @@ internal class ServerLineTest : SessionTestBase() {
   @Test
   fun `natively, all of the server's start is shown if the plugin does not run`() {
     beginNatively(problem = "'Shop' did not enable")
-    assertSaid("Shop did not load: 'Shop' did not enable")
+    assertSaid("Shop did not load: IllegalStateException: no money")
     fun first(text: String) = screen.writes.indexOfFirst { text in it }
     val told = start.map { it.substringAfter("]: ") }
     for (line in told) assertEquals(1, timesSaid(line), line)

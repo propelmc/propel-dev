@@ -34,6 +34,7 @@ Gradle plugin of ours.
 ./gradlew ktfmtFormat                             # formats Kotlin and the build scripts
 ./gradlew :cli:test --tests "*.RecipeSynthesizerTest"
 ./gradlew :cli:liveTest [-PlivePaper=1.21.11] [-PliveEgress=nat]  # a whole session on a real, running Propel
+(cd compare && npm install && node compare.mjs)   # one plugin in a plain server, in dev and in a box: what differs
 ./propel-dev --help                               # runs the CLI jar built by :cli:shadowJar
 ./gradlew :cli:bundleArchive                      # build/dist: the release archive, with its own Java
 scripts/smoke-bundle.sh cli/build/dist/*.tar.gz   # runs that archive with no Java on the PATH
@@ -101,6 +102,9 @@ logic in `buildSrc/`.
     so `--port` and each of the recipe's `network.ports` have a `PortRelay` that outlives the servers.
     `SessionRecord` (`.propel/session.json`) tells other processes, such as `propel dev exec`, which server
     has the plugin, whether a round is under way and why the last one failed (`Problems`).
+    `UnsavedServer` (`.propel/unsaved.json`) names the server whose world is newer than the one here, for the
+    next session: one that was killed has left that server behind, and `LastSession` goes on with it.
+    It must be gone before a server that does not have the whole state yet can go by the same name.
     `LookRequests` has the session look for changes first, once for all who wait, and `SessionRequest`
     is what else it can be asked for: a file in `.propel/`, and then a look. `RunningSession` is that side
     of all three, and `RunningServer` what `exec` adds to it. `SessionLog` (`.propel/session.log`) has all
@@ -130,7 +134,9 @@ logic in `buildSrc/`.
     has the options that every module takes and ends a command that comes to nothing: whoever cannot go
     on throws a `CommandFailed` with one of Propel's error codes, and `ExitCodes` has the exit code for each.
     `failureOf` is how an error of Propel's gets there, by its class and error code alone, never its words.
-    `ExecCommand` **mirrors `propel box exec`**: its JSON is the same, but for `--allow-old`.
+    `ExecCommand` **mirrors `propel box exec`**: its JSON is the same, but for `--allow-old`, and so is
+    how it knows that a command threw (`ThrownByCommand`): by the stack trace and the command, not by any
+    server's words.
 - **`gradle-plugin`** — `id("dev.propelmc")`, which generates `plugin.yml` from a `propel { }` block. Nothing
   here needs it, and no new project has it.
 - **`companion-plugin`** — the Bukkit plugin in the base snapshot. Loads the developer's plugin once
@@ -138,7 +144,8 @@ logic in `buildSrc/`.
   method bodies, reloads the dev world, shows the build's state in the game. `PluginInstaller` takes
   plugins into a server that has started, and `LatePlugins` loads them. `InstalledPlugins` and
   `PluginGraph` tell who waits, where the CLI could not, and `UnkeptData` whose data nobody keeps, and whose changes get lost. `MdsClient` reads the session's metadata,
-  `DeployLoginLatch` holds logins until the deploy is complete, `WorldSyncHandler` is the server's
+  `DeployLoginLatch` holds logins until the deploy is complete, and `ConnectionHold` the connection itself, before
+  its first byte is read, so that ViaVersion gets into it although it starts later. `WorldSyncHandler` is the server's
   end of `StateSync`, and `WorldLayout` knows where a Paper version keeps its worlds and players.
   `LevelDat` writes the `level.dat` that Paper since 26 has for its first world alone.
   It is built for Java 17: Papers before 1.20.5 log an error for each class that is newer.
@@ -408,10 +415,29 @@ settings. Paper has more of a world in files of each dimension than Minecraft it
 the whole level. A level from elsewhere gets those before it is used: `StoreLayout.shareLevelData` copies
 the seed and the game rules, and the companion's `LevelDat` writes the spawn, the difficulty and the age.
 
-What the level itself keeps in `data/` (scoreboards, command storage, maps, raids) starts over with a
+**What else is in the server's directory is the project's if the snapshot had nothing of that name**
+(`ServerFiles`, `server/<entry>` between the two sides, `@server/` in the store). Nobody can tell which plugin
+made a file, but one that was there before the first push is from the recipe or from a plugin that runs in the
+snapshot, which has read it by now. If such a one changes, the session says that this is lost. Four files are
+in every snapshot and yet go along: the whitelist, the bans and the names of who was here, which `PlayerLists`
+has the running server read again. A new kind of Paper may make a file of its own there: natively it would be
+kept, so it goes into `SERVERS_OWN`. The worlds that plugins make are such entries up to 1.21, and
+`dimensions/<namespace>/<key>` from 26 on. What a server has no place for, as one of its own files or worlds
+goes by that name or it is of the other layout, it leaves to the CLI, which keeps it for one that has.
+
+**A copy of a running server is in its memory** (`RunningCopies`, `SteadyCopy`), as the whole disk of the VM is. So
+the copies of a root may only take a quarter of what is free, a failed attempt is gone before the next, and a root
+that changes all the time or is too large waits for the reload.
+
+What the level itself keeps in `data/` (scoreboards, boss bars, command storage, maps, raids) starts over with a
 swap in dynamic mode. The server reads those files once, as it starts, and writes them from memory
 from then on; files put there later would be ignored and overwritten. For the same reason
 `getWorlds()[0]` is the snapshot's empty world there, not the dev world.
+
+**A server that is saved from is stopped, as far as anybody in it can tell** (`ServerStop`), in the order of
+Paper's own `stopServer`: `isStopping()` is true while the plugins are disabled, players close what they have open
+and drop what is on their cursor, then all is saved, and then the plugins' shutdown hooks run. Only the players
+stay, as Propel sends them on with a command of this very server.
 
 **What is saved has to be on the disk when the save returns**: the CLI fetches the files right after it.
 Only `WorldSaver` saves worlds. Paper has had a way to do that with one world since 1.21.4 (`save(true)`; the
@@ -501,12 +527,15 @@ The README has them for the user, under "Switches for trouble".
   of ones in the carried world, and Paper crashes over that. `:cli:liveTest` checks it.
 - **A pull disables those that build on the plugin, then the plugin, then those it builds on**, so that
   `onDisable` writes what they have in memory. A server that was pulled from is only good for being replaced.
+  A copy of a running server (`RunningCopier`, `RunningCopies`) is the exception: once a minute it takes what is
+  on the disk, and stops, saves and says nothing. So a server that is lost costs what a normal one would.
 - **Only a server whose deploy succeeded is ever pulled from.** One that failed halfway must not
   overwrite the state it was given. Nor does the data of another plugin that did not come up. A
   pull that fails keeps the old server; one that is never
   answered does not, since the fix for a plugin that blocks its server has to get through.
 - **A file of the recipe's wins over the state's, or with `if_missing` gives way to it**, by one rule for
-  both modes (`mergedWith`). Only the kept operators win in any case, in dynamic mode. `SnapshotOrder`
+  both modes (`mergedWith`). In dynamic mode that is about the data of the plugins that start late: all else
+  is in the snapshot by then, and wins (`overruled`), but for the kept operators. `SnapshotOrder`
   leaves the key out of what Propel gets: up to 0.2.0 it refuses it, and a snapshot is the same with and
   without it.
 - **A world is thrown away only for one that can take its place.** The seed is checked before a server
@@ -538,7 +567,7 @@ The README has them for the user, under "Switches for trouble".
   directory that plugins wait in and its two files, `PluginGraph` and `LateStart`, the places in the bundle of `installPlugins`, what makes a
   plugin need a starting server (`BOOT_ONLY`), the metadata's keys, the agent's path and its
   `RECORD_LATER` are mirrored; a comment at each names its counterpart. Change both, and raise
-  `PROTOCOL_VERSION` (13) in both when a message's shape changes: a snapshot keeps the companion it was
+  `PROTOCOL_VERSION` in both when a message's shape changes: a snapshot keeps the companion it was
   built with.
 - **The session token is in no snapshot, file or log.** The companion learns it from Propel's
   metadata service after each restore, and `ProtocolTee` records the handshake without it.
@@ -621,6 +650,12 @@ written by hand are fine for edge cases only.
   for which 26.3 starts the server once, and 1.21.11 twice. `LiveLayersTest` runs whole sessions in
   layers, one that comes to them from a cold start, and one that has to do without them. What MockBukkit does
   not implement skips a test instead of failing it.
+- **A bug that a plugin shows here has to be the plugin's.** `compare/` finds out: its plugin `Witness` puts things
+  into the server, its worlds and its players, and notes what it finds after a restart, in a plain Paper with its
+  own `stop` and in `propel dev` and a box. What differs is a bug here, or is in `known.mjs` with the reason, and
+  then in the README as well. Whatever a user finds to be different goes into `Things.java` first. Run it
+  after a change to what is saved, to how a server stops, or to what a plugin meets as it starts. It takes Java 25, Node and
+  a running Propel, and the jars of the checkout: build `:cli:shadowJar` first.
 - A newer Paper goes into `Versions.PAPER` once `:cli:liveTest` passes on it, and a new project in Java and in
   Kotlin builds for it. The first in that list is what new projects get, and all examples name it.
 

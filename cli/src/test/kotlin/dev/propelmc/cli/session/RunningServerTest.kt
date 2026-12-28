@@ -37,7 +37,7 @@ internal class RunningServerTest : SessionTestBase() {
 
   private fun exec(line: String, expect: String? = null, timeoutMs: Long = 5_000): ExecResult {
     val server = RunningServer(project, connect = host::client)
-    return server.exec(ExecRequest(line, expect, timeoutMs)).also {
+    return server.exec(ExecRequest(line, expect, timeoutMs)).result.also {
       assertNull(server.ranOn?.problem)
     }
   }
@@ -47,7 +47,7 @@ internal class RunningServerTest : SessionTestBase() {
    */
   private fun execOnOld(line: String): Pair<ExecResult, SessionRecord> {
     val server = RunningServer(project, allowOld = true, connect = host::client)
-    val result = server.exec(ExecRequest(line, null, 5_000))
+    val result = server.exec(ExecRequest(line, null, 5_000)).result
     return result to checkNotNull(server.ranOn)
   }
 
@@ -161,7 +161,7 @@ internal class RunningServerTest : SessionTestBase() {
     host.console = { _, line -> listOf("no $line here") }
     beginAndWatch()
     val answer = execMeanwhile("shop", expect = "never")
-    awaiting("the command") { "exec shop" in host.events }
+    assertSaid("no shop here")
     gradle.compiles = false
     round(WAITING) { save(body = 2) }
     val e = assertThrows(ExecutionException::class.java) { answer.soon() }.cause
@@ -444,7 +444,8 @@ internal class RunningServerTest : SessionTestBase() {
       round(WATCHING) { save(1, "added") }
       host.client()
     }
-    val answer = RunningServer(project, connect = slowly).exec(ExecRequest("list", null, 5_000))
+    val answer =
+        RunningServer(project, connect = slowly).exec(ExecRequest("list", null, 5_000)).result
     assertEquals(listOf("ins_2 ran list"), answer.lines)
   }
 
@@ -455,7 +456,7 @@ internal class RunningServerTest : SessionTestBase() {
       save(body = 2)
       host.client()
     }
-    RunningServer(project, connect = slowly).exec(ExecRequest("list", null, 5_000))
+    RunningServer(project, connect = slowly).exec(ExecRequest("list", null, 5_000)).result
     assertEquals(listOf("instantSwap", "status ready", "exec list"), host.events.takeLast(3))
   }
 

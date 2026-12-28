@@ -129,6 +129,59 @@ class ExecCommandTest : RenderTestBase() {
     assertEquals(2, error.getAsJsonObject("details").getAsJsonArray("lines").size())
   }
 
+  private fun serverWhereItThrows() =
+      serverThatSays(
+          "[12:00:01 INFO]: loading",
+          "[12:00:01 ERROR]: Command exception: /shop load",
+          "java.lang.IllegalStateException: no shop",
+          "\tat shop.Shop.load(Shop.java:18)",
+      )
+
+  @Test
+  fun `a command that threw is 12, with its answer printed`() {
+    serverWhereItThrows()
+    assertEquals(12, run("shop load").statusCode)
+    assertEquals(4, terminal.data.size)
+    assertTrue("\"shop load\" threw java.lang.IllegalStateException: no shop" in drawn(), drawn())
+    assertFalse("Shop.java" in drawn(), "that was printed")
+    terminal.assertViewClosed()
+
+    val failed = run("shop load", "--json", "--allow-old")
+    assertEquals(12, failed.statusCode)
+    assertEquals("", printed())
+    val error = json(failed.stderr).getAsJsonObject("error")
+    assertEquals("command_failed", error.get("code").asString)
+    val details = error.getAsJsonObject("details")
+    assertEquals("java.lang.IllegalStateException: no shop", details.get("exception").asString)
+    assertEquals(4, details.getAsJsonArray("lines").size())
+    assertEquals(false, details.get("old_code").asBoolean)
+  }
+
+  @Test
+  fun `a line that is expected counts only before what is logged of the exception`() {
+    serverWhereItThrows()
+    fun ends(expect: String) = run("shop load", "--expect", expect, "--timeout", "50ms").statusCode
+    assertEquals(0, ends("loading"))
+    for (late in listOf("exception: /shop", "ERROR", "no shop", "Shop", "sold")) {
+      assertEquals(12, ends(late), late)
+      assertEquals("", printed())
+      terminal.assertEmittedInOrder("threw java.lang.IllegalStateException: no shop")
+    }
+    assertTrue("Shop.java:18" in drawn(), "where it was: ${drawn()}")
+  }
+
+  @Test
+  fun `a warning that is expected is what was asked for, whatever comes after it`() {
+    val warning = "[12:00:01 WARN]: 2 shops are empty"
+    val other = listOf("[12:00:01 ERROR]: other", "\tat a.B.c(B.java:1)")
+    serverThatSays(warning)
+    for (after in listOf(emptyList(), other)) {
+      host.console = { _, _ -> listOf(warning) + after }
+      assertEquals(0, run("shop load", "--expect", "are empty").statusCode)
+      assertEquals(warning, printed())
+    }
+  }
+
   @Test
   fun `without a session it says how to start one`() {
     assertEquals(14, run("list").statusCode)
@@ -315,6 +368,7 @@ class ExecCommandTest : RenderTestBase() {
             "build_failed" to 12,
             "plugin_failed" to 12,
             "plugin_load_failed" to 12,
+            "command_failed" to 12,
             "daemon_unreachable" to 13,
             "unauthorized" to 13,
             "version_mismatch" to 13,

@@ -33,8 +33,26 @@ internal object SyncPaths {
 
   const val OPS = "ops.json"
 
+  /**
+   * `server/<entry>`: what else there is in the server's directory that no server starts with, such
+   * as the folder of a plugin that keeps its files outside of `plugins`.
+   */
+  const val SERVER = "server"
+
+  /**
+   * `dimensions/<namespace>/<key>`: the worlds that plugins have made. Only from Minecraft 26 on:
+   * before that each is an entry of the server's directory.
+   */
+  const val DIMENSIONS = "dimensions"
+
   /** The plugin's own build; only ever sent to the server. */
   const val BUILD = "build"
+
+  /** With the namespace. */
+  private const val PARTS_OF_A_DIMENSION = 3
+
+  /** Of those that have more than one root below them, how many parts the path of each has. */
+  private val LENGTH_OF_ROOT = mapOf(PLUGINS to 2, SERVER to 2, DIMENSIONS to PARTS_OF_A_DIMENSION)
 
   private const val MAX_LENGTH = 4_096
   private val FORBIDDEN = charArrayOf('\\', ':', '\u0000')
@@ -49,12 +67,13 @@ internal object SyncPaths {
   fun isName(name: String): Boolean = isSafe(name) && '/' !in name
 
   /**
-   * What [path] goes or stays with as a whole: its first part, or of a plugin's data the directory.
-   * One plugin's may be there while another's is not.
+   * What [path] goes or stays with as a whole: its first part, or of a plugin's data, a world of a
+   * plugin and the like the directory. One may be there while another is not.
    */
   fun rootOf(path: String): String {
-    val parts = path.split('/', limit = 3)
-    return if (parts[0] == PLUGINS && parts.size > 1) "$PLUGINS/${parts[1]}" else parts[0]
+    val first = path.substringBefore('/')
+    val length = LENGTH_OF_ROOT[first] ?: return first
+    return path.split('/').take(length).joinToString("/")
   }
 
   /** [path], or an [UnsafePathException]. */

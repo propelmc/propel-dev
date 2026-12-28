@@ -1,7 +1,6 @@
 package dev.propelmc.cli.server
 
 import com.google.gson.JsonObject
-import dev.propelmc.cli.config.DevWorld
 import java.security.SecureRandom
 import java.util.HexFormat
 
@@ -13,10 +12,11 @@ internal object ServerMetadata {
   fun newToken(): String =
       HexFormat.of().formatHex(ByteArray(TOKEN_BYTES).also(SecureRandom()::nextBytes))
 
-  fun of(token: String, devWorld: DevWorld?) =
+  /** [isPending]: whether a build is on its way there, which whoever joins has to wait for. */
+  fun of(token: String, devWorld: String?, isPending: Boolean = true) =
       JsonObject().apply {
         addProperty("dev_token", token)
-        devWorld?.let { addProperty("dev_world", it.name) }
-        addProperty("deploy_pending", true)
+        devWorld?.let { addProperty("dev_world", it) }
+        addProperty("deploy_pending", isPending)
       }
 }

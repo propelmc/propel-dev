@@ -11,6 +11,7 @@ import dev.propelmc.cli.session.SessionLock
 import dev.propelmc.cli.session.SessionLog
 import dev.propelmc.cli.session.SessionRecord
 import dev.propelmc.cli.session.SessionRequest
+import dev.propelmc.cli.session.UnsavedServer
 import dev.propelmc.cli.ui.InteractivePrompts
 import dev.propelmc.cli.ui.PromptCancelledException
 import dev.propelmc.cli.ui.TerminalUI
@@ -40,7 +41,7 @@ internal class CleanCommand(
   private val projectDir = File(System.getProperty("user.dir"))
   private val stateDir = File(projectDir, STATE_DIR)
 
-  override fun help(context: Context) = "Delete the dev world and the data of the plugins in it"
+  override fun help(context: Context) = "Delete the dev world and all else that its server has kept"
 
   /** Never held while the user thinks: to others it would look as if a session ran. */
   private fun withoutSession(work: () -> Unit) {
@@ -160,7 +161,11 @@ internal class CleanCommand(
 
     private val SESSION_FILES = setOf(SessionLock.FILE, SessionRecord.FILE)
 
-    /** A mode's dev world and the digest of its seed. The native mode has a directory for its. */
-    private val WORLD_STATE = setOf(DevWorldStore.DIRECTORY, SeedWorldTracker.DIGEST_FILE)
+    /**
+     * A mode's dev world and the digest of its seed. The native mode has a directory for its. And
+     * the server that has more of it, or the next session would bring it all back.
+     */
+    private val WORLD_STATE =
+        setOf(DevWorldStore.DIRECTORY, SeedWorldTracker.DIGEST_FILE, UnsavedServer.FILE)
   }
 }

@@ -1,6 +1,7 @@
 package dev.propelmc.companion.testing
 
 import java.io.File
+import java.util.UUID
 import java.util.function.Consumer
 import net.kyori.adventure.text.Component
 import org.bukkit.Material
@@ -105,7 +106,64 @@ internal class WorldsServerMock(val root: File, private val modern: Boolean = fa
     return FolderWorld(creator, folder).also(::addWorld)
   }
 
+  /** Minecraft's own server behind this one, as CraftBukkit has it, but for the field's owner. */
+  open class Minecraft {
+    private var hasStopped = false
+
+    fun hasStopped() = hasStopped
+
+    /** The lists that were read again, and who the server remembers. */
+    val read = mutableListOf<String>()
+    val known = linkedMapOf<UUID, String>()
+
+    fun getPlayerList() = PlayerList()
+
+    fun services() = Services()
+
+    inner class PlayerList {
+      fun getBans() = Bans("bans")
+
+      fun getIpBans() = Bans("ipBans")
+    }
+
+    inner class Bans(private val name: String) {
+      fun load() {
+        read += name
+      }
+    }
+
+    inner class Services {
+      fun nameToIdCache() = Names()
+    }
+
+    inner class Names {
+      fun add(who: NameAndId) {
+        known[who.id] = who.name
+      }
+
+      fun save(@Suppress("UNUSED_PARAMETER") later: Boolean) = onSaveNames()
+    }
+
+    var onSaveNames: () -> Unit = {}
+  }
+
+  class NameAndId(val id: UUID, val name: String)
+
+  val minecraft: Minecraft = object : Minecraft() {}
+
+  @Suppress("unused") // By reflection.
+  fun getServer(): Minecraft = minecraft
+
+  override fun reloadWhitelist() {
+    minecraft.read += "whitelist"
+  }
+
+  override fun isStopping() = minecraft.hasStopped()
+
+  var onSavePlayers: () -> Unit = {}
+
   override fun savePlayers() {
+    onSavePlayers()
     playerSaves++
   }
 

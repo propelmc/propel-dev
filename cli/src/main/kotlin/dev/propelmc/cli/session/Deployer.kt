@@ -4,9 +4,9 @@ import dev.propelmc.cli.config.LateStart
 import dev.propelmc.cli.config.isIn
 import dev.propelmc.cli.ipc.CompanionClient
 import dev.propelmc.cli.ipc.InstallPluginsRequest
+import dev.propelmc.cli.ipc.LoadReport
 import dev.propelmc.cli.ipc.LoadRequest
 import dev.propelmc.cli.ipc.LoadWaitResult
-import dev.propelmc.cli.ipc.NotRunning
 import dev.propelmc.cli.ipc.TransferResult
 import dev.propelmc.cli.ipc.WaitingPlugin
 import dev.propelmc.cli.ipc.WorldOpStatus
@@ -35,24 +35,16 @@ internal class Deployer(
     private val base: BaseSnapshot,
     private val limits: SessionLimits,
 ) {
-  /** [problem] and [hint] are for the user. */
-  class Failure(val problem: String, val hint: String? = null)
+  /** [problem] and [hint] are for the user. If it [isOwn], the project's plugin is the reason. */
+  class Failure(val problem: String, val hint: String? = null, val isOwn: Boolean = false)
 
   private val inputs = LocalInputs(projectDir.toPath())
   private val state = plan.state
   private val plugin = plan.metadata.pluginName
   private val sync = StateSync(state.store, companion, limits.deployMs)
 
-  /** The other plugins that the server has and does not run, once it was asked to load ours. */
-  var notRunning: List<NotRunning> = emptyList()
-    private set
-
-  /** The ports that the server listens on for nobody but itself, once ours was loaded. */
-  var loopbackPorts: List<Int> = emptyList()
-    private set
-
-  /** The other plugins that have data which the next server does not get, once ours was loaded. */
-  var unkept: List<String> = emptyList()
+  /** What the server says of itself since it was asked to load ours. Null if it never did. */
+  var report: LoadReport? = null
     private set
 
   /** Returns why the plugin does not run, or null when it does. */
@@ -100,7 +92,8 @@ internal class Deployer(
             .filter { file -> scope.plugins.any { file.isIn("${SyncPaths.PLUGINS}/$it") } }
             .associateWith(inputs::pathOf)
     val bare = if (base.isLayered) scope.plugins.toSet() - base.downloaded else emptySet()
-    return when (val result = sync.push(scope, build.files(), ofRecipe, bare)) {
+    val overruled = state.overruled(plan.recipe.files)
+    return when (val result = sync.push(scope, build.files(), ofRecipe, bare, overruled)) {
       is TransferResult.Ok -> null
       is TransferResult.Failed -> Failure("The server did not take the files: ${result.message}")
       TransferResult.TimedOut -> Failure("Sending the world and the plugin took too long")
@@ -142,13 +135,11 @@ internal class Deployer(
     val problem =
         when (result) {
           is LoadWaitResult.Ok -> {
-            notRunning = result.report.notRunning
-            loopbackPorts = result.report.loopbackPorts
-            unkept = result.report.unkept
+            report = result.report
             return null
           }
           is LoadWaitResult.Failed -> {
-            notRunning = result.report.notRunning
+            report = result.report
             "$plugin did not load: ${result.message}"
           }
           LoadWaitResult.TimedOut -> loadTimedOut()
@@ -158,7 +149,8 @@ internal class Deployer(
     val hint = failed?.let {
       "If its data is the reason, ${Key.RESET_DEPENDENCIES.howToAnywhere} starts it over"
     }
-    return Failure(problem, hint ?: loadFailureHint(result))
+    val isOwn = result is LoadWaitResult.Failed && failed == null
+    return Failure(problem, hint ?: loadFailureHint(result), isOwn)
   }
 
   /** Those that start with it are enabled in the same step, before it and after it. */

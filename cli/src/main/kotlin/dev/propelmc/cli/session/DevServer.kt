@@ -6,6 +6,7 @@ import dev.propelmc.cli.instant.RedefineCapability
 import dev.propelmc.cli.ipc.CompanionClient
 import dev.propelmc.cli.ipc.InstantSwapRequest
 import dev.propelmc.cli.ipc.InstantWaitResult
+import dev.propelmc.cli.ipc.LoadReport
 import dev.propelmc.cli.propel.HostAddress
 import dev.propelmc.cli.propel.LogStream
 import dev.propelmc.cli.propel.PropelClient
@@ -35,18 +36,22 @@ internal class DevServer(
    */
   var plan: Plan? = null
 
+  /** The state of a server that this session did not start, but has taken over. */
+  var leftState: DevState? = null
+
   /** The state that this server got, if what it holds may take the place of that. */
   val state: DevState?
-    get() = plan?.state
+    get() = plan?.state ?: leftState
 
   /** What it was restored from. Null until it has been made the session's. */
   var base: BaseSnapshot? = null
 
-  /** The ports that it listens on for nobody but itself, once the plugin was loaded. */
-  var loopbackPorts: List<Int> = emptyList()
+  /** What it said of itself once the plugin was loaded. Null on one that was never asked. */
+  var report: LoadReport? = null
 
-  /** The plugins on it that have data which the next server does not get. */
-  var unkept: List<String> = emptyList()
+  /** Whether next to nothing is left of its memory. Then it can be too slow for anything. */
+  val isShortOfMemory: Boolean
+    get() = report?.freeMemoryMib?.let { it < ServerNews.LITTLE_MEMORY_MIB } == true
 
   /** Saving the state stops the plugin, so that it writes what it has in memory. */
   var isPluginStopped = false
@@ -88,8 +93,9 @@ internal class DevServer(
 }
 
 /**
- * Shows a server's log in the terminal, from its restore on. From the beginning if [plugin] was
- * already there: as [StartLog] does it up to [startEnd], and then all of it.
+ * Shows a server's log in the terminal, from its restore on, or from the offset [from]. From the
+ * beginning if [plugin] was already there: as [StartLog] does it up to [startEnd], and then all of
+ * it.
  */
 internal class ServerLog(
     /** The one to ask now: a session connects to Propel again when it has to. */
@@ -98,10 +104,11 @@ internal class ServerLog(
     private val ui: TerminalUI,
     plugin: ProjectMetadata? = null,
     startEnd: Long = 0,
+    from: Long? = null,
 ) : AutoCloseable {
   private val running = RunningLog(::print)
   private val start = plugin?.let { StartLog(it, startEnd, ::show) }
-  @Volatile private var next: Long? = if (start == null) null else 0
+  @Volatile private var next: Long? = if (start == null) from else 0
   private var stream: LogStream = open()
 
   val isRunning: Boolean

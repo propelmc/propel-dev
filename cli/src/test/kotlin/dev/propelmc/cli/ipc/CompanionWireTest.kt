@@ -301,7 +301,8 @@ class CompanionWireTest {
     val manifest = mapOf("world/level.dat" to FileStamp(3, 4_157_704_578))
     assertEquals(
         """{"requestId":"d","worldName":"dev","pluginName":"Shop",""" +
-            """"manifest":{"world/level.dat":{"size":3,"crc32":4157704578}},"type":"pullDelta"}""",
+            """"manifest":{"world/level.dat":{"size":3,"crc32":4157704578}},"running":false,""" +
+            """"type":"pullDelta"}""",
         CompanionWire.encodePullDelta(PullDeltaRequest("d", "dev", "Shop", manifest)),
     )
     assertEquals("""{"type":"deployComplete"}""", CompanionWire.encodeDeployComplete())

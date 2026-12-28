@@ -64,8 +64,8 @@ internal class SeedWorldTracker(
   }
 
   /**
-   * Throws the dev world away, with its players and all plugins' data, and starts it again. Not
-   * when there is no seed to start it from.
+   * Throws the dev world away and starts it again, with all else that the server has kept but its
+   * operators. Not when there is no seed to start it from.
    */
   @OptIn(ExperimentalPathApi::class)
   fun reset(world: DevWorld): State {

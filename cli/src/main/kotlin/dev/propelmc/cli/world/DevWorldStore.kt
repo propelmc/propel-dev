@@ -15,6 +15,8 @@ import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 import java.util.TreeMap
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.deleteRecursively
@@ -43,6 +45,7 @@ internal data class AppliedDelta(val changed: Int, val deleted: Int, val bytes: 
  * .propel/ops.json
  * .propel/dev-world/<world>/
  * .propel/dev-world/@plugins/<plugin>/
+ * .propel/dev-world/@server/<entry of the server's directory>
  * ```
  *
  * The world is a level like any other server's, with the nether, the end and the players in it. Its
@@ -61,6 +64,7 @@ internal class DevWorldStore(
 ) {
   val root: Path = stateDir.resolve(DIRECTORY)
   private val plugins = root.resolve("@plugins")
+  private val server = root.resolve("@server")
   private val incoming = root.resolve("@incoming")
   private val gson = Gson()
 
@@ -170,13 +174,38 @@ internal class DevWorldStore(
     }
   }
 
-  fun manifest(scope: SyncScope): Map<String, FileStamp> =
-      files(scope).mapValues { (_, file) -> Files.newInputStream(file).use(::stampOf) }
+  /** A file by how it looks from outside, and what it held then. */
+  private class Read(val size: Long, val time: FileTime, val stamp: FileStamp) {
+    /** A clock with coarse steps may not tell a file that is written to right after this. */
+    val isSettled = System.currentTimeMillis() - time.toMillis() > SETTLED_MS
+  }
+
+  /** What the last [manifest] has read. */
+  private var lastRead = emptyMap<Path, Read>()
+
+  /**
+   * What every file of [scope] holds. Unless it is to [reread all][rereadAll], one that looks as it
+   * did the last time holds what it held then.
+   */
+  fun manifest(scope: SyncScope, rereadAll: Boolean = true): Map<String, FileStamp> {
+    val files = files(scope)
+    val before = if (rereadAll) emptyMap() else lastRead
+    lastRead = files.values.associateWith { read(it, before[it]) }
+    return files.mapValues { (_, file) -> lastRead.getValue(file).stamp }
+  }
+
+  private fun read(file: Path, before: Read?): Read {
+    val looks = Files.readAttributes(file, BasicFileAttributes::class.java)
+    val (size, time) = looks.size() to looks.lastModifiedTime()
+    if (before?.isSettled == true && before.size == size && before.time == time) return before
+    return Read(size, time, Files.newInputStream(file).use(::stampOf))
+  }
 
   /** Where everything of [scope] is, by the prefix of its logical path. */
   private fun places(scope: SyncScope, layout: StoreLayout): Map<String, Path> =
       layout.places(root, worldDir(scope.world)) +
           scope.plugins.associate { "${SyncPaths.PLUGINS}/$it" to plugins.resolve(it) } +
+          (SyncPaths.SERVER to server) +
           (SyncPaths.OPS to stateDir.resolve(SyncPaths.OPS))
 
   /** Every plugin that there is data of, whoever it was kept for. */
@@ -332,6 +361,7 @@ internal class DevWorldStore(
 
   companion object {
     const val DIRECTORY = "dev-world"
+    private const val SETTLED_MS = 2_000L
     private const val FILES = "files"
     private const val COMMIT = "COMMIT"
 

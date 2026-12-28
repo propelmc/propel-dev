@@ -30,7 +30,7 @@ servers that are thrown away.
 | The plugin              | built by the session after each save          | the jar that your build made last              |
 | `onEnable()` runs       | on each fresh server, once that is up         | once, while the server starts for its snapshot |
 | `Bukkit.getWorlds()[0]` | an empty world; the dev world comes after it  | the world of `propel.toml`                     |
-| Afterwards there is     | the world, its players and the plugin's data  | nothing, once the server is stopped            |
+| Afterwards there is     | all of [what is kept](#what-is-kept)          | nothing, once the server is stopped            |
 
 So a plugin can work in one and fail in the other. One that takes the first world for the one with the
 players needs `--mode native` in `propel dev`, which starts the server with the plugin in it, as Box does.
@@ -120,10 +120,34 @@ and the mode that the table has as it starts, and tells you when they change. Th
 alone: the server doesn't know it, and `propel box` leaves it out. It can also have
 [`keep_data`](#the-data-of-other-plugins).
 
-Scoreboards, command storage and maps start over with every fresh server, except in native mode. The
+### What is kept
+
+A fresh server goes on with what the one before it had, as after a normal stop and start. That is the world
+with its nether and end, the players, the operators, the whitelist, the bans, the data of your plugin and of
+those that [start with it](#the-data-of-other-plugins), the worlds that plugins have made, and whatever else is
+new in the server's directory, such as the folder of a plugin that keeps its files outside of `plugins/`.
+
+The old server stops as any server does: `isStopping()` is true in `onDisable`, players close what they have
+open, and shutdown hooks run. Your server's settings (`server.properties`, `bukkit.yml` and the like) come from
+`propel.toml` each time.
+
+What a plugin that doesn't start with yours changes in the server's directory is not kept, and the session says
+so. With `keep_data` it is.
+
+### What is different from a normal server
+
+Whoever joins becomes an operator. Up to Paper 1.20.4, bans start over, and what a player has on the cursor or in
+a crafting grid goes back into the inventory at a reload, where a normal stop drops it.
+
+Scoreboards, boss bars, command storage and maps start over with every fresh server, except in native mode. The
 dev world is loaded under its own name there, after an empty default world: a plugin that takes
 `getWorlds()[0]` for the one that players are in needs `--mode native`. Folia and Fabric only run
 natively, and there the world starts over with every change.
+
+In native mode, the old server goes on without its plugins until the next one is there. Whoever has another
+Minecraft version and plays with the help of ViaVersion can be sent away meanwhile, and gets in again after that.
+
+### The server and its snapshot
 
 The server has to be Paper 1.19.4 or newer. Propel Dev was tried on 1.19.4, 1.20.4, 1.21.1, 1.21.11 and
 26.3. Before 1.21.4, Paper can only save all worlds at once, which it says in the log at each reload.
@@ -140,13 +164,16 @@ Before the snapshot, Propel also logs in a test player once, so that the first r
 that fails, the session goes on and says why. `propel dev --refresh` tries it again, and
 `warmup_join = false` under `[snapshot]` does without it.
 
+### The files in `.propel/`
+
 The world is kept in `.propel/`, which belongs in `.gitignore`. Without a `propel.toml` the session asks
 once about the Minecraft EULA; `propel dev init` writes a recipe instead. The answer is kept in `.propel/`
 for later sessions, also that of `--eula`. Where a `propel.toml` says no, `--eula` is for one session alone.
 
-`propel dev clean` deletes the world, its players and the data of your plugin and of those that start with
-it. The operators and the accepted EULA stay, unless you add `--all`. It asks first, but not with `--yes`,
-and refuses while a session runs, where `propel dev reload --fresh-world` does the same without a question.
+`propel dev clean` deletes the world and [all else that is kept](#what-is-kept): the players, the whitelist, the
+bans, the plugins' data, their worlds and their folders. The operators and the accepted EULA stay, unless you
+add `--all`. It asks first, but not with `--yes`, and refuses while a session runs, where
+`propel dev reload --fresh-world` does the same without a question.
 
 ### The data of other plugins
 
@@ -203,18 +230,19 @@ dest = "plugins/Shop/shops.yml"
 if_missing = true
 ```
 
-With it, the file is copied only where the server has none yet, and what becomes of it there stays. That
-works for `plugins/<name>/` of your plugin and of those that start with it, or of any plugin in native mode.
-Every other file is copied each time, and on Folia and Fabric all of them are, as nothing is kept there.
-Operators are kept without it, but in native mode a copied `ops.json` needs it for that. They all have
-level 4 then.
+With it, the file is copied only where the server has none yet, and what becomes of it there stays. In native
+mode that works for every file of the server's that is [kept](#what-is-kept). Otherwise it does for
+`plugins/<name>/` of your plugin and of those that start with it. Every other file is copied each time, and on
+Folia and Fabric all of them are, as nothing is kept there. Operators are kept without it, but in native mode
+a copied `ops.json` needs it for that. They all have level 4 then.
 
 When you change such a file, the server still keeps its own, and a session that is running says so. To start
 from yours:
 
 - `d` + Enter gives the plugins that start with yours new data. Your plugin's own stays, and so does the
   world.
-- `r` + Enter or `propel dev reload --fresh-world` starts the world and the data of all plugins over.
+- `r` + Enter or `propel dev reload --fresh-world` starts the world over, with all else that is
+  kept but the operators.
 - For this file alone, end the session and delete the server's copy, below `.propel/dev-world/@plugins/`
   (in native mode `.propel/native/dev-world/@plugins/`, and for the operators `.propel/native/ops.json`).
 
@@ -334,8 +362,16 @@ command that is cut off before that, with Ctrl-C or by `timeout`. Only one that 
 `--fresh-world` also starts the world over. `propel dev stop` ends it.
 
 Once it is ready, the session goes on when the terminal is closed, and reloads on every save. Stop it before
-you log out or shut the machine down: Propel itself may end first then, and what has changed in the world
-since the last reload is lost.
+you log out or shut the machine down, as Propel itself may end first then. What is lost with a server that ends
+like that is what a normal one would lose with its machine: Minecraft saves the world every five minutes, and
+once a minute the session copies what is on the server's disk by then, without stopping the server. That takes
+some of the server's memory for a moment. Where it has too little for all that has changed, the session leaves
+that to the next reload.
+
+A session that is killed itself, by `kill -9` or as the machine runs out of memory, cannot save its world. Its
+server goes on, though, and the next `propel dev` goes on with that one: it saves the world, and whoever is
+online stays. Only if that server is gone or does not answer is what has changed since the last such copy lost,
+and the session says so.
 
 Where a session runs already, in a terminal too, `--detach` waits until that one is ready and prints its
 address. So it does no harm to run it once more. It only fails if you give an option that the session was not
@@ -402,8 +438,20 @@ It prints what the server logs in answer, also messages that a plugin sends as c
 `--expect` it waits for a line that matches the regular expression and prints that one alone. Use it for
 anything that answers late: without it, the command ends as soon as the log is quiet.
 
-The exit code is 0 as soon as the server has taken the command, also if it says "Unknown command". Only
-`--expect` makes it a check.
+A command that throws an exception fails. Its answer is printed, the exception behind it is named, and the exit
+code is 12:
+
+```
+✗ "shop load" threw java.lang.IllegalStateException: no such shop
+```
+
+With `--expect`, a line that matches before the exception is logged still passes, and one in what is logged of
+it or later doesn't. Then only the exception is printed, and where it was. Fabric does not log what a command
+throws, so there it takes an `--expect`. An exception that a plugin catches and logs itself doesn't count, nor
+does one in a task that the command starts.
+
+Otherwise the exit code is 0 as soon as the server has taken the command, also if it says "Unknown command".
+Only `--expect` makes it a check.
 
 It meets the plugin as you last saved it, also right after the save: the session looks at the files first,
 and the command waits for the build and the reload that follow. A command that a reload interrupts is sent
@@ -510,6 +558,8 @@ tasks.jar { manifest { attributes("paperweight-mappings-namespace" to "mojang") 
 Where `propel.toml` says nothing else, the server has 1.5 GiB of memory, which is less than Propel's own
 default as the server is made often, and Propel's default number of CPUs. Both can be set under `[vm]`,
 with `memory_mib` and `vcpus`. With a `heap` under `[java]` alone, the memory is Propel's default.
+What the server changes on its disk since its snapshot is held in that memory too. Where next to none is left,
+the session says so, as a server gets very slow then and nothing in its log says why.
 
 Some plugins download their libraries as they start. Propel Dev recognizes them by the addresses in
 their jars, and has them do it while the snapshot is made. If one goes unrecognized and fails without a
@@ -566,7 +616,7 @@ command that has a question ends with 14 and names the option that answers it.
 | `1`          | a bug in Propel Dev, or a check of `propel doctor` that failed                   |
 | `10`         | what `--expect` waits for did not come, or `--timeout` is over                   |
 | `11`         | the server crashed, or could not be made or started, or a download failed; `stop` could not save the world |
-| `12`         | the last save did not build, or the plugin did not load                          |
+| `12`         | the last save did not build, the plugin did not load, or a command of `exec` threw |
 | `13`         | the Propel runtime doesn't answer, is too old or has no room for the server; another session runs here; the port is taken |
 | `14`         | a wrong argument, a `propel.toml` that is refused, or no project or session here |
 | `130`, `143` | stopped by Ctrl-C or `kill` before the end, or a question was answered with no   |

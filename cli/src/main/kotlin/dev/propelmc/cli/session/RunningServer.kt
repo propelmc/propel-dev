@@ -4,7 +4,10 @@ import dev.propelmc.cli.propel.ExecRequest
 import dev.propelmc.cli.propel.ExecResult
 import dev.propelmc.cli.propel.PropelApiException
 import dev.propelmc.cli.propel.PropelClient
+import dev.propelmc.cli.util.TimeLimit
+import dev.propelmc.cli.util.rethrowInterrupt
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /**
@@ -22,6 +25,12 @@ internal class RunningServer(
     private val connect: () -> PropelClient,
 ) {
   /**
+   * What came of a command: the [result], and all that was [logged] of it. Those are other lines
+   * where a match was in the middle of a log entry.
+   */
+  class Answer(val result: ExecResult, val logged: List<String>)
+
+  /**
    * What the session said of the server that the last command was carried out on, whether it did
    * there what was expected or not. Null when it got to none.
    */
@@ -34,7 +43,7 @@ internal class RunningServer(
    * gets it as well, as nothing of what it did or printed there is certain to have been carried
    * over. What is saved later and leaves the server as it is changes nothing about its answer.
    */
-  fun exec(request: ExecRequest): ExecResult {
+  fun exec(request: ExecRequest): Answer {
     ranOn = null
     usable(session.atRest()) // Nobody wakes Propel for a server that is not there.
     connect().use { client ->
@@ -43,7 +52,9 @@ internal class RunningServer(
         val server = usable(latest)
         val began = System.nanoTime()
         try {
-          return client.exec(server, request).also { ranOn = latest }
+          val result = client.exec(server, request)
+          ranOn = latest
+          return Answer(result, result.lines + restOf(result, client, server))
         } catch (e: PropelApiException) {
           if (e.code == PropelApiException.INVALID_ARGUMENT) throw e
           // Only a server that was waited for to the last is certain to be there still. Propel also
@@ -62,6 +73,33 @@ internal class RunningServer(
     }
   }
 
+  /**
+   * What belongs to the last entry of the log that [result] has, if that is what matched. The
+   * server logs it at once, but it may take a moment to get here.
+   */
+  private fun restOf(result: ExecResult, client: PropelClient, server: String): List<String> {
+    val from = result.offsetTo?.takeIf { result.matched && ThrownByCommand.mayGoOn(result.lines) }
+    from ?: return emptyList()
+    val limit = TimeLimit(REST_WAIT_MS)
+    var before = 0
+    while (true) {
+      val after = mutableListOf<String>()
+      try {
+        client
+            .streamLogs(server, follow = false, from) { after += it.text }
+            .use { it.join(limit.leftMs) }
+      } catch (e: IOException) {
+        e.rethrowInterrupt()
+        return emptyList() // A server that is gone by now has said what was asked for.
+      }
+      val rest = after.takeWhile { !LOG_STAMP.containsMatchIn(it) }
+      val isWhole = rest.size < after.size || rest.isNotEmpty() && rest.size == before
+      if (isWhole || limit.isOver) return rest
+      before = rest.size
+      Thread.sleep(REST_POLL_MS)
+    }
+  }
+
   /** The server of the session [at rest][RunningSession.atRest], if a command can go there. */
   private fun usable(session: SessionRecord): String {
     val trouble = session.trouble
@@ -72,6 +110,9 @@ internal class RunningServer(
   }
 
   companion object {
+    private const val REST_WAIT_MS = 500L
+    private const val REST_POLL_MS = 50L
+
     /** The option of `propel dev exec`. */
     const val ALLOW_OLD = "--allow-old"
   }

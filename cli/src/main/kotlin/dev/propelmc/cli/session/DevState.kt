@@ -18,7 +18,8 @@ import kotlin.io.path.invariantSeparatorsPathString
 
 /**
  * What the project keeps from server to server in one mode: the world, its players, the data of the
- * plugin and of those that start with it, and the operators.
+ * plugin and of those that start with it, the operators, and what else is new in the server's
+ * directory.
  *
  * The modes keep theirs apart, as they are not the same thing. In [ReloadMode.DYNAMIC] it is the
  * one world that the companion loads. In [ReloadMode.NATIVE] that world is the server's own level,
@@ -61,7 +62,7 @@ internal class DevState(
 
   fun prepare(): SeedWorldTracker.State = tracker.prepare(world)
 
-  /** Throws the world, its players and all plugins' data away and starts again from the seed. */
+  /** Throws all of this but the operators away and starts the world again from the seed. */
   fun reset(): SeedWorldTracker.State = tracker.reset(world)
 
   /** Whether [other] is about the same world, from the same seed, in the same mode. */
@@ -100,7 +101,9 @@ internal class DevState(
 
   /**
    * What of this state is a file of the server under the same path, so that the recipe may copy it
-   * too: not the world, which has names of its own here. Natively it is the data of all plugins.
+   * too: not the world, which has names of its own here. Natively it is the data of all plugins,
+   * and what else is in the server's directory. A running server gets that only where its snapshot
+   * has nothing, also from the recipe ([overruled]).
    */
   private fun keptFiles(
       dependencies: Collection<String>,
@@ -108,11 +111,24 @@ internal class DevState(
   ): Map<String, Path> {
     val isAll = mode == ReloadMode.NATIVE && without == StartOver.NOTHING
     val others = if (isAll) store.pluginsWithData() else dependencies
-    return store.files(scopeWith(others)).filterKeys {
+    val files = store.files(scopeWith(others))
+    val kept = files.filterKeys {
       it == SyncPaths.OPS ||
           without < StartOver.EVERYTHING && it.startsWith("${SyncPaths.PLUGINS}/")
     }
+    if (mode != ReloadMode.NATIVE || without == StartOver.EVERYTHING) return kept
+    return kept +
+        files
+            .filterKeys { it.startsWith("${SyncPaths.SERVER}/") }
+            .mapKeys { (path, _) -> path.removePrefix("${SyncPaths.SERVER}/") }
   }
+
+  /**
+   * What of this state a running server does not get, as the recipe's [files] have another one of
+   * it. `whitelist.json` is one that every snapshot has, and that the companion takes all the same.
+   */
+  fun overruled(files: List<FileCopy>): Set<String> =
+      files.filter { it.ifMissing != true }.map { "${SyncPaths.SERVER}/${it.path}" }.toSet()
 
   /** The names of the world and of the plugins that there is anything of. */
   fun whatIsThere(): Set<String> =

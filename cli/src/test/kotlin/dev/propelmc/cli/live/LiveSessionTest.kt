@@ -185,7 +185,7 @@ class LiveSessionTest {
       SpawnRequest(
           snapshot = base.snapshot.id,
           name = "propel-dev-live",
-          metadata = ServerMetadata.of(token, base.devWorld),
+          metadata = ServerMetadata.of(token, base.devWorld?.name),
           timeoutMs = 60_000,
       )
 
@@ -296,7 +296,9 @@ class LiveSessionTest {
   private fun failedDeploy(propel: PropelClient, server: Instance, token: String) {
     val login = MinecraftLogin(checkNotNull(server.forwarded(25_565)))
     val protocol = login.protocol()
-    timed("new metadata") { propel.setMetadata(server.id, ServerMetadata.of(token, devWorld)) }
+    timed("new metadata") {
+      propel.setMetadata(server.id, ServerMetadata.of(token, devWorld?.name))
+    }
     val player = CompletableFuture.supplyAsync { login.login("Player", protocol) }
     Thread.sleep(500)
     assertFalse(player.isDone, "the new metadata announces another deploy")

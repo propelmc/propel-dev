@@ -1,5 +1,6 @@
 package dev.propelmc.cli.session
 
+import dev.propelmc.cli.config.FileCopy
 import dev.propelmc.cli.config.path
 import dev.propelmc.cli.ipc.CompanionWire
 import dev.propelmc.cli.ipc.TransferResult
@@ -204,6 +205,17 @@ internal class StateKeeper(
   }
 
   /**
+   * Whoever saves a file that is only copied where it is missing may wait for it to show. For those
+   * of [plan] that were just [saved].
+   */
+  fun sayWhatIsKept(plan: Plan, saved: List<FileCopy>) {
+    for ((file, own) in plan.state.keptOver(saved, dependencies.orEmpty())) {
+      ui.status("${file.src} is not copied: the server keeps its own ${file.path} (if_missing)")
+      ui.status("To start from yours, end the session and delete $own")
+    }
+  }
+
+  /**
    * Fetches the world, the players and the plugins' data from [current], within [timeoutMs], for a
    * server for [next] if one follows. Where they are [not here yet][Saved.NOT_YET], nothing may
    * take that server's place.
@@ -217,7 +229,7 @@ internal class StateKeeper(
     val result =
         ui.spin("Saving the world...") {
           val deadline = began + timeoutMs
-          val isThere = current.seemsUp || host.recover(current, timeoutMs)
+          val isThere = host.connections.isThere(current, timeoutMs)
           val companion = current.companion
           if (!isThere || companion == null) TransferResult.ServerExited
           else {
@@ -236,7 +248,9 @@ internal class StateKeeper(
         if (result.value.skipped.isNotEmpty()) {
           ui.warning("Left out, as no other system could read it: ${result.value.skipped.first()}")
         }
-        current.plan?.let { notices.lost(result.value.lost, was = it, next = next ?: it) }
+        // Of one that was taken over, nobody knows any more what it was for.
+        (current.plan ?: next)?.let { notices.lost(result.value.lost, was = it, next = next ?: it) }
+        notices.lostFiles(result.value.lostFiles)
         return Saved.YES
       }
       is TransferResult.Failed -> {
@@ -249,7 +263,9 @@ internal class StateKeeper(
       }
       TransferResult.TimedOut,
       TransferResult.ServerExited -> {
-        ui.warning("The server did not save its world. What changed since the last reload is lost")
+        ui.warning("The server did not save its world")
+        ui.status(LOST)
+        if (current.isShortOfMemory) ui.status("It is short of memory. ${ServerNews.MORE_MEMORY}")
         isWorldLost = true
         return Saved.LOST
       }
@@ -263,4 +279,9 @@ internal class StateKeeper(
         e.rethrowInterrupt()
         TransferResult.Failed(e.message ?: e.javaClass.simpleName)
       }
+
+  companion object {
+    /** For whatever ends a server that did not give its state. */
+    const val LOST = "What changed in the world since it was last saved is lost"
+  }
 }

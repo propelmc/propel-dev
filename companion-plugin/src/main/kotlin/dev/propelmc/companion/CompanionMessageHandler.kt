@@ -1,6 +1,7 @@
 package dev.propelmc.companion
 
 import dev.propelmc.companion.CompanionSocketServer.StatusUpdate
+import dev.propelmc.companion.host.FreeMemory
 import dev.propelmc.companion.host.HostLoadReport
 import dev.propelmc.companion.host.HostLoadRequest
 import dev.propelmc.companion.host.HostLoadResult
@@ -399,6 +400,7 @@ class CompanionMessageHandler(
                 notRunning = othersNotRunning(request),
                 loopbackPorts = loopbackPorts(),
                 unkept = unkept(request.pluginName),
+                freeMemoryMib = FreeMemory.mib(),
             )
         is HostLoadResult.Failed ->
             HostLoadReport(

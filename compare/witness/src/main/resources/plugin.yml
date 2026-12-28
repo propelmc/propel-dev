@@ -1,0 +1,9 @@
+name: Witness
+version: '1'
+main: dev.propelmc.witness.Witness
+api-version: '26.1'
+# So that in dev it starts with this plugin, and not before the players are there.
+softdepend: [ViaVersion]
+commands:
+  witness:
+    description: prepare, players or look

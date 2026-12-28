@@ -1,6 +1,5 @@
 package dev.propelmc.cli.session
 
-import dev.propelmc.cli.commands.CleanCommand
 import dev.propelmc.cli.commands.CommandFailed
 import dev.propelmc.cli.propel.PropelApiException
 import java.io.File
@@ -63,8 +62,7 @@ internal class SessionLock private constructor(private val channel: FileChannel)
       if (Files.exists(file)) tryTake(file)?.use { work() }
     }
 
-    private fun fileIn(projectDir: File): Path =
-        File(projectDir, CleanCommand.STATE_DIR).toPath().resolve(FILE)
+    private fun fileIn(projectDir: File): Path = StateFiles.pathIn(projectDir, FILE)
 
     private fun tryTake(file: Path): SessionLock? {
       val channel = FileChannel.open(file, CREATE, WRITE)

@@ -59,6 +59,8 @@ class SyncPathsTest {
     assertEquals("plugins/Shop", SyncPaths.rootOf("plugins/Shop/lang/en.yml"))
     assertEquals("plugins/Shop", SyncPaths.rootOf("plugins/Shop"))
     assertEquals("plugins", SyncPaths.rootOf("plugins"))
+    assertEquals("server/bluemap", SyncPaths.rootOf("server/bluemap/web/index.html"))
+    assertEquals("dimensions/minecraft/arena", SyncPaths.rootOf("dimensions/minecraft/arena/a/b"))
   }
 
   @Test

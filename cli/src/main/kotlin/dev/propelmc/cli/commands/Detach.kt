@@ -96,6 +96,9 @@ internal class Detach(
     return CommandFailed(PropelApiException.IN_USE, problem, listOf(hint))
   }
 
+  /** Whether the last line that the session said was one of a warning. */
+  private var isInWarning = false
+
   /** Null when somebody else has started one meanwhile. */
   private fun started(args: List<String>, limit: TimeLimit): SessionRecord? {
     SessionRecord.read(projectDir)?.startProblem?.let {
@@ -107,15 +110,27 @@ internal class Detach(
     val start =
         spin("Starting the session...") {
           startInBackground(projectDir, inBackground, limit) {
-            if (printError == null) shown.show(it) else said += it
+            if (isShown(it)) shown.show(it) else said += it
           }
         }
     val session = start.session
-    if (session == null && start.exitCode != RUNS_ALREADY) throw ended(start, said)
+    if (session == null && start.exitCode != RUNS_ALREADY) {
+      // Then nothing of it is too much, for whoever wanted to hear little as well.
+      if (printError == null) said.forEach(shown::show)
+      throw ended(start, said)
+    }
     session
         ?.let { NoServerException.notReady(it, limit) }
         ?.let { throw commandFailed(it, isNew = true) }
     return session
+  }
+
+  /** With `--quiet` only warnings, and what is said of each in the lines below it. */
+  private fun isShown(line: String): Boolean {
+    val text = line.trimStart()
+    val isMore = isInWarning && text.isNotEmpty() && (text[0].isLetterOrDigit() || text[0] == '\'')
+    isInWarning = isMore || text.startsWith(TerminalUI.WARNING)
+    return printError == null && (!ui.quiet || isInWarning)
   }
 
   private fun ended(start: BackgroundSession.Start, said: List<String>): Exception {

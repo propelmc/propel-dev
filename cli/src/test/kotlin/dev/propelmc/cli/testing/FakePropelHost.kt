@@ -150,10 +150,15 @@ internal class FakePropelHost : AutoCloseable {
             .map { JsonParser.parseString(it.text).asJsonObject }
 
   /** An error of Propel's, as it words one. */
-  class Problem(val code: String, val message: String, val details: String = "{}") {
+  class Problem(
+      val code: String,
+      val message: String,
+      val details: String = "{}",
+      val retryable: Boolean = false,
+  ) {
     val json: String
       get() =
-          """{"error":{"code":"$code","message":"$message","retryable":false,"details":$details}}"""
+          """{"error":{"code":"$code","message":"$message","retryable":$retryable,"details":$details}}"""
   }
 
   inner class Server(
@@ -194,6 +199,10 @@ internal class FakePropelHost : AutoCloseable {
     fun log(line: String) {
       log += line
     }
+
+    /** Logs [lines] at once, and says at which offset they are. */
+    fun log(lines: List<String>): Int =
+        synchronized(log) { log.sumOf { it.length + 1 }.also { log += lines } }
 
     /**
      * The line at [index]. If that is yet to come, the answer waits for it, or for the end of the
@@ -534,6 +543,7 @@ internal class FakePropelHost : AutoCloseable {
     val line = request.get("line").asString
     events += "exec $line"
     val lines = console(server, line)
+    val from = server.log(lines)
     val expect = request.get("expect")?.takeUnless { it.isJsonNull }?.asString
     val shown =
         if (expect == null) lines
@@ -543,7 +553,10 @@ internal class FakePropelHost : AutoCloseable {
                 .takeIf { it >= 0 }
                 ?.let { lines.take(it + 1) }
     if (shown != null) {
-      return json("""{"matched":${expect != null},"lines":${arrayOf(shown)}}""")
+      val to = from + shown.sumOf { it.length + 1 }
+      return json(
+          """{"matched":${expect != null},"lines":${arrayOf(shown)},"offset_from":$from,"offset_to":$to}"""
+      )
     }
     val deadline =
         System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(request.get("timeout_ms").asLong)

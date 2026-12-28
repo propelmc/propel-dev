@@ -3,20 +3,18 @@ package dev.propelmc.companion
 import com.google.gson.annotations.SerializedName
 import dev.propelmc.companion.host.Dependencies
 import dev.propelmc.companion.sync.BundleWriter
+import dev.propelmc.companion.sync.Delta
 import dev.propelmc.companion.sync.FileStamp
 import dev.propelmc.companion.sync.Operators
+import dev.propelmc.companion.sync.PlayerLists
 import dev.propelmc.companion.sync.SyncPaths
 import dev.propelmc.companion.sync.messageOf
-import dev.propelmc.companion.sync.stampOf
 import dev.propelmc.companion.sync.unpackBundle
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
-import java.nio.file.LinkOption.NOFOLLOW_LINKS
-import java.nio.file.NoSuchFileException
-import java.nio.file.Path
 import java.util.logging.Level
 import java.util.logging.Logger
 import org.bukkit.Server
@@ -46,6 +44,10 @@ class WorldSyncHandler(
   private val state = File(serverRoot, PropelDevCompanionPlugin.STATE_DIR)
   private val operators = Operators(server)
   private val saver = WorldSaver(server)
+  private val stop = ServerStop(server, logger)
+  private val files = ServerFiles(server, serverRoot, others)
+  private val copies = RunningCopies(state, ipc, threads.background)
+  private val lists = PlayerLists(server, serverRoot, logger)
   private val layout: WorldLayout
     get() = WorldLayout.of(server, serverRoot)
 
@@ -132,6 +134,8 @@ class WorldSyncHandler(
           SyncPaths.PLUGINS ->
               path.startsWith("$root/") &&
                   root.substringAfter('/').let { it == pluginName || it in dependencies.names }
+          SyncPaths.SERVER,
+          SyncPaths.DIMENSIONS -> true // This server may still have no use for it.
           else -> path == SyncPaths.OPS || path == SyncPaths.LEVEL_DAT
         }
     if (!allowed) throw IOException("no place for \"$path\" in this server")
@@ -139,6 +143,7 @@ class WorldSyncHandler(
   }
 
   private fun place(request: HostPushFilesRequest, unpacked: Unpacked) {
+    files.filesCome(request.worldName)
     val roots = unpacked.files.keys.mapTo(sortedSetOf()) { rootOf(it, request.pluginName) }
     // Everything that can refuse comes first, so that a refusal has changed nothing.
     val world = if (SyncPaths.WORLD in roots) placeForWorld(request.worldName, unpacked) else null
@@ -167,7 +172,20 @@ class WorldSyncHandler(
     if (SyncPaths.BUILD in roots) {
       move(File(unpacked.directory, SyncPaths.BUILD), File(state, SyncPaths.BUILD))
     }
-    shared += roots
+    shared += roots - placeServerFiles(roots, unpacked.directory)
+  }
+
+  /**
+   * Puts those of [roots] in place that are the project's beside its world and `plugins`, and
+   * answers those that are not in this server. The CLI keeps them for one where they are: what a
+   * kind of server has of its own differs, and so do the worlds that it plays in.
+   */
+  private fun placeServerFiles(roots: Set<String>, from: File): Set<String> {
+    val beside = roots.filter { it.substringBefore('/') in ServerFiles.KINDS }
+    val (ours, others) = beside.partition { files.mayBe(it) && files.isProjects(it) }
+    ours.forEach { move(File(from, it), files.placeOf(it)) }
+    if (ours.any(ServerFiles.LISTS::contains)) lists.read()
+    return others.toSet()
   }
 
   /**
@@ -295,6 +313,8 @@ class WorldSyncHandler(
    * files came with the snapshot and not in a push, and the whole level is the world.
    */
   fun handlePull(request: HostPullDeltaRequest) {
+    if (request.running) return copyRunning(request)
+    copies.stop()
     val start = System.currentTimeMillis()
     val spool = File(state, "outgoing-${System.nanoTime()}.bundle")
     val header =
@@ -302,96 +322,128 @@ class WorldSyncHandler(
           collect(request, spool, start)
         } catch (@Suppress("TooGenericExceptionCaught") e: Exception) { // As for a push.
           logger.log(Level.WARNING, "Could not collect what has changed", e)
-          spool.delete()
-          HostFilesDelta(
-              requestId = request.requestId,
-              status = HostTransferStatus.FAILED,
-              durationMs = System.currentTimeMillis() - start,
-              message = messageOf(e),
-          )
+          request.failed(start, e)
         }
-    val look = unkept.of(request.pluginName)
+    val look = unkept.of(request.pluginName, files.snapshots(request.worldName))
     threads.background {
-      try {
-        val lost = if (header.status == HostTransferStatus.OK) look.changed() else emptyList()
-        ipc.sendFilesDelta(header.copy(lost = lost), spool.takeIf { it.exists() })
-      } finally {
-        spool.delete()
-      }
-    }
-  }
-
-  /** One pull on its way into its bundle. */
-  private class Delta(val known: Map<String, FileStamp>, val bundle: BundleWriter) {
-    val seen = mutableSetOf<String>()
-    val skipped = mutableListOf<String>()
-    var changed = 0
-  }
-
-  private fun collect(request: HostPullDeltaRequest, spool: File, start: Long): HostFilesDelta {
-    SyncPaths.requireSafe(request.pluginName)
-    val native = server.worlds.first().name == request.worldName
-    // Found out first, as the plugin may unload its world when it is disabled.
-    val devWorld = server.getWorld(request.worldName)
-    val directories =
-        if (native) saveLevel(request) else saveDevWorld(request, devWorld?.worldFolder)
-    val levelDat =
-        devWorld
-            ?.takeIf { layout.isModern && !native && SyncPaths.WORLD in directories }
-            ?.let(::levelDatOf)
-    Files.createDirectories(state.toPath())
-    return spool.outputStream().buffered().use { out ->
-      val delta = Delta(request.manifest, BundleWriter(out))
-      val single = listOfNotNull(SyncPaths.OPS, SyncPaths.LEVEL_DAT.takeIf { levelDat != null })
-      val roots = (directories.keys.map(SyncPaths::rootOf) + single).toSet()
-      val covered = roots.filter { native || isOurs(it, request.manifest) }
-      for ((path, directory) in directories) {
-        if (SyncPaths.rootOf(path) in covered) delta.addTree(path, directory)
-      }
-      if (SyncPaths.OPS in covered) {
-        delta.add(SyncPaths.OPS, operators.export().toByteArray())
-      }
-      if (levelDat != null && SyncPaths.LEVEL_DAT in covered) {
-        delta.add(SyncPaths.LEVEL_DAT, levelDat)
-      }
-      val deleted = request.manifest.keys.filter { SyncPaths.rootOf(it) in covered } - delta.seen
-      deleted.forEach(delta.bundle::deleted)
-      delta.bundle.finish()
-      shared += covered
-      HostFilesDelta(
-          requestId = request.requestId,
-          status = HostTransferStatus.OK,
-          changed = delta.changed,
-          deleted = deleted.size,
-          durationMs = System.currentTimeMillis() - start,
-          skipped = delta.skipped,
-      )
+      val isOk = header.status == HostTransferStatus.OK
+      val lost = if (isOk) look.changed() else UnkeptData.Changed.NOTHING
+      ipc.sendAndDelete(header.copy(lost = lost.plugins, lostFiles = lost.files), spool)
     }
   }
 
   /**
-   * Saves the one world that the session is played in, which is in [directory] if it is loaded, and
+   * Gives back what is on the disk by now, and stops, saves and holds up nothing. That is what a
+   * normal server would have left if its machine went down this moment: it saves its worlds by
+   * itself every few minutes, and a plugin when it likes.
+   */
+  private fun copyRunning(request: HostPullDeltaRequest) {
+    copies.begin(request) {
+      SyncPaths.requireSafe(request.pluginName)
+      if (isNative(request)) levelIn(request)
+      else {
+        val devWorld = server.getWorld(request.worldName)
+        devWorldIn(request, devWorld, devWorld?.worldFolder, others.visited())
+      }
+    }
+  }
+
+  private fun collect(request: HostPullDeltaRequest, spool: File, start: Long): HostFilesDelta {
+    SyncPaths.requireSafe(request.pluginName)
+    // Found out first, as the plugin may unload its world when it is disabled.
+    val devWorld = server.getWorld(request.worldName)
+    val places = if (isNative(request)) saveLevel(request) else saveDevWorld(request, devWorld)
+    Files.createDirectories(state.toPath())
+    return spool.outputStream().buffered().use { out ->
+      val delta = Delta(request.manifest, BundleWriter(out))
+      places.roots.forEach { delta.add(places.find(it)) }
+      places.contents.forEach(delta::add)
+      delta.answer(request, places.covered, start)
+    }
+  }
+
+  /** The dev world is the server's own level. */
+  private fun isNative(request: HostPullDeltaRequest) =
+      server.worlds.first().name == request.worldName
+
+  /**
+   * Saves the one world that the session is played in, which is [devWorld] if it is loaded, and
    * says where everything is.
    */
-  private fun saveDevWorld(request: HostPullDeltaRequest, directory: File?): Map<String, File> {
-    stopPlugins(request.pluginName)
-    server.savePlayers()
-    val visited = others.visited()
-    saver.save(listOfNotNull(server.getWorld(request.worldName)) + visited.values)
-    return buildMap {
+  private fun saveDevWorld(request: HostPullDeltaRequest, devWorld: World?): Places {
+    val directory = devWorld?.worldFolder
+    val visited =
+        stopping(request.pluginName) {
+          others.visited().also {
+            val made = files.worldsIn(files.projects(request.worldName))
+            saver.save(listOfNotNull(server.getWorld(request.worldName)) + it.values + made)
+          }
+        }
+    return devWorldIn(request, devWorld, directory, visited)
+  }
+
+  private fun devWorldIn(
+      request: HostPullDeltaRequest,
+      devWorld: World?,
+      directory: File?,
+      visited: Map<String, World>,
+  ): Places {
+    val directories = buildMap {
       if (directory?.isDirectory == true) put(SyncPaths.WORLD, directory)
       visited.forEach { (root, dimension) -> put(root, dimension.worldFolder) }
       layout.players.forEach { (name, place) -> put("${SyncPaths.PLAYERS}/$name", place) }
       putPluginData(request.pluginName)
+      putAll(files.projects(request.worldName))
     }
+    val levelDat =
+        devWorld?.takeIf { layout.isModern && SyncPaths.WORLD in directories }?.let(::levelDatOf)
+    return placesOf(directories, levelDat, request)
+  }
+
+  private fun placesOf(
+      directories: Map<String, File>,
+      levelDat: ByteArray?,
+      request: HostPullDeltaRequest,
+  ): Places {
+    val contents = buildMap {
+      put(SyncPaths.OPS, operators.export().toByteArray())
+      if (levelDat != null) put(SyncPaths.LEVEL_DAT, levelDat)
+    }
+    val paths = directories.keys + contents.keys
+    val covered = coveredBy(paths, isNative(request), request.manifest.keys)
+    shared += covered
+    return Places(
+        directories.filterKeys { SyncPaths.rootOf(it) in covered },
+        // Of those with names of their own, the user may have linked one in.
+        mayBeLinks = directories.keys.filter(files::mayBe).toSet(),
+        contents.filterKeys { it in covered },
+        covered,
+    )
+  }
+
+  /**
+   * Stops all but the server itself, in the order of an ordinary stop, with [saveWorlds] in its
+   * place. That is the plugin [name] and those whose data is kept with it, each before those it
+   * needs itself. The CLI asks for the files when this server is about to go, and it goes without a
+   * shutdown: Propel just stops the VM.
+   */
+  private fun <T> stopping(name: String, saveWorlds: () -> T): T {
+    stop.plugins(dependencies.stopOrder(name))
+    stop.players()
+    server.savePlayers()
+    stop.sharedVehicles()
+    lists.finishWriting()
+    return saveWorlds().also { stop.shutdownHooks() }
   }
 
   /** The same for a server that is all the project's: its whole level, with the players in it. */
-  private fun saveLevel(request: HostPullDeltaRequest): Map<String, File> {
-    stopPlugins(request.pluginName)
-    server.savePlayers()
-    saver.saveLevel()
-    return buildMap {
+  private fun saveLevel(request: HostPullDeltaRequest): Places {
+    stopping(request.pluginName, saver::saveLevel)
+    return levelIn(request)
+  }
+
+  private fun levelIn(request: HostPullDeltaRequest): Places {
+    val directories = buildMap {
       put(SyncPaths.WORLD, layout.level)
       // Up to 1.21 the nether and the end are beside the level. In it, under the names they have
       // without Bukkit, Paper finds them as it starts, and moves them back.
@@ -403,7 +455,14 @@ class WorldSyncHandler(
         }
       }
       putPluginData(request.pluginName)
+      // The worlds of plugins are in the level already, where that is the place for them.
+      putAll(
+          files.projects(request.worldName).filterKeys {
+            !it.startsWith("${SyncPaths.DIMENSIONS}/")
+          }
+      )
     }
+    return placesOf(directories, levelDat = null, request)
   }
 
   private fun MutableMap<String, File>.putPluginData(plugin: String) {
@@ -413,88 +472,21 @@ class WorldSyncHandler(
     }
   }
 
-  /**
-   * Disables the developer's plugin [name] and those whose data is kept with it, each before those
-   * it needs itself, so that the `onDisable` of each saves what it only has in memory. The CLI asks
-   * for the files when this server is about to go, and it goes without a shutdown: Propel just
-   * stops the VM.
-   */
-  private fun stopPlugins(name: String) {
-    val deadline = System.currentTimeMillis() + LAST_TASKS_MS
-    dependencies.stopOrder(name).forEach { stopPlugin(it, deadline) }
-  }
-
-  private fun stopPlugin(name: String, deadline: Long) {
-    val plugin = server.pluginManager.getPlugin(name) ?: return
-    if (!plugin.isEnabled) return
-    server.pluginManager.disablePlugin(plugin)
-    // What it saves on other threads is not stopped with it, and would be cut short.
-    while (server.scheduler.activeWorkers.any { it.owner == plugin }) {
-      if (System.currentTimeMillis() >= deadline) {
-        logger.warning("$name still runs tasks. What they save from here on is lost")
-        return
-      }
-      Thread.sleep(LAST_TASKS_POLL_MS)
-    }
+  /** The roots of these [paths] that this server gives back, of what the CLI has [known]. */
+  private fun coveredBy(paths: Set<String>, native: Boolean, known: Set<String>): Set<String> {
+    // One of these that is not here any more was deleted, if it ever was here.
+    val roots = known.mapTo(mutableSetOf(), SyncPaths::rootOf)
+    val gone = roots.filter { files.mayBe(it) && (native || it in shared) }
+    val here = (paths.map(SyncPaths::rootOf) + gone).toSet()
+    return if (native) here else here.filterTo(mutableSetOf()) { isOurs(it, roots) }
   }
 
   /**
    * Whether this server's files of [root] go on from the CLI's: it got them from there, or the CLI
-   * has none. Otherwise a push went wrong, and what is here must not replace what is there.
+   * has none among its [known] roots. Otherwise a push went wrong, and what is here must not
+   * replace what is there.
    */
-  private fun isOurs(root: String, known: Map<String, FileStamp>): Boolean =
-      root in shared || known.keys.none { SyncPaths.rootOf(it) == root }
-
-  private fun Delta.addTree(path: String, directory: File) {
-    val children =
-        try {
-          Files.list(directory.toPath()).use { stream ->
-            stream.sorted(Comparator.comparing { it.fileName.toString() }).toList()
-          }
-        } catch (_: NoSuchFileException) {
-          return
-        }
-    for (child in children) {
-      val fileName = child.fileName.toString()
-      if (fileName in IGNORED) continue
-      val name = "$path/$fileName"
-      when {
-        !SyncPaths.isSafe(name) -> skipped += name
-        Files.isDirectory(child, NOFOLLOW_LINKS) -> addTree(name, child.toFile())
-        Files.isRegularFile(child, NOFOLLOW_LINKS) -> addFile(name, child)
-        Files.exists(child, NOFOLLOW_LINKS) -> skipped += name // A link or stranger.
-      }
-    }
-  }
-
-  private fun Delta.addFile(path: String, file: Path) {
-    val before = known[path]
-    if (before != null) {
-      val stream = openIfPresent(file) ?: return
-      if (stream.use(::stampOf) == before) {
-        seen += path
-        return
-      }
-    }
-    val stream = openIfPresent(file) ?: return
-    stream.use { bundle.file(path, it) }
-    seen += path
-    changed++
-  }
-
-  private fun openIfPresent(file: Path): InputStream? =
-      try {
-        Files.newInputStream(file, NOFOLLOW_LINKS)
-      } catch (_: NoSuchFileException) {
-        null
-      }
-
-  private fun Delta.add(path: String, content: ByteArray) {
-    seen += path
-    if (stampOf(content.inputStream()) == known[path]) return
-    bundle.file(path, content.inputStream())
-    changed++
-  }
+  private fun isOurs(root: String, known: Set<String>): Boolean = root in shared || root !in known
 
   /** Null when there is none to make it from. The dev world is worth saving without it. */
   private fun levelDatOf(world: World): ByteArray? {
@@ -512,9 +504,6 @@ class WorldSyncHandler(
       }
 
   private companion object {
-    /** Says which process has the world open, and nothing about the world. */
-    val IGNORED = setOf("session.lock")
-
     /** What plugins keep their settings and their data in, by the end of the file's name. */
     val STATE =
         Regex(
@@ -524,10 +513,6 @@ class WorldSyncHandler(
 
     /** The chunks of the other dimensions, in the level or in a world of their own. */
     val LEGACY_DIMENSIONS = mapOf(SyncPaths.NETHER to "DIM-1", SyncPaths.THE_END to "DIM1")
-
-    /** Less than the CLI waits for the whole answer. The server stands still meanwhile. */
-    const val LAST_TASKS_MS = 5_000L
-    const val LAST_TASKS_POLL_MS = 20L
   }
 }
 
@@ -545,6 +530,8 @@ data class HostPullDeltaRequest(
     val pluginName: String = "",
     /** What the CLI has, by logical path. */
     val manifest: Map<String, FileStamp> = emptyMap(),
+    /** Whether the server goes on: then it is not stopped or saved, only copied. */
+    val running: Boolean = false,
 )
 
 /** Mirror of the CLI's `TransferStatus`; serialized as the lowercase value. */
@@ -576,5 +563,7 @@ data class HostFilesDelta(
     val skipped: List<String> = emptyList(),
     /** Plugins that changed their data in this server, which no other one will get. */
     val lost: List<String> = emptyList(),
+    /** What has changed beside that, by its name in the server's directory. */
+    val lostFiles: List<String> = emptyList(),
     val message: String? = null,
 )

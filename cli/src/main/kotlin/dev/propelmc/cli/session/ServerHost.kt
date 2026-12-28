@@ -20,10 +20,9 @@ import dev.propelmc.cli.util.rethrowInterrupt
 import java.io.File
 import java.io.IOException
 import java.nio.file.Path
-import java.util.Collections
 
 /** How long a session waits for what, in milliseconds. Tests wait less. */
-internal class SessionLimits(
+internal data class SessionLimits(
     /** For the companion to answer. It is up in the snapshot already. */
     val connectMs: Long = 20_000,
     /** For the server to answer after a restore. */
@@ -39,6 +38,8 @@ internal class SessionLimits(
     val saveMs: Long = 30_000,
     /** For the same at the end of the session, while somebody waits for their prompt. */
     val finalSaveMs: Long = 15_000,
+    /** Between two copies of the world of a server that goes on. */
+    val copyEveryMs: Long = 60_000,
     /** For everything that happens after Ctrl-C. */
     val shutdownMs: Long = 25_000,
     /** For the server to be ended when [shutdownMs] was not enough. */
@@ -75,7 +76,7 @@ internal class ServerHost(
 
   private val token = ServerMetadata.newToken()
   @Volatile private var client = connect()
-  private val connections = ServerConnections(ui, limits, ports, token) { client }
+  val connections = ServerConnections(ui, limits, ports, token) { client }
 
   /**
    * Snapshots that this session had built for one server each, and has not removed yet. Only those:
@@ -200,6 +201,22 @@ internal class ServerHost(
       // No server survives its daemon, and nobody has heard of this one.
     } catch (e: PropelException) {
       sayItStays(e)
+    }
+  }
+
+  // ── The server of a session that was killed ─────────────────────────
+
+  /**
+   * Makes the server that [left] names the session's, with whoever plays there. Null when it is
+   * gone. Only for a session that has no server.
+   */
+  fun takeOver(left: UnsavedServer): DevServer? = reconnecting { propel ->
+    val instance = propel.getInstance(left.server)?.takeIf { it.isUp && it.name in names }
+    instance?.let {
+      name = checkNotNull(it.name)
+      // It let in only whoever knew the token of that session.
+      propel.setMetadata(it.id, ServerMetadata.of(token, left.devWorld, isPending = false))
+      connections.attachAgain(it)
     }
   }
 
@@ -353,7 +370,7 @@ internal class ServerHost(
     dispose(except = id)
   }
 
-  private fun metadataFor(base: BaseSnapshot) = ServerMetadata.of(token, base.devWorld)
+  private fun metadataFor(base: BaseSnapshot) = ServerMetadata.of(token, base.devWorld?.name)
 
   private fun restore(base: BaseSnapshot, plan: Plan): DevServer = reconnecting {
     warmer.cancel()
@@ -406,20 +423,6 @@ internal class ServerHost(
   }
 
   /**
-   * All that the server [id] has logged from its first start on, so also before its snapshot was
-   * taken. Nothing where Propel does not tell: it is only asked for to explain something.
-   */
-  fun logOf(id: String): List<String> {
-    val lines = Collections.synchronizedList(mutableListOf<String>())
-    try {
-      client.streamLogs(id, follow = false, from = 0) { lines += it.text }.use { it.join(LOG_MS) }
-    } catch (e: IOException) {
-      e.rethrowInterrupt()
-    }
-    return lines.toList()
-  }
-
-  /**
    * Puts a fresh server in the place of [server], to which its players are handed over. Says it
    * when some of them could not be.
    */
@@ -432,10 +435,6 @@ internal class ServerHost(
     fresh.cutOff?.let { ui.status(it.message) }
     return fresh
   }
-
-  /** As of [ServerConnections.recover]. */
-  fun recover(server: DevServer, timeoutMs: Long = limits.connectMs): Boolean =
-      connections.recover(server, timeoutMs)
 
   /**
    * Ends [server], and whatever else goes by this project's names, but for the one that is about to
@@ -507,7 +506,6 @@ internal class ServerHost(
     /** Propel takes 63 characters in all, with a "-next" at the end. */
     private const val TITLE_CHARS = 40
     private val NO_NAME = Regex("[^a-z0-9._-]+")
-    private const val LOG_MS = 5_000L
 
     /**
      * What the first server of a session in [projectDir] goes by: the digits make it the only one,

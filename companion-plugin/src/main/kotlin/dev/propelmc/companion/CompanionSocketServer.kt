@@ -104,7 +104,7 @@ class CompanionSocketServer(
 ) : CompanionIpc, AutoCloseable {
   companion object {
     /** Mirror of the CLI's `CompanionWire.PROTOCOL_VERSION`. */
-    const val PROTOCOL_VERSION = 13
+    const val PROTOCOL_VERSION = 14
 
     /** Mirror of the CLI's `RecipeSynthesizer.COMPANION_PORT`. */
     const val DEFAULT_PORT = 7173
@@ -146,6 +146,7 @@ class CompanionSocketServer(
 
   private val gson = Gson()
   private val writeLock = Any()
+  private val bundleLock = Any()
 
   private var serverSocket: ServerSocket? = null
   private var acceptThread: Thread? = null
@@ -198,7 +199,11 @@ class CompanionSocketServer(
   override fun sendPluginsInstalled(report: HostPluginsInstalled) =
       sendTagged(report, TYPE_PLUGINS_INSTALLED)
 
-  override fun sendFilesDelta(header: HostFilesDelta, bundle: File?) {
+  override fun sendFilesDelta(header: HostFilesDelta, bundle: File?) =
+      // One after the other, as the CLI reads each to its end.
+      synchronized(bundleLock) { sendBundle(header, bundle) }
+
+  private fun sendBundle(header: HostFilesDelta, bundle: File?) {
     // To the connection that asked, which a new one may replace halfway: that one would get chunks
     // without their beginning.
     val connection = synchronized(writeLock) { client }

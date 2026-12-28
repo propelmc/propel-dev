@@ -7,7 +7,6 @@ import dev.propelmc.cli.commands.failureOf
 import dev.propelmc.cli.config.FileCopy
 import dev.propelmc.cli.config.PropelTomlException
 import dev.propelmc.cli.config.UnsupportedRecipeException
-import dev.propelmc.cli.config.path
 import dev.propelmc.cli.gradle.MetadataResult
 import dev.propelmc.cli.gradle.ProjectFiles
 import dev.propelmc.cli.gradle.ProjectMetadata
@@ -74,7 +73,7 @@ internal class ReloadLoop(
   private val planner = Planner(options.mode, recipe, build)
   private val runs = BuildRuns(ui, build, recipe)
   private val buildNotices = BuildNotices(ui, recipe)
-  private val notices = PluginNotices(ui, host::split, host::logOf)
+  private val notices = PluginNotices(ui, host::split, host.connections::logOf)
   private val news = ServerNews(ui, host, notices)
   private val problems = Problems(ui)
   /** What the next server gets of the world and the data, and what starts over. */
@@ -96,6 +95,9 @@ internal class ReloadLoop(
 
   private var server: DevServer? = null
 
+  /** As long as the world of [server] is not saved, it is named there. */
+  private val lastSession = LastSession(options.projectDir, ui, host, states)
+
   /** Why the last round left the project's newest code on no server. Null when it runs. */
   val problem: RoundProblem?
     get() = problems.last
@@ -112,6 +114,7 @@ internal class ReloadLoop(
   /** What was said of snapshots that were made without a test player. */
   private val joinWarnings = mutableSetOf<String>()
 
+  private val copier = RunningCopier(limits)
   private val lane = InstantLane(ui, options.instant)
   private val baseline = BaselineTracker()
   private var isFirstRound = true
@@ -126,15 +129,19 @@ internal class ReloadLoop(
    * plugin: there is nothing that a session could run.
    *
    * If an earlier session has left all that a server needs, one starts while Gradle compiles. It is
-   * used if the build needs that very server, and is gone by the end of the round if not.
+   * used if the build needs that very server, and is gone by the end of the round if not. One that
+   * was killed has left its server as well, which is then this session's until there is another.
    */
   fun start(): PhaseEnd = reload(Changes.NONE)
 
   /** Brings [changes] to the server, or to a new one if there is none. */
   fun reload(changes: Changes): PhaseEnd = round { began ->
     take(changes)
+    takeOver()
     val current = liveServer()
-    if (isFirstRound && options.parallelStart) planner.foresee()?.let(host::startEarly)
+    if (isFirstRound && options.parallelStart && current == null) {
+      planner.foresee()?.let(host::startEarly)
+    }
     val compiled = compile(current, began) ?: return@round PhaseEnd.Waiting
     val next = planner.plan(compiled)
     if (current != null && !changes.force && !states.isToStartOver) {
@@ -256,13 +263,15 @@ internal class ReloadLoop(
    * Looks after the server between two rounds, and prints nothing. False when it is gone: then a
    * round with [reportCrash] follows.
    */
-  fun isServerWell(): Boolean = server?.let(::isThere) ?: true
+  fun isServerWell(): Boolean = server?.let(host.connections::isThere) ?: true
 
   /**
-   * Uses the time between two rounds to have made what the next snapshot can do with. Prints
-   * nothing, does not wait, and may be called whenever nothing else is to be done.
+   * Uses the time between two rounds to have made what the next snapshot can do with, and to copy
+   * what has changed in the world. Prints nothing, does not wait, and may be called whenever
+   * nothing else is to be done.
    */
   fun useQuietTime() {
+    server?.let(copier::beginIfDue)
     if (server?.state != null) base?.snapshot?.toWarm?.let(host.warmer::begin)
   }
 
@@ -280,6 +289,15 @@ internal class ReloadLoop(
    */
   fun close(): Boolean {
     host.warmer.cancel()
+    copier.stop()
+    try {
+      takeOver() // Whoever broke off the start before that has not given up the world.
+    } catch (e: IOException) {
+      e.rethrowInterrupt()
+      ui.warning("The server of the last session could not be asked for its world: ${e.message}")
+      ui.status("It is left as it is, and the next session goes on with it")
+      return false
+    }
     val current = server
     server = null
     if (current == null) {
@@ -292,11 +310,12 @@ internal class ReloadLoop(
       try {
         saved = states.save(current, limits.finalSaveMs)
         if (saved == StateKeeper.Saved.NOT_YET) {
-          warning("What changed in the world since the last reload is lost")
+          warning(StateKeeper.LOST)
         }
       } finally {
         isStopped = host.killAll(current)
       }
+      if (isStopped || saved == StateKeeper.Saved.YES) lastSession.leaveNothing()
       if (isStopped) success("Server stopped")
     }
     return saved == StateKeeper.Saved.YES
@@ -308,10 +327,14 @@ internal class ReloadLoop(
    */
   private fun round(work: (began: Long) -> PhaseEnd): PhaseEnd {
     val began = System.currentTimeMillis()
+    copier.stop()
     problems.clear()
     try {
       val end = sayingProblems { work(began) }
-      if (end == PhaseEnd.Watching) codeFrom = began
+      if (end == PhaseEnd.Watching) {
+        codeFrom = began
+        server?.let { lastSession.leave(it, began) }
+      } else lastSession.leaveStopped(server)
       return end
     } finally {
       host.discardUnused()
@@ -344,7 +367,7 @@ internal class ReloadLoop(
   /** The server, if it is there. A round may come before [reportCrash] can say that it is not. */
   private fun liveServer(): DevServer? {
     val current = server ?: return null
-    if (isThere(current)) return current
+    if (host.connections.isThere(current)) return current
     ui.warning("The server has stopped unexpectedly")
     dropCrashed()
     return null
@@ -353,23 +376,33 @@ internal class ReloadLoop(
   private fun dropCrashed() {
     drop(server)
     states.isWorldLost = true
-    ui.status("What changed in the world since the last reload is lost")
+    ui.status(StateKeeper.LOST)
   }
 
-  private fun isThere(current: DevServer) = current.seemsUp || host.recover(current)
+  /** Has the server of a session that was killed, if there is one and nobody took it over yet. */
+  private fun takeOver() {
+    val left = lastSession.takeOver() ?: return
+    server = left.server
+    codeFrom = left.codeFrom
+  }
 
-  private fun drop(current: DevServer?) {
+  /** The [server] is about to go, and what it has is here or given up. */
+  private fun letGo() {
+    lastSession.leaveNothing()
     server = null
     baseline.reset()
+  }
+
+  private fun drop(current: DevServer?) {
+    letGo()
     if (current == null) host.killAll() else host.kill(current)
   }
 
   /** The snapshot of [current] again, in its place, with whatever else [made] has. */
   private fun swap(current: DevServer, made: BaseSnapshot, delivery: Delivery): PhaseEnd {
     if (!states.handOver(current, delivery.plan)) return PhaseEnd.Waiting
+    letGo()
     base = null
-    server = null
-    baseline.reset()
     val fresh =
         try {
           starting { host.reset(current) }
@@ -395,7 +428,10 @@ internal class ReloadLoop(
    */
   private fun replace(made: Base?, delivery: Delivery): PhaseEnd {
     val next = delivery.plan
-    if (next.isNative && !states.makeReady(server, next)) return PhaseEnd.Waiting
+    if (next.isNative) {
+      if (!states.makeReady(server, next)) return PhaseEnd.Waiting
+      lastSession.leaveStopped(server) // The next one may be long in coming.
+    }
     val snapshot = made?.snapshot ?: prepareBeside(server, next.without(states.leaving))
     val current = server
     val isFromIt = snapshot != null && current?.base?.isSameAs(snapshot) == true
@@ -416,10 +452,8 @@ internal class ReloadLoop(
       }
     } else if (!states.handOver(server, next)) return PhaseEnd.Waiting
     val old = server.takeIf { found != null }
-    if (found == null) drop(server)
+    if (found == null) drop(server) else letGo()
     base = null
-    server = null
-    baseline.reset()
     val snapshot = found ?: prepareAlone(next)
     val fresh =
         try {
@@ -500,7 +534,8 @@ internal class ReloadLoop(
       fresh.plan = plan
       lane.confirmFullSwap(baseline, delivery.output, plan.metadata)
       fresh.companion?.sendDeployComplete()
-      sayWhatIsKept(plan)
+      copier.started()
+      states.sayWhatIsKept(plan, plan.recipe.files.filter { watchedPathOf(it) in undelivered })
     }
     undelivered.clear()
     val total = since(delivery.began)
@@ -522,33 +557,25 @@ internal class ReloadLoop(
     states.dependencies = toInstall.ifEmpty { companion.dependencies - plugin }
     val deployer = Deployer(options.projectDir, companion, plan, made.snapshot, limits)
     val failure = ui.spin("Loading $plugin...", deployer::deploy)
+    val notRunning = deployer.report?.notRunning.orEmpty()
     fresh.log.pluginRuns(failure == null)
     if (failure == null) {
       ui.success("$plugin loaded", since(began))
-      notices.started(fresh.id, plan, made.snapshot, deployer.notRunning)
-      fresh.loopbackPorts = deployer.loopbackPorts
-      fresh.unkept = deployer.unkept
+      notices.started(fresh.id, plan, made.snapshot, notRunning)
+      fresh.report = deployer.report
       return true
     }
     if (Thread.interrupted()) throw InterruptedException() // Then that is why.
-    companion.sendStatus(CompanionWire.STATE_ERROR, message = failure.problem)
+    val took = since(began)
+    val own = if (failure.isOwn) notices.whyNotEnabled(fresh.id, plan.metadata) else null
+    val problem = own?.let { "$plugin did not load: ${it.error}" } ?: failure.problem
+    companion.sendStatus(CompanionWire.STATE_ERROR, message = problem)
     companion.sendDeployFailed()
-    val hint = listOfNotNull(failure.hint)
-    problems.say(RoundProblem.PLUGIN_FAILED, failure.problem, since(began), hint)
-    notices.started(fresh.id, plan, made.snapshot, deployer.notRunning)
+    val lines = listOfNotNull(own?.place?.let { "at $it" }, failure.hint)
+    problems.say(RoundProblem.PLUGIN_FAILED, problem, took, lines)
+    notices.started(fresh.id, plan, made.snapshot, notRunning)
     if (!fresh.seemsUp) drop(fresh)
     return false
-  }
-
-  // ── What to say ─────────────────────────────────────────────────────
-
-  /** Whoever saves a file that is only copied where it is missing may wait for it to show. */
-  private fun sayWhatIsKept(plan: Plan) {
-    val saved = plan.recipe.files.filter { watchedPathOf(it) in undelivered }
-    for ((file, own) in plan.state.keptOver(saved, dependencies)) {
-      ui.status("${file.src} is not copied: the server keeps its own ${file.path} (if_missing)")
-      ui.status("To start from yours, end the session and delete $own")
-    }
   }
 
   /** The source of [file] as it is in [Changes.files]. */

@@ -334,7 +334,7 @@ class SessionCommandsTest : RenderTestBase() {
     answers[SessionRequest.STOP] = { endedWith(ready) }
     val failed = errorOf(run("stop", "--json"))
     assertEquals("flush_failed", failed.get("code").asString)
-    assertTrue("since the last reload is lost" in failed.get("message").asString, "$failed")
+    assertTrue("since it was last saved is lost" in failed.get("message").asString, "$failed")
   }
 
   @Test

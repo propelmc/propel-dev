@@ -118,6 +118,43 @@ class DevWorldStoreTest : DevWorldStoreTestBase() {
   }
 
   @Test
+  fun `a world of a plugin goes into the level, and what else the server had beside it`() {
+    write("dev-world/dev/level.dat", "level")
+    write("dev-world/dev/dimensions/minecraft/overworld/region/a.mca", "blocks")
+
+    apply(
+        mapOf(
+            "world/region/a.mca" to "new blocks",
+            "dimensions/minecraft/arena/region/a.mca" to "arena",
+            "server/bluemap/index.html" to "map",
+            "server/whitelist.json" to "[]",
+        )
+    )
+
+    assertEquals(
+        mapOf(
+            "dev-world/@server/bluemap/index.html" to "map",
+            "dev-world/@server/whitelist.json" to "[]",
+            "dev-world/dev/dimensions/minecraft/arena/region/a.mca" to "arena",
+            "dev-world/dev/dimensions/minecraft/overworld/region/a.mca" to "new blocks",
+            "dev-world/dev/level.dat" to "level",
+        ),
+        tree(),
+    )
+    assertEquals(
+        listOf(
+            "dimensions/minecraft/arena/region/a.mca",
+            "level.dat",
+            "server/bluemap/index.html",
+            "server/whitelist.json",
+            "world/region/a.mca",
+        ),
+        store().files(scope).keys.toList(),
+        "each only once",
+    )
+  }
+
+  @Test
   fun `an empty delta changes nothing`() {
     aState()
     val before = tree()

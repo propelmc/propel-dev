@@ -201,7 +201,7 @@ internal class RunningSessionTest : AskedSessionTestBase() {
     gate.countDown()
     assertEquals("build_failed", other.atRest().problem?.code)
     assertSaid("The server has stopped unexpectedly")
-    assertSaid("What changed in the world since the last reload is lost")
+    assertSaid("What changed in the world since it was last saved is lost")
     assertNotSaid("The next save starts a new server") // As it does when nothing else is going on.
     assertEquals("flush_failed", other.stop().lostWorld?.code)
   }
@@ -415,10 +415,10 @@ internal class RunningSessionTest : AskedSessionTestBase() {
       assertTrue("does not answer" in refusal.problem.message)
       val pid = ProcessHandle.current().pid()
       assertTrue(
-          Regex("or end it with '.* $pid'\\. What").containsMatchIn(refusal.hint),
+          Regex("or end it with '.* $pid'\\. The next").containsMatchIn(refusal.hint),
           refusal.hint,
       )
-      assertTrue("since the last reload is lost" in refusal.hint, refusal.hint)
+      assertTrue("goes on with its server" in refusal.hint, refusal.hint)
     }
     lock.close()
     assertEquals(emptyList<String>(), requests())
@@ -439,7 +439,7 @@ internal class RunningSessionTest : AskedSessionTestBase() {
         write(".propel/session.json", json)
         val hint = refusal { RunningSession(project, 100).now() }.hint
         assertTrue("run in a container or on another machine" in hint, hint)
-        assertTrue("since the last reload is lost" in hint, hint)
+        assertTrue("goes on with its server" in hint, hint)
         assertFalse("$pid" in hint, hint)
       }
     }

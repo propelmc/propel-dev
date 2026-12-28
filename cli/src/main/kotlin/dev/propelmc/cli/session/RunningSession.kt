@@ -31,8 +31,8 @@ internal class NoServerException(
     /** What to do when a session in the background has ended before it was ready. */
     const val START_AGAIN = "Nothing runs in the background now. Put that right and start it again"
 
-    /** [last] is what the last one has left behind. */
-    fun noSession(last: SessionRecord?): NoServerException {
+    fun noSession(projectDir: File): NoServerException {
+      val last = SessionRecord.read(projectDir)
       last?.startProblem?.let {
         val message = "The last 'propel dev --detach' did not get ready: ${it.message}"
         val lines = it.lines + listOfNotNull(last.problem?.message)
@@ -41,7 +41,9 @@ internal class NoServerException(
       val problem = "No 'propel dev' is running in this project"
       return NoServerException(
           RoundProblem(PropelApiException.NOT_FOUND, problem),
-          "Start one there with 'propel dev'",
+          if (UnsavedServer.isThere(projectDir))
+              "The last one was killed. 'propel dev' ${UnsavedServer.GOES_ON}"
+          else "Start one there with 'propel dev'",
           isNone = true,
       )
     }
@@ -65,14 +67,14 @@ internal class NoServerException(
             val within = HumanDuration(limit.ms ?: 0)
             RoundProblem(PropelApiException.TIMEOUT, "$who did not answer within $within")
           }
-      val lost = "What changed in its world since the last reload is lost then"
+      val then = "The next 'propel dev' ${UnsavedServer.GOES_ON}"
       val hint =
           if (last != null && ProcessIds.isHere(last.pid, last.pidSince)) {
             val kill = if (Platform.isWindows) "taskkill /F /PID" else "kill -9"
-            "Go on with it if it is suspended, or end it with '$kill ${last.pid}'. $lost"
+            "Go on with it if it is suspended, or end it with '$kill ${last.pid}'. $then"
           } else {
             "It may be suspended, or run in a container or on another machine. " +
-                "Go on with it there, or kill it. $lost"
+                "Go on with it there, or kill it. $then"
           }
       return NoServerException(problem, hint)
     }
@@ -195,7 +197,10 @@ internal class RunningSession(
       left == null -> RoundProblem.WORLD_UNKNOWN
       // It was saved, and this is only why it never was ready.
       left.startProblem != null -> left.problem
-      else -> left.problem ?: RoundProblem.WORLD_LOST // It was killed.
+      left.problem != null -> left.problem
+      // It was killed.
+      UnsavedServer.isThere(projectDir) -> RoundProblem.WORLD_LEFT
+      else -> RoundProblem.WORLD_LOST
     }
   }
 
@@ -249,7 +254,7 @@ internal class RunningSession(
 
   private fun requireSession() {
     if (!SessionLock.isHeld(projectDir)) {
-      throw NoServerException.noSession(SessionRecord.read(projectDir))
+      throw NoServerException.noSession(projectDir)
     }
   }
 

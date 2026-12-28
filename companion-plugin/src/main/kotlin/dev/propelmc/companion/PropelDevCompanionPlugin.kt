@@ -38,24 +38,7 @@ open class PropelDevCompanionPlugin : JavaPlugin() {
         MdsClient(logger, onChange = { loginLatch.observe(it.version, it.deployPending) })
     this.metadata = metadata
     val socket = buildSocketServer(metadata)
-    val handler =
-        CompanionMessageHandler(
-            this,
-            hostProvider = {
-              InnerPluginHost(
-                  server,
-                  javaClass.classLoader,
-                  ReflectionProbe.probe(server),
-                  logger,
-                  dependencies,
-              )
-            },
-            ipc = socket,
-            loginLatch = loginLatch,
-            beforeWorld = dependencies::startBeforeWorld,
-            notRunning = dependencies::notRunning,
-            unkept = unkept::withData,
-        )
+    val handler = buildHandler(socket, loginLatch)
     messageHandler = handler
     socketServer = socket
     val otherDimensions = OtherDimensions(server)
@@ -73,34 +56,46 @@ open class PropelDevCompanionPlugin : JavaPlugin() {
         )
     installer = PluginInstaller(server, serverRoot(), logger, ipc = socket, threads, dependencies)
 
-    server.pluginManager.registerEvents(ErrorCatcher(this), this)
-    server.pluginManager.registerEvents(AutoOpListener(), this)
-    server.pluginManager.registerEvents(SaveProtectionListener(handler), this)
-    server.pluginManager.registerEvents(loginLatch, this)
-    server.pluginManager.registerEvents(otherDimensions, this)
     val legacyMaterials = LegacyMaterials()
-    server.pluginManager.registerEvents(legacyMaterials, this)
     val router = DevWorldRouter(server) { metadata.current.devWorld }
-    for (listener in router.listeners()) server.pluginManager.registerEvents(listener, this)
-    // ServerLoadEvent fires once every plugin is loaded and the server is fully started; onEnable
-    // is too early. Readiness is an explicit message, never inferred from the connection.
-    server.pluginManager.registerEvents(
-        object : Listener {
-          @EventHandler
-          fun onServerLoad(@Suppress("UNUSED_PARAMETER") event: ServerLoadEvent) {
-            dependencies.serverStarted(this@PropelDevCompanionPlugin)
-            if (dependencies.areToCome) legacyMaterials.prepare()
-            socket.markServerReady()
-          }
-        },
-        this,
-    )
+    listOf(
+            ErrorCatcher(this),
+            AutoOpListener(),
+            SaveProtectionListener(handler),
+            loginLatch,
+            otherDimensions,
+            legacyMaterials,
+        )
+        .plus(router.listeners())
+        .forEach { server.pluginManager.registerEvents(it, this) }
+    ConnectionListeners.find(server.javaClass.classLoader)?.let {
+      ConnectionHold(loginLatch, it, logger).start()
+    }
+    onceStarted {
+      dependencies.serverStarted(this)
+      if (dependencies.areToCome) legacyMaterials.prepare()
+      socket.markServerReady()
+    }
     // Nothing while the snapshot is built, but a server in native mode may start with it.
     metadata.refresh()
     // Last: nothing can connect before everything above is in place. A port already in use throws,
     // and Paper logs it and disables the companion.
     val port = socket.start()
     logger.info("Listening for the propel-dev CLI on port $port")
+  }
+
+  /**
+   * ServerLoadEvent fires once every plugin is loaded and the server is fully started; onEnable is
+   * too early. Readiness is an explicit message, never inferred from the connection.
+   */
+  private fun onceStarted(task: () -> Unit) {
+    server.pluginManager.registerEvents(
+        object : Listener {
+          @EventHandler
+          fun onServerLoad(@Suppress("UNUSED_PARAMETER") event: ServerLoadEvent) = task()
+        },
+        this,
+    )
   }
 
   /**
@@ -141,6 +136,25 @@ open class PropelDevCompanionPlugin : JavaPlugin() {
       dependencies.setAside(this)
     }
   }
+
+  private fun buildHandler(ipc: CompanionSocketServer, loginLatch: DeployLoginLatch) =
+      CompanionMessageHandler(
+          this,
+          hostProvider = {
+            InnerPluginHost(
+                server,
+                javaClass.classLoader,
+                ReflectionProbe.probe(server),
+                logger,
+                dependencies,
+            )
+          },
+          ipc = ipc,
+          loginLatch = loginLatch,
+          beforeWorld = dependencies::startBeforeWorld,
+          notRunning = dependencies::notRunning,
+          unkept = unkept::withData,
+      )
 
   /**
    * The socket endpoint with every message hopped onto the server main thread before it reaches the

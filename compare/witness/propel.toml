@@ -1,0 +1,20 @@
+# compare.mjs starts the plain server from this, too: the same build and the same properties.
+# So that a player with an older Minecraft can be one of the witnesses.
+plugins = ["modrinth:viaversion@5.11.0", "modrinth:viabackwards@5.11.0"]
+
+[server]
+type = "paper@26.1.2#74"
+eula = true
+
+[server.properties]
+level-type = "minecraft:flat"
+online-mode = false
+allow-flight = true
+spawn-protection = 0
+view-distance = 4
+simulation-distance = 4
+spawn-monsters = false
+spawn-animals = false
+generate-structures = false
+difficulty = "easy"
+level-seed = "26"

@@ -86,7 +86,6 @@ class StoreLayoutTest : DevWorldStoreTestBase() {
         mapOf(
             "dev-world/dev/data/minecraft/scoreboard.dat" to "points",
             "dev-world/dev/players/backup/a.dat" to "from last week",
-            "dev-world/dev/dimensions/arena/main/region/r.0.0.mca" to "another world",
         )
     writeTree(modernTree + rest)
 

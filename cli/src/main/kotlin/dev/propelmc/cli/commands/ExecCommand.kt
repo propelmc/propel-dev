@@ -14,6 +14,7 @@ import dev.propelmc.cli.propel.PropelEnvironment
 import dev.propelmc.cli.session.NoServerException
 import dev.propelmc.cli.session.RunningServer
 import dev.propelmc.cli.session.SessionRecord
+import dev.propelmc.cli.session.ThrownByCommand
 import dev.propelmc.cli.ui.TerminalUI
 import dev.propelmc.cli.util.rethrowInterrupt
 import java.io.File
@@ -53,29 +54,35 @@ internal class ExecCommand(
       """
       Run a console command on the dev server
 
-      It waits until the server has what was last saved, or fails and says why. Whether the
-      command itself worked, only its output tells: with --expect that is checked.
+      It waits until the server has what was last saved, or fails and says why. A command that
+      throws an exception fails too. Whether it worked otherwise, only its output tells: with
+      --expect that is checked.
       """
           .trimIndent()
 
   override fun act() {
     val server = RunningServer(projectDir, allowOld, connect = connect)
-    val result =
-        try {
-          server.exec(request())
-        } catch (e: NoServerException) {
-          throw commandFailed(e)
-        } catch (e: IOException) {
-          e.rethrowInterrupt()
-          noteOldCode(server.ranOn)
-          throw failed(e, server.ranOn)
-        }
-    if (inJson) ui.data(describe(result, server.ranOn).toString())
-    else {
-      shown(result).forEach(ui::data)
-      noteOldCode(server.ranOn)
-    }
+    val answer = answerOf(server)
+    val result = answer.result
+    val thrown = ThrownByCommand.of(answer.logged, line)
+    // What matched in what is logged of an exception is not what was asked for.
+    val isShown = !inJson && (thrown == null || !result.matched)
+    if (isShown) shown(result).forEach(ui::data)
+    if (thrown == null && inJson) ui.data(describe(result, server.ranOn).toString())
+    noteOldCode(server.ranOn)
+    if (thrown != null) throw threw(thrown, answer.logged, server.ranOn, isShown)
   }
+
+  private fun answerOf(server: RunningServer): RunningServer.Answer =
+      try {
+        server.exec(request())
+      } catch (e: NoServerException) {
+        throw commandFailed(e)
+      } catch (e: IOException) {
+        e.rethrowInterrupt()
+        noteOldCode(server.ranOn)
+        throw failed(e, server.ranOn)
+      }
 
   /** Whoever asked for [allowOld] hears when it made a difference, whatever came of the command. */
   private fun noteOldCode(ranOn: SessionRecord?) {
@@ -102,6 +109,8 @@ internal class ExecCommand(
     val failure = commandFailed(e, ui.verbose)
     if (e !is PropelApiException) return failure
     val isMismatch = e.code == PropelApiException.EXPECT_NOT_MATCHED
+    val thrown = if (isMismatch) ThrownByCommand.of(e.output, line) else null
+    if (thrown != null) return threw(thrown, e.output, ranOn, isShown = false)
     return CommandFailed(
         failure.code,
         if (isMismatch) "\"$line\" printed nothing that matches \"$expect\"" else failure.message,
@@ -109,6 +118,29 @@ internal class ExecCommand(
         failure.lines,
         failure.details.apply { addOldCode(ranOn) },
         failure.isRetryable,
+    )
+  }
+
+  /** [isShown]: whether the answer, [lines], was printed, with the stack trace in it. */
+  private fun threw(
+      thrown: ThrownByCommand,
+      lines: List<String>,
+      ranOn: SessionRecord?,
+      isShown: Boolean,
+  ): CommandFailed {
+    val details =
+        JsonObject().apply {
+          addProperty("line", line)
+          addProperty("expect", expect)
+          addProperty("exception", thrown.exception)
+          add("lines", jsonOf(lines))
+          addOldCode(ranOn)
+        }
+    return CommandFailed(
+        COMMAND_FAILED,
+        "\"$line\" threw ${thrown.exception}",
+        lines = if (isShown) emptyList() else thrown.place,
+        details = details,
     )
   }
 
@@ -127,5 +159,6 @@ internal class ExecCommand(
 
   private companion object {
     const val DEFAULT_TIMEOUT_MS = 30_000L
+    const val COMMAND_FAILED = "command_failed"
   }
 }
