@@ -38,7 +38,8 @@ internal object CompanionWire {
    * Version 8 adds the data of the plugins that the developer's builds on. Version 9 adds the
    * installation of plugins into a running server, version 10 when each of those starts, and whose
    * changed data is not kept, version 11 the other plugins that do not run, version 13 those that
-   * have data which is not kept.
+   * have data which is not kept, version 14 the files beside the worlds and `plugins/`, copies of a
+   * running server, and how much memory it has left.
    */
   const val PROTOCOL_VERSION = 14
 

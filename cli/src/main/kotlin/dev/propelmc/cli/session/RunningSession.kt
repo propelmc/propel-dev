@@ -42,7 +42,7 @@ internal class NoServerException(
       return NoServerException(
           RoundProblem(PropelApiException.NOT_FOUND, problem),
           if (UnsavedServer.isThere(projectDir))
-              "The last one was killed. 'propel dev' goes on with its server, as long as that runs"
+              "The last one was killed. 'propel dev' ${UnsavedServer.GOES_ON}"
           else "Start one there with 'propel dev'",
           isNone = true,
       )
@@ -67,7 +67,7 @@ internal class NoServerException(
             val within = HumanDuration(limit.ms ?: 0)
             RoundProblem(PropelApiException.TIMEOUT, "$who did not answer within $within")
           }
-      val then = "The next 'propel dev' goes on with its server then, as long as that runs"
+      val then = "The next 'propel dev' ${UnsavedServer.GOES_ON}"
       val hint =
           if (last != null && ProcessIds.isHere(last.pid, last.pidSince)) {
             val kill = if (Platform.isWindows) "taskkill /F /PID" else "kill -9"

@@ -4,9 +4,9 @@ import dev.propelmc.cli.config.LateStart
 import dev.propelmc.cli.config.isIn
 import dev.propelmc.cli.ipc.CompanionClient
 import dev.propelmc.cli.ipc.InstallPluginsRequest
+import dev.propelmc.cli.ipc.LoadReport
 import dev.propelmc.cli.ipc.LoadRequest
 import dev.propelmc.cli.ipc.LoadWaitResult
-import dev.propelmc.cli.ipc.NotRunning
 import dev.propelmc.cli.ipc.TransferResult
 import dev.propelmc.cli.ipc.WaitingPlugin
 import dev.propelmc.cli.ipc.WorldOpStatus
@@ -43,20 +43,8 @@ internal class Deployer(
   private val plugin = plan.metadata.pluginName
   private val sync = StateSync(state.store, companion, limits.deployMs)
 
-  /** The other plugins that the server has and does not run, once it was asked to load ours. */
-  var notRunning: List<NotRunning> = emptyList()
-    private set
-
-  /** The ports that the server listens on for nobody but itself, once ours was loaded. */
-  var loopbackPorts: List<Int> = emptyList()
-    private set
-
-  /** The other plugins that have data which the next server does not get, once ours was loaded. */
-  var unkept: List<String> = emptyList()
-    private set
-
-  /** What is left of the server's memory, once ours was loaded. Null if it cannot tell. */
-  var freeMemoryMib: Int? = null
+  /** What the server says of itself since it was asked to load ours. Null if it never did. */
+  var report: LoadReport? = null
     private set
 
   /** Returns why the plugin does not run, or null when it does. */
@@ -147,14 +135,11 @@ internal class Deployer(
     val problem =
         when (result) {
           is LoadWaitResult.Ok -> {
-            notRunning = result.report.notRunning
-            loopbackPorts = result.report.loopbackPorts
-            unkept = result.report.unkept
-            freeMemoryMib = result.report.freeMemoryMib
+            report = result.report
             return null
           }
           is LoadWaitResult.Failed -> {
-            notRunning = result.report.notRunning
+            report = result.report
             "$plugin did not load: ${result.message}"
           }
           LoadWaitResult.TimedOut -> loadTimedOut()

@@ -62,7 +62,7 @@ internal class DevState(
 
   fun prepare(): SeedWorldTracker.State = tracker.prepare(world)
 
-  /** Throws the world, its players and all plugins' data away and starts again from the seed. */
+  /** Throws all of this but the operators away and starts the world again from the seed. */
   fun reset(): SeedWorldTracker.State = tracker.reset(world)
 
   /** Whether [other] is about the same world, from the same seed, in the same mode. */

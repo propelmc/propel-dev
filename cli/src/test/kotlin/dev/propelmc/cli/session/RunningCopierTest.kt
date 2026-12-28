@@ -13,18 +13,7 @@ import org.junit.jupiter.api.Test
 /** What there is of the world when the server is suddenly gone. */
 internal class RunningCopierTest : SessionTestBase() {
 
-  override val limits =
-      SessionLimits(
-          connectMs = 2_000,
-          readyMs = 2_000,
-          capacityMs = 0,
-          deployMs = 2_000,
-          saveMs = 2_000,
-          finalSaveMs = 1_000,
-          shutdownMs = 10_000,
-          watchMs = 20,
-          copyEveryMs = 50,
-      )
+  override val limits = super.limits.copy(watchMs = 20, copyEveryMs = 50)
 
   private val house = "world/region/r.0.0.mca"
 
@@ -79,6 +68,32 @@ internal class RunningCopierTest : SessionTestBase() {
     }
 
     assertEquals("a house", serverHas()[house])
+  }
+
+  @Test
+  fun `a session that ends while a copy arrives waits for that before it saves the rest`() {
+    val arrives = CountDownLatch(1)
+    host.behavior =
+        FakeCompanion.Behavior(
+            duringArrival = {
+              if (arrives.count > 0) {
+                arrives.countDown()
+                Thread.sleep(limits.finalSaveMs * 3 / 2)
+              }
+            }
+        )
+    beginAndWatch()
+    assertTrue(arrives.await(5, TimeUnit.SECONDS))
+    serverWith(house, "a house")
+    save(1, "added")
+    awaiting("round that waits for the copy") {
+      running().thread.stackTrace.any { it.className == RunningCopier::class.java.name }
+    }
+
+    running().stop()
+
+    assertEquals("a house", kept())
+    assertNotSaid("did not save its world")
   }
 
   @Test

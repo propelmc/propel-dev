@@ -1,9 +1,6 @@
 package dev.propelmc.cli.session
 
-import com.google.gson.FieldNamingPolicy
-import com.google.gson.GsonBuilder
 import com.google.gson.JsonParseException
-import dev.propelmc.cli.commands.CleanCommand
 import dev.propelmc.cli.propel.PropelApiException
 import dev.propelmc.cli.ui.TerminalUI
 import dev.propelmc.cli.util.ProcessIds
@@ -185,11 +182,9 @@ internal data class SessionRecord(
     const val NO_DATA = "No other plugin had any data to start over"
     val NOTHING_RUNS =
         RoundProblem(RoundProblem.PLUGIN_FAILED, "The plugin is not running on any server")
-    private val gson =
-        GsonBuilder().setFieldNamingPolicy(FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES).create()
+    private val gson = StateFiles.gson
 
-    private fun fileIn(projectDir: File): Path =
-        File(projectDir, CleanCommand.STATE_DIR).toPath().resolve(FILE)
+    private fun fileIn(projectDir: File): Path = StateFiles.pathIn(projectDir, FILE)
 
     /**
      * Has nobody take what the last session has left for the next one's, for whoever holds the
@@ -249,7 +244,7 @@ internal data class RoundProblem(
         RoundProblem(
             FLUSH_FAILED,
             "The session was killed before it could save its world",
-            listOf("The next 'propel dev' goes on with its server, as long as that runs"),
+            listOf("The next 'propel dev' ${UnsavedServer.GOES_ON}"),
         )
 
     /** For one that has left no word of it, as with a full disk, or whose word is gone already. */

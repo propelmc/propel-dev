@@ -1,8 +1,8 @@
 package dev.propelmc.cli.session
 
 import dev.propelmc.cli.sync.StateSync
+import dev.propelmc.cli.util.TimeLimit
 import java.io.IOException
-import java.util.concurrent.TimeUnit
 
 /**
  * Copies the state out of the running server every now and then, so that little is lost if the
@@ -15,21 +15,20 @@ import java.util.concurrent.TimeUnit
 internal class RunningCopier(private val limits: SessionLimits) {
   private var thread: Thread? = null
 
-  /** When the last copy began, or the server, by [System.nanoTime]. */
-  private var last = 0L
+  /** Until the next copy, since the last one began, or the server. */
+  private var pause = TimeLimit(limits.copyEveryMs)
 
   /** [server] has just got its state. */
   fun started() {
-    last = System.nanoTime()
+    pause = TimeLimit(limits.copyEveryMs)
   }
 
   /** Begins a copy of [server] if it is time for one, and does not wait for it. */
   fun beginIfDue(server: DevServer) {
-    if (thread?.isAlive == true) return
-    if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - last) < limits.copyEveryMs) return
+    if (thread?.isAlive == true || !pause.isOver) return
     val state = server.state?.takeIf { server.isPluginRunning } ?: return
     val companion = server.companion ?: return
-    last = System.nanoTime()
+    started()
     thread =
         Thread(
                 {
@@ -57,12 +56,15 @@ internal class RunningCopier(private val limits: SessionLimits) {
     }
   }
 
-  /** Ends the copy that is being made, if there is one. One that is arriving is put in place. */
+  /**
+   * Ends the copy that is being made, if there is one. One that is arriving is put in place. An
+   * interrupt leaves it to the next call to wait for that: the end of the session comes here too.
+   */
   fun stop() {
     val current = thread ?: return
-    thread = null
     current.interrupt()
     current.join()
+    thread = null
   }
 
   private companion object {

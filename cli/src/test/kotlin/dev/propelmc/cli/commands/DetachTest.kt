@@ -114,11 +114,20 @@ class DetachTest : RenderTestBase() {
 
   @Test
   fun `quietly it shows only warnings, but all of it when it comes to nothing`() {
-    says = listOf("  ✓  Build succeeded 2s", "[12:00:00 INFO]: Hello", "  ⚠  Not running: Maps")
+    says =
+        listOf(
+            "  ✓  Build succeeded 2s",
+            "[12:00:00 INFO]: Hello",
+            "  ⚠  Not running: Maps",
+            "  What to do about it",
+            "  ➜  Join:  $ADDRESS",
+            "  total 3s",
+        )
     assertEquals(0, run("--detach", "-q").statusCode)
     val said = terminal.writes.joinToString("\n")
     assertTrue("Not running: Maps" in said, said)
-    assertFalse("Hello" in said || "Build succeeded" in said, said)
+    assertTrue("What to do about it" in said, said)
+    for (it in listOf("Hello", "Build succeeded", "Join:", "total")) assertFalse(it in said, said)
     assertEquals(listOf(ADDRESS), terminal.data)
 
     says = listOf("[12:00:00 ERROR]: no", "  ✗  Shop did not load")

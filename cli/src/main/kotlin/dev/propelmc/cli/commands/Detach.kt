@@ -96,6 +96,9 @@ internal class Detach(
     return CommandFailed(PropelApiException.IN_USE, problem, listOf(hint))
   }
 
+  /** Whether the last line that the session said was one of a warning. */
+  private var isInWarning = false
+
   /** Null when somebody else has started one meanwhile. */
   private fun started(args: List<String>, limit: TimeLimit): SessionRecord? {
     SessionRecord.read(projectDir)?.startProblem?.let {
@@ -122,9 +125,13 @@ internal class Detach(
     return session
   }
 
-  /** With `--quiet` only what is not as it should be. The log of the server is most of the rest. */
-  private fun isShown(line: String) =
-      printError == null && (!ui.quiet || line.trimStart().startsWith(WARNING))
+  /** With `--quiet` only warnings, and what is said of each in the lines below it. */
+  private fun isShown(line: String): Boolean {
+    val text = line.trimStart()
+    val isMore = isInWarning && text.isNotEmpty() && (text[0].isLetterOrDigit() || text[0] == '\'')
+    isInWarning = isMore || text.startsWith(TerminalUI.WARNING)
+    return printError == null && (!ui.quiet || isInWarning)
+  }
 
   private fun ended(start: BackgroundSession.Start, said: List<String>): Exception {
     // As by `propel dev stop`, whether its world could be saved or not.
@@ -177,9 +184,6 @@ internal class Detach(
 
     /** It ends with this, without a word, when another one was faster. Nobody else sees it. */
     const val RUNS_ALREADY = 75
-
-    /** What [TerminalUI.warning] begins with. */
-    private const val WARNING = "⚠"
 
     /** A program that a signal has ended has this and the signal's number as its exit code. */
     private const val KILLED = 128

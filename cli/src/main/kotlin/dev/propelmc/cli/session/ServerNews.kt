@@ -40,7 +40,9 @@ internal class ServerNews(
             ) +
             listOfNotNull(
                 notices.startingWith(plan)?.let { "Start with it:" to it },
-                notices.notKept(plan, fresh.unkept)?.let { "Data not kept:" to it },
+                notices.notKept(plan, fresh.report?.unkept.orEmpty())?.let {
+                  "Data not kept:" to it
+                },
             )
     if (lines == announced) return
     announced = lines
@@ -59,7 +61,8 @@ internal class ServerNews(
 
   /** Of the ports in `propel.toml` that no connection from here gets to. */
   private fun warnOfLoopback(fresh: DevServer) {
-    val now = host.ports.extra.map { it.number }.filter(fresh.loopbackPorts::contains)
+    val now =
+        host.ports.extra.map { it.number }.filter(fresh.report?.loopbackPorts.orEmpty()::contains)
     for (port in now - onLoopback) {
       ui.warning(
           "Port $port answers only inside the server, as a plugin listens on 127.0.0.1 there"

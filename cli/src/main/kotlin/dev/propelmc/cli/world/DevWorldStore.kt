@@ -175,7 +175,10 @@ internal class DevWorldStore(
   }
 
   /** A file by how it looks from outside, and what it held then. */
-  private class Read(val size: Long, val time: FileTime, val stamp: FileStamp)
+  private class Read(val size: Long, val time: FileTime, val stamp: FileStamp) {
+    /** A clock with coarse steps may not tell a file that is written to right after this. */
+    val isSettled = System.currentTimeMillis() - time.toMillis() > SETTLED_MS
+  }
 
   /** What the last [manifest] has read. */
   private var lastRead = emptyMap<Path, Read>()
@@ -194,7 +197,7 @@ internal class DevWorldStore(
   private fun read(file: Path, before: Read?): Read {
     val looks = Files.readAttributes(file, BasicFileAttributes::class.java)
     val (size, time) = looks.size() to looks.lastModifiedTime()
-    if (before != null && before.size == size && before.time == time) return before
+    if (before?.isSettled == true && before.size == size && before.time == time) return before
     return Read(size, time, Files.newInputStream(file).use(::stampOf))
   }
 
@@ -358,6 +361,7 @@ internal class DevWorldStore(
 
   companion object {
     const val DIRECTORY = "dev-world"
+    private const val SETTLED_MS = 2_000L
     private const val FILES = "files"
     private const val COMMIT = "COMMIT"
 

@@ -35,6 +35,8 @@ class TerminalUI(
     var verbose: Boolean = false,
 ) {
   companion object {
+    /** What [warning] begins with. What [status] adds to it has no mark of its own. */
+    const val WARNING = "⚠"
     private const val SPINNER_FRAME_INTERVAL_MS = 80L
     private const val SPINNER_THREAD_JOIN_TIMEOUT_MS = 200L
   }
@@ -185,7 +187,7 @@ class TerminalUI(
 
   // ── Out-of-block primitives ────────────────────────────────────────
 
-  fun cancelled() = run { cancelled("  ${yellow("⚠")}  ${dim("Cancelled")}") }
+  fun cancelled() = run { cancelled("  ${yellow(WARNING)}  ${dim("Cancelled")}") }
 
   fun header(version: String) = run {
     // The header also begins a view, which a quiet one needs as much.
@@ -230,7 +232,7 @@ class TerminalUI(
    * louder than [info], quieter than [error], which is reserved for a step that actually failed.
    */
   fun warning(message: String) {
-    emit("  ${yellow("⚠")}  $message")
+    emit("  ${yellow(WARNING)}  $message")
   }
 
   /** About a snapshot that no test player was in: [message], and what can be done. */

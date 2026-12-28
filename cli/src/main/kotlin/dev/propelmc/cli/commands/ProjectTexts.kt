@@ -80,8 +80,8 @@ internal object ProjectTexts {
       |```
       |
       |starts a new server with the jar, runs the command there and removes the server again. `--expect` is a
-      |regular expression for a line of the answer. Without it, only that the plugin starts is checked. Repeat
-      |`--exec` and `--expect` for more commands on the same server.
+      |regular expression for a line of the answer. Without it, only that the plugin starts and that the command
+      |throws no exception is checked. Repeat `--exec` and `--expect` for more commands on the same server.
       |
       |For several changes in a row, `propel dev` keeps one server, and builds and loads each save by itself:
       |
@@ -101,7 +101,7 @@ internal object ProjectTexts {
       |For all of these:
       |
       |- **Exit codes:** 0 passed, 10 the expected answer didn't come or the time was over, 11 the server failed,
-      |  12 the build or the plugin failed, 13 Propel's runtime doesn't answer or has no room, or a `propel dev`
+      |  12 the build or the plugin failed, or a command threw an exception, 13 Propel's runtime doesn't answer or has no room, or a `propel dev`
       |  with other options runs here, 14 a wrong argument or setting, no `propel dev` runs here, or Propel Box
       |  isn't installed (`propel install box`).
       |- **Minecraft's EULA:** no server starts without `eula = true` in `propel.toml`. If it isn't there, ask the

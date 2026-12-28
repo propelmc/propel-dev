@@ -135,7 +135,8 @@ logic in `buildSrc/`.
     on throws a `CommandFailed` with one of Propel's error codes, and `ExitCodes` has the exit code for each.
     `failureOf` is how an error of Propel's gets there, by its class and error code alone, never its words.
     `ExecCommand` **mirrors `propel box exec`**: its JSON is the same, but for `--allow-old`, and so is
-    how it knows that a command threw (`ThrownByCommand`): by the stack trace, not by any server's words.
+    how it knows that a command threw (`ThrownByCommand`): by the stack trace and the command, not by any
+    server's words.
 - **`gradle-plugin`** — `id("dev.propelmc")`, which generates `plugin.yml` from a `propel { }` block. Nothing
   here needs it, and no new project has it.
 - **`companion-plugin`** — the Bukkit plugin in the base snapshot. Loads the developer's plugin once
@@ -415,12 +416,18 @@ the whole level. A level from elsewhere gets those before it is used: `StoreLayo
 the seed and the game rules, and the companion's `LevelDat` writes the spawn, the difficulty and the age.
 
 **What else is in the server's directory is the project's if the snapshot had nothing of that name**
-(`ServerFiles`, `server/<entry>` between the two sides, `@server/` in the store). Nobody can tell which plugin made a file, but one that
-was there before the first push is from the recipe or from a plugin that runs in the snapshot, which has read it by
-now. If such a one changes, the session says that this is lost. Four files are in every snapshot and yet go along: the
-whitelist, the bans and the names of who was here, which `PlayerLists` has the running server read again.
-A new kind of Paper may make a file of its own there: natively it would be kept, so it goes into `SERVERS_OWN`.
-The worlds that plugins make are such entries up to 1.21, and `dimensions/<namespace>/<key>` from 26 on.
+(`ServerFiles`, `server/<entry>` between the two sides, `@server/` in the store). Nobody can tell which plugin
+made a file, but one that was there before the first push is from the recipe or from a plugin that runs in the
+snapshot, which has read it by now. If such a one changes, the session says that this is lost. Four files are
+in every snapshot and yet go along: the whitelist, the bans and the names of who was here, which `PlayerLists`
+has the running server read again. A new kind of Paper may make a file of its own there: natively it would be
+kept, so it goes into `SERVERS_OWN`. The worlds that plugins make are such entries up to 1.21, and
+`dimensions/<namespace>/<key>` from 26 on. What a server has no place for, as one of its own files or worlds
+goes by that name or it is of the other layout, it leaves to the CLI, which keeps it for one that has.
+
+**A copy of a running server is in its memory** (`RunningCopies`, `SteadyCopy`), as the whole disk of the VM is. So
+the copies of a root may only take a quarter of what is free, a failed attempt is gone before the next, and a root
+that changes all the time or is too large waits for the reload.
 
 What the level itself keeps in `data/` (scoreboards, boss bars, command storage, maps, raids) starts over with a
 swap in dynamic mode. The server reads those files once, as it starts, and writes them from memory
@@ -527,7 +534,8 @@ The README has them for the user, under "Switches for trouble".
   pull that fails keeps the old server; one that is never
   answered does not, since the fix for a plugin that blocks its server has to get through.
 - **A file of the recipe's wins over the state's, or with `if_missing` gives way to it**, by one rule for
-  both modes (`mergedWith`). Only the kept operators win in any case, in dynamic mode. `SnapshotOrder`
+  both modes (`mergedWith`). In dynamic mode that is about the data of the plugins that start late: all else
+  is in the snapshot by then, and wins (`overruled`), but for the kept operators. `SnapshotOrder`
   leaves the key out of what Propel gets: up to 0.2.0 it refuses it, and a snapshot is the same with and
   without it.
 - **A world is thrown away only for one that can take its place.** The seed is checked before a server
@@ -559,7 +567,7 @@ The README has them for the user, under "Switches for trouble".
   directory that plugins wait in and its two files, `PluginGraph` and `LateStart`, the places in the bundle of `installPlugins`, what makes a
   plugin need a starting server (`BOOT_ONLY`), the metadata's keys, the agent's path and its
   `RECORD_LATER` are mirrored; a comment at each names its counterpart. Change both, and raise
-  `PROTOCOL_VERSION` (13) in both when a message's shape changes: a snapshot keeps the companion it was
+  `PROTOCOL_VERSION` in both when a message's shape changes: a snapshot keeps the companion it was
   built with.
 - **The session token is in no snapshot, file or log.** The companion learns it from Propel's
   metadata service after each restore, and `ProtocolTee` records the handshake without it.

@@ -238,9 +238,9 @@ internal class PluginNotices(
    */
   fun lostFiles(names: List<String>) =
       tell(Notice.FILES_FROM_SNAPSHOT, names) {
-        "What has changed in $it is lost: the next server has it as in the snapshot. To keep it, " +
-            "name the plugin that it is from in keep_data under [dev] in propel.toml, or use " +
-            "--mode native"
+        "What has changed in $it is lost: the next server has it as in the snapshot. With --mode " +
+            "native it is kept, and also if it is from a plugin that you name in keep_data under " +
+            "[dev] in propel.toml"
       }
 
   private fun tell(notice: Notice, plugins: List<String>, message: (String) -> String) {

@@ -22,7 +22,7 @@ import java.io.IOException
 import java.nio.file.Path
 
 /** How long a session waits for what, in milliseconds. Tests wait less. */
-internal class SessionLimits(
+internal data class SessionLimits(
     /** For the companion to answer. It is up in the snapshot already. */
     val connectMs: Long = 20_000,
     /** For the server to answer after a restore. */

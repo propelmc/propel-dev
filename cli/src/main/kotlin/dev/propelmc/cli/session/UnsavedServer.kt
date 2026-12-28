@@ -1,9 +1,6 @@
 package dev.propelmc.cli.session
 
-import com.google.gson.FieldNamingPolicy
-import com.google.gson.GsonBuilder
 import com.google.gson.JsonParseException
-import dev.propelmc.cli.commands.CleanCommand
 import dev.propelmc.cli.config.DevWorld
 import dev.propelmc.cli.config.ReloadMode
 import dev.propelmc.cli.util.patiently
@@ -31,6 +28,8 @@ internal data class UnsavedServer(
     val devWorld: String?,
     /** When the build began that runs there, in milliseconds since 1970. */
     val codeFrom: Long,
+    /** Whether the plugin was stopped since, to save its state. */
+    val pluginStopped: Boolean = false,
 ) {
   /** Only to save it: this knows nothing of how the world began. */
   fun stateIn(projectDir: File) =
@@ -39,6 +38,10 @@ internal data class UnsavedServer(
   /** Where the session in [projectDir] keeps it. */
   class Keeper(projectDir: File) {
     private val file = fileIn(projectDir)
+
+    /** Whether there is one, also if [read] can make nothing of it. */
+    val isThere: Boolean
+      get() = Files.exists(file)
 
     /** Null when there is none, or none that says all of it. */
     fun read(): UnsavedServer? =
@@ -73,6 +76,7 @@ internal data class UnsavedServer(
       val plugin: String? = null,
       val devWorld: String? = null,
       val codeFrom: Long? = null,
+      val pluginStopped: Boolean = false,
   ) {
     fun complete() =
         UnsavedServer(
@@ -82,18 +86,20 @@ internal data class UnsavedServer(
             requireNotNull(plugin),
             devWorld,
             requireNotNull(codeFrom),
+            pluginStopped,
         )
   }
 
   companion object {
     const val FILE = "unsaved.json"
-    private val gson =
-        GsonBuilder().setFieldNamingPolicy(FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES).create()
+
+    /** What the next session does, for the user. */
+    const val GOES_ON = "goes on with its server, as long as that runs"
+    private val gson = StateFiles.gson
 
     /** Whether a session was cut off in [projectDir], if none runs there. */
-    fun isThere(projectDir: File): Boolean = Files.exists(fileIn(projectDir))
+    fun isThere(projectDir: File): Boolean = Keeper(projectDir).isThere
 
-    private fun fileIn(projectDir: File): Path =
-        File(projectDir, CleanCommand.STATE_DIR).toPath().resolve(FILE)
+    private fun fileIn(projectDir: File): Path = StateFiles.pathIn(projectDir, FILE)
   }
 }

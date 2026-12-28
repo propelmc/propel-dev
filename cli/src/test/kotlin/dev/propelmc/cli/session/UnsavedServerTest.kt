@@ -201,14 +201,50 @@ internal class UnsavedServerTest : SessionTestBase() {
   }
 
   @Test
-  fun `one that says less than all is none`() {
+  fun `one that says less than all is of no use, which is said`() {
     beginAndWatch().stop()
     for (text in listOf("", "{", "{}", """{"server":"ins_1","mode":"OTHER"}""")) {
       unsaved.writeText(text)
       assertEquals(null, UnsavedServer.Keeper(project).read(), text)
     }
     beginAndWatch()
-    assertNotSaid("The last session was killed")
+    assertSaid("The last session was killed, and its server cannot be found")
+    assertSaid("What changed in the world since it was last saved is lost")
+  }
+
+  @Test
+  fun `one that Propel cannot give yet is not given up`() {
+    beginAndWatch()
+    kill()
+    val left = host.live!!
+    host.metadataProblem = Problem("busy", "not now", retryable = true)
+
+    round(WAITING) { begin() }
+    assertSaid("not now")
+    running().stop()
+
+    assertSaid("The server of the last session could not be asked for its world")
+    assertTrue(left.isUp && unsaved.exists())
+    assertNotSaid("is lost")
+
+    host.metadataProblem = null
+    beginAndWatch()
+    assertEquals("a house", serverHas()[HOUSE])
+  }
+
+  @Test
+  fun `one whose plugin was stopped to save it is not taken for one that runs`() {
+    write("build/libs/shop-1.0.jar", "a jar")
+    beginAndWatch(RequestedMode.NATIVE)
+    host.buildProblem = { Problem("internal", "no snapshot") }
+    round(WAITING) { save(1, "added") }
+    kill()
+    host.buildProblem = { null }
+    gradle.compiles = false
+
+    round(WAITING) { begin(RequestedMode.NATIVE) }
+
+    assertEquals(null, SessionRecord.read(project)?.server)
   }
 
   private companion object {

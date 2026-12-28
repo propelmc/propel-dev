@@ -74,7 +74,8 @@ internal class ReloadCommand(ui: TerminalUI, environment: PropelEnvironment) :
   private val freshWorld by
       option(
               "--fresh-world",
-              help = "Delete the dev world, and start it and all data over, also with --fresh-data",
+              help =
+                  "Delete the dev world and all else that the server has kept, also with --fresh-data",
           )
           .flag()
   private val timeout by durationOption("--timeout", "How long to wait for it (default: no limit)")

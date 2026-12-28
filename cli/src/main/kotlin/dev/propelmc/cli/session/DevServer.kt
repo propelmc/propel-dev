@@ -6,6 +6,7 @@ import dev.propelmc.cli.instant.RedefineCapability
 import dev.propelmc.cli.ipc.CompanionClient
 import dev.propelmc.cli.ipc.InstantSwapRequest
 import dev.propelmc.cli.ipc.InstantWaitResult
+import dev.propelmc.cli.ipc.LoadReport
 import dev.propelmc.cli.propel.HostAddress
 import dev.propelmc.cli.propel.LogStream
 import dev.propelmc.cli.propel.PropelClient
@@ -45,14 +46,12 @@ internal class DevServer(
   /** What it was restored from. Null until it has been made the session's. */
   var base: BaseSnapshot? = null
 
-  /** The ports that it listens on for nobody but itself, once the plugin was loaded. */
-  var loopbackPorts: List<Int> = emptyList()
-
-  /** The plugins on it that have data which the next server does not get. */
-  var unkept: List<String> = emptyList()
+  /** What it said of itself once the plugin was loaded. Null on one that was never asked. */
+  var report: LoadReport? = null
 
   /** Whether next to nothing is left of its memory. Then it can be too slow for anything. */
-  var isShortOfMemory = false
+  val isShortOfMemory: Boolean
+    get() = report?.freeMemoryMib?.let { it < ServerNews.LITTLE_MEMORY_MIB } == true
 
   /** Saving the state stops the plugin, so that it writes what it has in memory. */
   var isPluginStopped = false

@@ -7,7 +7,6 @@ import dev.propelmc.cli.commands.failureOf
 import dev.propelmc.cli.config.FileCopy
 import dev.propelmc.cli.config.PropelTomlException
 import dev.propelmc.cli.config.UnsupportedRecipeException
-import dev.propelmc.cli.config.path
 import dev.propelmc.cli.gradle.MetadataResult
 import dev.propelmc.cli.gradle.ProjectFiles
 import dev.propelmc.cli.gradle.ProjectMetadata
@@ -291,7 +290,14 @@ internal class ReloadLoop(
   fun close(): Boolean {
     host.warmer.cancel()
     copier.stop()
-    takeOver() // Whoever broke off the start before that has not given up the world.
+    try {
+      takeOver() // Whoever broke off the start before that has not given up the world.
+    } catch (e: IOException) {
+      e.rethrowInterrupt()
+      ui.warning("The server of the last session could not be asked for its world: ${e.message}")
+      ui.status("It is left as it is, and the next session goes on with it")
+      return false
+    }
     val current = server
     server = null
     if (current == null) {
@@ -304,7 +310,7 @@ internal class ReloadLoop(
       try {
         saved = states.save(current, limits.finalSaveMs)
         if (saved == StateKeeper.Saved.NOT_YET) {
-          warning("What changed in the world since it was last saved is lost")
+          warning(StateKeeper.LOST)
         }
       } finally {
         isStopped = host.killAll(current)
@@ -328,7 +334,7 @@ internal class ReloadLoop(
       if (end == PhaseEnd.Watching) {
         codeFrom = began
         server?.let { lastSession.leave(it, began) }
-      }
+      } else lastSession.leaveStopped(server)
       return end
     } finally {
       host.discardUnused()
@@ -370,7 +376,7 @@ internal class ReloadLoop(
   private fun dropCrashed() {
     drop(server)
     states.isWorldLost = true
-    ui.status("What changed in the world since it was last saved is lost")
+    ui.status(StateKeeper.LOST)
   }
 
   /** Has the server of a session that was killed, if there is one and nobody took it over yet. */
@@ -422,7 +428,10 @@ internal class ReloadLoop(
    */
   private fun replace(made: Base?, delivery: Delivery): PhaseEnd {
     val next = delivery.plan
-    if (next.isNative && !states.makeReady(server, next)) return PhaseEnd.Waiting
+    if (next.isNative) {
+      if (!states.makeReady(server, next)) return PhaseEnd.Waiting
+      lastSession.leaveStopped(server) // The next one may be long in coming.
+    }
     val snapshot = made?.snapshot ?: prepareBeside(server, next.without(states.leaving))
     val current = server
     val isFromIt = snapshot != null && current?.base?.isSameAs(snapshot) == true
@@ -445,12 +454,7 @@ internal class ReloadLoop(
     val old = server.takeIf { found != null }
     if (found == null) drop(server) else letGo()
     base = null
-    val snapshot =
-        found
-            ?: run {
-              host.dispose()
-              prepare(next, isBeside = false)
-            }
+    val snapshot = found ?: prepareAlone(next)
     val fresh =
         try {
           starting { host.spawn(snapshot, next, old) }
@@ -477,6 +481,11 @@ internal class ReloadLoop(
         }
         null
       }
+
+  private fun prepareAlone(next: Plan): BaseSnapshot {
+    host.dispose()
+    return prepare(next, isBeside = false)
+  }
 
   private fun prepare(next: Plan, isBeside: Boolean): BaseSnapshot {
     val began = System.currentTimeMillis()
@@ -526,7 +535,7 @@ internal class ReloadLoop(
       lane.confirmFullSwap(baseline, delivery.output, plan.metadata)
       fresh.companion?.sendDeployComplete()
       copier.started()
-      sayWhatIsKept(plan)
+      states.sayWhatIsKept(plan, plan.recipe.files.filter { watchedPathOf(it) in undelivered })
     }
     undelivered.clear()
     val total = since(delivery.began)
@@ -548,14 +557,12 @@ internal class ReloadLoop(
     states.dependencies = toInstall.ifEmpty { companion.dependencies - plugin }
     val deployer = Deployer(options.projectDir, companion, plan, made.snapshot, limits)
     val failure = ui.spin("Loading $plugin...", deployer::deploy)
+    val notRunning = deployer.report?.notRunning.orEmpty()
     fresh.log.pluginRuns(failure == null)
     if (failure == null) {
       ui.success("$plugin loaded", since(began))
-      notices.started(fresh.id, plan, made.snapshot, deployer.notRunning)
-      fresh.loopbackPorts = deployer.loopbackPorts
-      fresh.unkept = deployer.unkept
-      fresh.isShortOfMemory =
-          deployer.freeMemoryMib?.let { it < ServerNews.LITTLE_MEMORY_MIB } == true
+      notices.started(fresh.id, plan, made.snapshot, notRunning)
+      fresh.report = deployer.report
       return true
     }
     if (Thread.interrupted()) throw InterruptedException() // Then that is why.
@@ -566,20 +573,9 @@ internal class ReloadLoop(
     companion.sendDeployFailed()
     val lines = listOfNotNull(own?.place?.let { "at $it" }, failure.hint)
     problems.say(RoundProblem.PLUGIN_FAILED, problem, took, lines)
-    notices.started(fresh.id, plan, made.snapshot, deployer.notRunning)
+    notices.started(fresh.id, plan, made.snapshot, notRunning)
     if (!fresh.seemsUp) drop(fresh)
     return false
-  }
-
-  // ── What to say ─────────────────────────────────────────────────────
-
-  /** Whoever saves a file that is only copied where it is missing may wait for it to show. */
-  private fun sayWhatIsKept(plan: Plan) {
-    val saved = plan.recipe.files.filter { watchedPathOf(it) in undelivered }
-    for ((file, own) in plan.state.keptOver(saved, dependencies)) {
-      ui.status("${file.src} is not copied: the server keeps its own ${file.path} (if_missing)")
-      ui.status("To start from yours, end the session and delete $own")
-    }
   }
 
   /** The source of [file] as it is in [Changes.files]. */

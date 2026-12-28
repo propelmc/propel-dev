@@ -41,7 +41,7 @@ internal class CleanCommand(
   private val projectDir = File(System.getProperty("user.dir"))
   private val stateDir = File(projectDir, STATE_DIR)
 
-  override fun help(context: Context) = "Delete the dev world and the data of the plugins in it"
+  override fun help(context: Context) = "Delete the dev world and all else that its server has kept"
 
   /** Never held while the user thinks: to others it would look as if a session ran. */
   private fun withoutSession(work: () -> Unit) {

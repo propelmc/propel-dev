@@ -36,6 +36,8 @@ internal class FakeCompanion(
       val pullProblem: String? = null,
       /** What happens while the server puts its files together. */
       val duringPull: () -> Unit = {},
+      /** What happens once the first of them are on their way. */
+      val duringArrival: () -> Unit = {},
       /** The message type that ends the server, or that it leaves without an answer. */
       val diesOn: String? = null,
       val ignores: String? = null,
@@ -246,6 +248,7 @@ internal class FakeCompanion(
       add("lostFiles", gson.toJsonTree(behavior.lostFiles))
     }
     if (behavior.pullProblem != null) return
+    behavior.duringArrival()
     val bytes = ByteArrayOutputStream()
     val bundle = BundleWriter(bytes)
     for ((path, text) in changed) bundle.file(path, text.byteInputStream())
