@@ -3,12 +3,6 @@ package dev.propelmc.cli.session
 import dev.propelmc.cli.ipc.NotRunning
 
 /**
- * How each line of a server's log begins that is not part of the one before: `[12:00:00 INFO]: ` on
- * Paper, `[12:00:00] [main/INFO]: ` on Fabric.
- */
-internal val LOG_STAMP = Regex("""^\[\d+:\d+:\d+[ \]]""")
-
-/**
  * Finds out why a plugin does not run, by the [lines] that its server has logged. Paper has the
  * exception nowhere else, and names the plugin in the line before it.
  */
@@ -38,10 +32,6 @@ internal class LoggedErrors(private val lines: List<String>) {
     return lines.drop(at + 1).takeWhile { !LOG_STAMP.containsMatchIn(it) }
   }
 
-  /** The part of [trace] about the exception that all others in it go back to. */
-  private fun rootOf(trace: List<String>): List<String> =
-      trace.drop(trace.indexOfLast { it.startsWith(CAUSED_BY) }.coerceAtLeast(0))
-
   private fun placeIn(trace: List<String>, packages: List<String>): String? =
       trace
           .mapNotNull { FRAME.find(it)?.groupValues?.get(1) }
@@ -62,10 +52,6 @@ internal class LoggedErrors(private val lines: List<String>) {
   }
 
   private companion object {
-    const val CAUSED_BY = "Caused by: "
     const val MAX_LENGTH = 200
-
-    /** One call of a trace. A jar or a module may stand before the class, and a jar at the end. */
-    val FRAME = Regex("""^\s+at (?:\S*/)?([^\s/(]+\([^)]*\))""")
   }
 }

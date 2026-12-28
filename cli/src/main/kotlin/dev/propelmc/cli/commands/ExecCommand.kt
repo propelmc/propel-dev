@@ -62,17 +62,18 @@ internal class ExecCommand(
 
   override fun act() {
     val server = RunningServer(projectDir, allowOld, connect = connect)
-    val result = answerOf(server)
-    val thrown = ThrownByCommand.of(result.lines, line)
-    // What matched after an exception, or in its stack trace, is not what was asked for.
+    val answer = answerOf(server)
+    val result = answer.result
+    val thrown = ThrownByCommand.of(answer.logged, line)
+    // What matched in what is logged of an exception is not what was asked for.
     val isShown = !inJson && (thrown == null || !result.matched)
     if (isShown) shown(result).forEach(ui::data)
     if (thrown == null && inJson) ui.data(describe(result, server.ranOn).toString())
     noteOldCode(server.ranOn)
-    if (thrown != null) throw threw(thrown, result.lines, server.ranOn, isShown)
+    if (thrown != null) throw threw(thrown, answer.logged, server.ranOn, isShown)
   }
 
-  private fun answerOf(server: RunningServer): ExecResult =
+  private fun answerOf(server: RunningServer): RunningServer.Answer =
       try {
         server.exec(request())
       } catch (e: NoServerException) {

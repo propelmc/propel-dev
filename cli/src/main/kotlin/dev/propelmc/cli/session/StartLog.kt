@@ -69,7 +69,7 @@ internal class RunningLog(private val show: (String) -> Unit) : AutoCloseable {
     before?.let(show)
     if (isInTrace && !LOG_STAMP.containsMatchIn(line)) return
     isInTrace = false
-    if (line.replaceFirst(HEAD, "") == NO_CONNECTION) held = line else show(line)
+    if (line.replaceFirst(LOG_HEAD, "") == NO_CONNECTION) held = line else show(line)
   }
 
   @Synchronized
@@ -78,9 +78,6 @@ internal class RunningLog(private val show: (String) -> Unit) : AutoCloseable {
     held = null
   }
 }
-
-/** `[12:00:00 INFO]: ` on Paper, `[12:00:00] [main/INFO]: ` on Fabric. */
-private val HEAD = Regex("""^\[[\d:]+(?: |] \[[^]]*/)([A-Z]+)]:? """)
 
 /** Java warns on stderr, in the middle of anything. Its next lines say who was the reason. */
 private const val JAVA_WARNING = "WARNING: A "
@@ -129,21 +126,15 @@ internal fun ofInterest(lines: List<String>, plugin: ProjectMetadata): List<Stri
           plugin.mainClass.substringBeforeLast('.', "").ifEmpty { null }?.let { "[$it." },
       )
   fun isOfInterest(entry: String): Boolean {
-    val head = HEAD.find(entry)
+    val head = LOG_HEAD.find(entry)
     val message = entry.removePrefix(head?.value.orEmpty())
     val isKnown = head?.groupValues?.last() == "INFO" || KNOWN.any(message::startsWith)
     return !isKnown || names.any(entry::contains)
   }
   // Whatever comes before the first of them is Java's and the launcher's: no plugin is there yet.
-  return entriesOf(lines.drop(first)).filter(::isOfInterest).flatMap { it.split('\n') }
-}
-
-/** Each line with what belongs to it, such as a stack trace. The first has a stamp. */
-private fun entriesOf(lines: List<String>): List<String> {
-  val entries = mutableListOf<MutableList<String>>()
-  for (line in lines) {
-    val isNew = LOG_STAMP.containsMatchIn(line) || line.startsWith(JAVA_WARNING)
-    if (isNew) entries += mutableListOf(line) else entries.last() += line
-  }
-  return entries.map { it.joinToString("\n") }
+  return entriesOf(lines.drop(first)) {
+        LOG_STAMP.containsMatchIn(it) || it.startsWith(JAVA_WARNING)
+      }
+      .filter { isOfInterest(it.joinToString("\n")) }
+      .flatten()
 }

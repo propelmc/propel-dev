@@ -158,17 +158,28 @@ class ExecCommandTest : RenderTestBase() {
   }
 
   @Test
-  fun `a line that is expected counts only before the exception`() {
+  fun `a line that is expected counts only before what is logged of the exception`() {
     serverWhereItThrows()
     fun ends(expect: String) = run("shop load", "--expect", expect, "--timeout", "50ms").statusCode
     assertEquals(0, ends("loading"))
-    assertEquals(0, ends("exception: /shop"), "the exception is what was asked for")
-    for (late in listOf("no shop", "Shop", "sold")) {
+    for (late in listOf("exception: /shop", "ERROR", "no shop", "Shop", "sold")) {
       assertEquals(12, ends(late), late)
       assertEquals("", printed())
       terminal.assertEmittedInOrder("threw java.lang.IllegalStateException: no shop")
     }
     assertTrue("Shop.java:18" in drawn(), "where it was: ${drawn()}")
+  }
+
+  @Test
+  fun `a warning that is expected is what was asked for, whatever comes after it`() {
+    val warning = "[12:00:01 WARN]: 2 shops are empty"
+    val other = listOf("[12:00:01 ERROR]: other", "\tat a.B.c(B.java:1)")
+    serverThatSays(warning)
+    for (after in listOf(emptyList(), other)) {
+      host.console = { _, _ -> listOf(warning) + after }
+      assertEquals(0, run("shop load", "--expect", "are empty").statusCode)
+      assertEquals(warning, printed())
+    }
   }
 
   @Test

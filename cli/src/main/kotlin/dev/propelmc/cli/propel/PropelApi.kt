@@ -288,7 +288,12 @@ internal data class ExecRequest(
 )
 
 /** What the server logged since, without its colours. A match is the last of [lines]. */
-internal data class ExecResult(val matched: Boolean = false, val lines: List<String> = emptyList())
+internal data class ExecResult(
+    val matched: Boolean = false,
+    val lines: List<String> = emptyList(),
+    /** Where the log goes on after them. */
+    val offsetTo: Long? = null,
+)
 
 /** A line of the server's log. */
 internal data class LogLine(
